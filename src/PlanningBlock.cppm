@@ -27,7 +27,7 @@
 
 module;
 
-#include "PlanningBlock.h"
+#include "PlanningRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- MODULE PURVIEW -----------------------------*/
@@ -41,6 +41,14 @@ export namespace SMSpp_di_unipi_it {
 
  // PlanningBlock.h
  using SMSpp_di_unipi_it::PlanningBlock;
+ using SMSpp_di_unipi_it::PlanningBlockChange;
+ using SMSpp_di_unipi_it::PlanningBlockMod;
+ using SMSpp_di_unipi_it::PlanningBlockRngdMod;
+ using SMSpp_di_unipi_it::PlanningBlockSbstMod;
+
+ // PlanningRelaxationSolver.h
+ using SMSpp_di_unipi_it::PlanningRelaxationSolver;
+ using SMSpp_di_unipi_it::PlanningStepChange;
 }
 
 /*--------------------------------------------------------------------------*/

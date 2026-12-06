@@ -1,0 +1,420 @@
+/*--------------------------------------------------------------------------*/
+/*-------------------- File PlanningRelaxationSolver.cpp -------------------*/
+/*--------------------------------------------------------------------------*/
+/** @file
+ * Implementation of the classes PlanningStepChange and
+ * PlanningRelaxationSolver.
+ *
+ * \author Donato Meoli \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Donato Meoli
+ */
+/*--------------------------------------------------------------------------*/
+/*------------------------------ INCLUDES ----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+#include "PlanningRelaxationSolver.h"
+
+/*--------------------------------------------------------------------------*/
+/*-------------------------------- USING -----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+using namespace SMSpp_di_unipi_it;
+
+using Index = Block::Index;
+
+/*--------------------------------------------------------------------------*/
+/*----------------------------- STATIC MEMBERS -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+// register PlanningStepChange in the Change factory
+
+SMSpp_insert_in_factory_cpp_1( PlanningStepChange );
+
+// register PlanningRelaxationSolver in the Solver factory
+
+SMSpp_insert_in_factory_cpp_0( PlanningRelaxationSolver );
+
+/*--------------------------------------------------------------------------*/
+/*--------------------- METHODS OF PlanningStepChange ----------------------*/
+/*--------------------------------------------------------------------------*/
+
+Change * PlanningStepChange::apply( Block * block , bool doUndo ,
+				    ModParam issueMod , ModParam issueAMod )
+{
+ auto undo = PlanningBlockChange::apply( block , doUndo , issueMod ,
+					 issueAMod );
+ if( ! undo )
+  return( nullptr );
+
+ // the undo of the PlanningBlockChange, with the operator and the other
+ // direction
+ auto pbc = static_cast< PlanningBlockChange * >( undo );
+ auto step = new PlanningStepChange( f_op , ! f_forward ,
+				     Block::Subset( pbc->nms() ) ,
+				     std::vector< double >( pbc->values() ) );
+ delete undo;
+ return( step );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningStepChange::deserialize( const netCDF::NcGroup & group )
+{
+ PlanningBlockChange::deserialize( group );
+ auto op = group.getAtt( "Operator" );
+ if( op.isNull() )
+  throw( std::invalid_argument( "PlanningStepChange::deserialize: no "
+				"Operator" ) );
+ unsigned int o;
+ op.getValues( & o );
+ f_op = o;
+ int fw = 1;
+ if( auto a = group.getAtt( "Forward" ) ; ! a.isNull() )
+  a.getValues( & fw );
+ f_forward = bool( fw );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningStepChange::serialize( netCDF::NcGroup & group ) const
+{
+ PlanningBlockChange::serialize( group );
+ group.putAtt( "Operator" , netCDF::NcUint() , ( unsigned int ) f_op );
+ group.putAtt( "Forward" , netCDF::NcInt() , f_forward ? 1 : 0 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*------------------ METHODS OF PlanningRelaxationSolver -------------------*/
+/*--------------------------------------------------------------------------*/
+
+PlanningRelaxationSolver::~PlanningRelaxationSolver()
+{
+ detach_inner();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningRelaxationSolver::set_Block( Block * block )
+{
+ if( block == f_Block )
+  return;
+
+ detach_inner();
+ Solver::set_Block( block );
+ f_pb = dynamic_cast< PlanningBlock * >( block );
+ if( block && ( ! f_pb ) )
+  throw( std::invalid_argument( "PlanningRelaxationSolver::set_Block: the "
+				"Block is not a PlanningBlock" ) );
+ f_g = 0;
+ v_prefix.clear();
+ m_seen.clear();
+ f_lb = -Inf< OFValue >();
+ f_ub = Inf< OFValue >();
+ f_integer = true;
+ if( f_pb )
+  for( Index o = 0 ; o < f_pb->get_NOps() ; ++o ) {
+   const double c = f_pb->get_Op( o ).f_cost;
+   f_integer = f_integer && ( c == std::floor( c ) );
+   }
+ }
+
+/*--------------------------------------------------------------------------*/
+/*-------------------- MANAGING THE PARAMETERS OF THE Solver ---------------*/
+/*--------------------------------------------------------------------------*/
+
+void PlanningRelaxationSolver::set_par( idx_type par , int value )
+{
+ if( par == intPRSTransp ) {
+  f_transp = value;
+  if( ! f_transp )
+   m_seen.clear();
+  return;
+  }
+ Solver::set_par( par , value );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningRelaxationSolver::set_par( idx_type par , std::string && value )
+{
+ if( par == str_PRS_BSCfg ) {
+  if( value != f_bscfg )
+   detach_inner();
+  f_bscfg = std::move( value );
+  return;
+  }
+ Solver::set_par( par , std::move( value ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int PlanningRelaxationSolver::get_dflt_int_par( idx_type par ) const
+{
+ if( par == intPRSTransp )
+  return( 0 );
+ return( Solver::get_dflt_int_par( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+const std::string & PlanningRelaxationSolver::get_dflt_str_par( idx_type par )
+ const
+{
+ static const std::string none;
+ if( par == str_PRS_BSCfg )
+  return( none );
+ return( Solver::get_dflt_str_par( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int PlanningRelaxationSolver::get_int_par( idx_type par ) const
+{
+ if( par == intPRSTransp )
+  return( f_transp );
+ return( Solver::get_int_par( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+const std::string & PlanningRelaxationSolver::get_str_par( idx_type par )
+ const
+{
+ if( par == str_PRS_BSCfg )
+  return( f_bscfg );
+ return( Solver::get_str_par( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Solver::idx_type PlanningRelaxationSolver::int_par_str2idx(
+					    const std::string & name ) const
+{
+ if( name == "intPRSTransp" )
+  return( intPRSTransp );
+ return( Solver::int_par_str2idx( name ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+const std::string & PlanningRelaxationSolver::int_par_idx2str( idx_type idx )
+ const
+{
+ static const std::string name = "intPRSTransp";
+ if( idx == intPRSTransp )
+  return( name );
+ return( Solver::int_par_idx2str( idx ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Solver::idx_type PlanningRelaxationSolver::str_par_str2idx(
+					    const std::string & name ) const
+{
+ if( name == "str_PRS_BSCfg" )
+  return( str_PRS_BSCfg );
+ return( Solver::str_par_str2idx( name ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+const std::string & PlanningRelaxationSolver::str_par_idx2str( idx_type idx )
+ const
+{
+ static const std::string name = "str_PRS_BSCfg";
+ if( idx == str_PRS_BSCfg )
+  return( name );
+ return( Solver::str_par_idx2str( idx ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
+/*--------------------------------------------------------------------------*/
+
+int PlanningRelaxationSolver::compute( bool changedvars )
+{
+ static const std::string _prfx = "PlanningRelaxationSolver::compute: ";
+
+ if( ! f_pb )
+  throw( std::logic_error( _prfx + "no PlanningBlock" ) );
+
+ f_lb = -Inf< OFValue >();
+ f_ub = Inf< OFValue >();
+ const auto & s = f_pb->get_Init();
+
+ // a prefix reaching a state seen with a cheaper one is no better
+ if( f_transp ) {
+  auto [ it , fresh ] = m_seen.try_emplace( s , f_g );
+  if( ! fresh ) {
+   if( it->second < f_g )
+    return( kInfeasible );
+   it->second = f_g;
+   }
+  }
+
+ // the prefix is a plan: the costs being nonnegative, the node is solved
+ bool goal = true;
+ for( const auto & [ v , d ] : f_pb->get_Goal() )
+  goal = goal && ( s[ v ] == d );
+ if( goal ) {
+  f_lb = f_ub = f_g;
+  return( kOK );
+  }
+
+ // no operator applies: no plan goes on from here
+ bool any = false;
+ for( Index o = 0 ; ( o < f_pb->get_NOps() ) && ( ! any ) ; ++o )
+  any = f_pb->get_available( o ) && applies( o );
+ if( ! any )
+  return( kInfeasible );
+
+ // with no inner Solver, the cost of the prefix alone
+ if( f_bscfg.empty() ) {
+  f_lb = f_g;
+  return( kOK );
+  }
+
+ // the bound of the inner Solver from the state
+ attach_inner();
+ ++f_evals;
+ const int st = f_inner->compute( changedvars );
+ if( ( st == kInfeasible ) || ( st == kUnbounded ) )
+  return( kInfeasible );
+ if( ( st < kOK ) || ( st >= kError ) )
+  return( st );
+ double h = f_inner->get_lb();
+ if( ! ( h > -Inf< OFValue >() ) )
+  h = 0;
+ if( f_integer )
+  h = std::ceil( h - 1e-6 );
+ f_lb = f_g + std::max( h , 0.0 );
+ return( kOK );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*---------------------- METHODS FOR READING RESULTS -----------------------*/
+/*--------------------------------------------------------------------------*/
+
+void PlanningRelaxationSolver::get_var_solution( Configuration * )
+{
+ // the Variable of the PlanningBlock are those of the bound, over the
+ // state of the node and not over that of the task: the plan is prefix()
+ }
+
+/*--------------------------------------------------------------------------*/
+/*-------------------- METHODS OF THE RelaxationSolver ---------------------*/
+/*--------------------------------------------------------------------------*/
+
+Change * PlanningRelaxationSolver::apply( Change * chg , bool doUndo )
+{
+ auto undo = chg->apply( f_Block , doUndo );
+
+ // a step moves the prefix and its cost along with the initial state
+ if( auto step = dynamic_cast< PlanningStepChange * >( chg ) ) {
+  const double c = f_pb->get_Op( step->op() ).f_cost;
+  if( step->forward() ) {
+   v_prefix.push_back( step->op() );
+   f_g += c;
+   }
+  else {
+   if( v_prefix.empty() || ( v_prefix.back() != step->op() ) )
+    throw( std::logic_error( "PlanningRelaxationSolver::apply: the undo of "
+			     "an operator not at the end of the prefix" ) );
+   v_prefix.pop_back();
+   f_g -= c;
+   }
+  }
+
+ return( undo );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< Change * > PlanningRelaxationSolver::branch( void )
+{
+ std::vector< Change * > children;
+ const auto & s = f_pb->get_Init();
+ for( Index o = 0 ; o < f_pb->get_NOps() ; ++o ) {
+  if( ( ! f_pb->get_available( o ) ) || ( ! applies( o ) ) )
+   continue;
+  Block::Subset nms;
+  std::vector< double > val;
+  for( const auto & e : f_pb->get_Op( o ).f_effect )
+   if( s[ e.f_var ] != e.f_post ) {
+    nms.push_back( e.f_var );
+    val.push_back( double( e.f_post ) );
+    }
+  children.push_back( new PlanningStepChange( o , true , std::move( nms ) ,
+					      std::move( val ) ) );
+  }
+ return( children );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*----------------------------- PROTECTED METHODS --------------------------*/
+/*--------------------------------------------------------------------------*/
+
+void PlanningRelaxationSolver::attach_inner( void )
+{
+ if( f_inner )
+  return;
+ if( f_bscfg.empty() )
+  throw( std::logic_error( "PlanningRelaxationSolver: no str_PRS_BSCfg" ) );
+
+ auto c = Configuration::deserialize( f_bscfg );
+ f_bsc.reset( dynamic_cast< BlockSolverConfig * >( c ) );
+ if( ! f_bsc ) {
+  delete c;
+  throw( std::invalid_argument( "PlanningRelaxationSolver: " + f_bscfg +
+				" is not a BlockSolverConfig" ) );
+  }
+
+ // the inner Solver is the one that the BlockSolverConfig adds
+ const auto before = f_pb->get_registered_solvers();
+ f_bsc->apply( f_pb );
+ for( auto slv : f_pb->get_registered_solvers() )
+  if( std::find( before.begin() , before.end() , slv ) == before.end() ) {
+   f_inner = slv;
+   break;
+   }
+ if( ! f_inner )
+  throw( std::invalid_argument( "PlanningRelaxationSolver: " + f_bscfg +
+				" adds no Solver" ) );
+ f_bsc->clear();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningRelaxationSolver::detach_inner( void )
+{
+ if( f_bsc && f_pb )
+  f_bsc->apply( f_pb );  // the clear()-ed BlockSolverConfig detaches
+ f_bsc.reset();
+ f_inner = nullptr;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool PlanningRelaxationSolver::applies( Index o ) const
+{
+ const auto & s = f_pb->get_Init();
+ const auto & op = f_pb->get_Op( o );
+ for( const auto & [ v , d ] : op.f_prevail )
+  if( s[ v ] != d )
+   return( false );
+ for( const auto & e : op.f_effect )
+  if( ( e.f_pre >= 0 ) && ( s[ e.f_var ] != Index( e.f_pre ) ) )
+   return( false );
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*------------------- End File PlanningRelaxationSolver.cpp ----------------*/
+/*--------------------------------------------------------------------------*/

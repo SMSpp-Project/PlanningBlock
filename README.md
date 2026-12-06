@@ -28,7 +28,14 @@ changed in place, by methods registered in the methods factory (so that a
 which can be saved in netCDF and undone, and the change reaches the
 sub-Blocks as their own Modifications; the copy of a `PlanningBlock` is its
 R3 Block. With design costs, an operator can be used only if it is
-built, as an arc of a network design problem.
+built, as an arc of a network design problem. `PlanningRelaxationSolver` is
+the relaxation of an enumerative Solver (say, `BranchAndXSolver`) over the
+prefixes of the plans: the children of a prefix are the operators that
+apply to the state it reaches (a `PlanningStepChange`, which moves the
+initial state of the `PlanningBlock`), and its bound is its cost plus that
+of an inner Solver of the `PlanningBlock` from that state, reoptimized from
+one state to the next (e.g., the linear program of the optimal cost
+partitioning), with the states reached by a costlier prefix pruned.
 
 
 ## Getting started

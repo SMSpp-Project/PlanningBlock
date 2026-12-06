@@ -27,11 +27,13 @@
 
 # macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-PBkOBJ = $(PBkSDR)/obj/PlanningBlock.o
+PBkOBJ = $(PBkSDR)/obj/PlanningBlock.o \
+	$(PBkSDR)/obj/PlanningRelaxationSolver.o
 
 PBkINC = -I$(PBkSDR)/include
 
-PBkH   = $(PBkSDR)/include/PlanningBlock.h
+PBkH   = $(PBkSDR)/include/PlanningBlock.h \
+	$(PBkSDR)/include/PlanningRelaxationSolver.h
 
 # the C++20 module [see makefile-mod of SMS++] - - - - - - - - - - - - - - -
 # the prefixes of the modules of the dependencies (e.g., UCBck) go in place
@@ -50,6 +52,13 @@ clean::
 $(PBkSDR)/obj/PlanningBlock.o: $(PBkSDR)/src/PlanningBlock.cpp \
 	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
 	$(CC) -c $(PBkSDR)/src/PlanningBlock.cpp -o $@ \
+	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
+
+$(PBkSDR)/obj/PlanningRelaxationSolver.o: \
+	$(PBkSDR)/src/PlanningRelaxationSolver.cpp \
+	$(PBkSDR)/include/PlanningRelaxationSolver.h \
+	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
+	$(CC) -c $(PBkSDR)/src/PlanningRelaxationSolver.cpp -o $@ \
 	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
 
 ########################## End of makefile ###################################

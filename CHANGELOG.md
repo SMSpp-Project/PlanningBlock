@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - initial module skeleton generated from ModuleTemplate
+- `PlanningRelaxationSolver`, the RelaxationSolver of an enumeration over
+  the prefixes of the plans of a `PlanningBlock` (e.g., by
+  `BranchAndXSolver`): `branch()` gives a `PlanningStepChange` per operator
+  that applies to the state the prefix reaches, i.e., the change of the
+  initial state that the operator makes, and `compute()` bounds the plans
+  with the prefix by its cost plus the bound of an inner Solver of the
+  `PlanningBlock` from that state (the BlockSolverConfig of the file
+  `str_PRS_BSCfg`, in additive mode, reoptimized from one state to the
+  next; none, i.e., h = 0, by default), the node being solved when the
+  state agrees with the goal and empty when no operator applies or, with
+  `intPRSTransp` 1, when a cheaper prefix has reached the same state; the
+  unit test finds the optimal plans of both tasks by a depth-first
+  branch-and-bound over it
 - `PlanningBlock` reads a planning task from the file `output.sas` of Fast
   Downward and from netCDF, writes it to netCDF, tells whether a sequence of
   operators is a plan, and builds by `set_structure()` one `MCFBlock` per

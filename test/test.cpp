@@ -15,7 +15,10 @@
  * calls the setters and the getters by their names in the methods
  * factory, applies a PlanningBlockChange and its undo and reads it back
  * from netCDF, and maps a solution and some Modification between the
- * PlanningBlock and its copy.
+ * PlanningBlock and its copy. Last, a depth-first branch-and-bound written
+ * here drives a PlanningRelaxationSolver with no inner Solver on both
+ * tasks, with and without the table of the states, and finds the optimal
+ * plans, the PlanningBlock back at its initial state at the end.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -35,6 +38,8 @@
 
 #include <fstream>
 
+#include <functional>
+
 #include <iostream>
 
 #include <numeric>
@@ -44,6 +49,8 @@
 #include <sstream>
 
 #include "PlanningBlock.h"
+
+#include "PlanningRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -745,6 +752,80 @@ void test_groups_labels( void )
 /*-------------------------------- main() ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+/// the depth-first branch-and-bound of the PlanningRelaxationSolver on the
+/// prefixes of the plans of a task, with h = 0: the cost of the plan found,
+/// which must be the optimum, and the plan itself
+
+void test_relaxation( const char * file , double opt , bool transp )
+{
+ const std::string sn = std::string( file ) + ", PlanningRelaxationSolver" +
+                        ( transp ? " with the table: " : ": " );
+ PlanningBlock p;
+ load( p , file );
+ const auto init = p.get_Init();
+ auto s = dynamic_cast< PlanningRelaxationSolver * >(
+		       Solver::new_Solver( "PlanningRelaxationSolver" ) );
+ check( s , sn + "the Solver factory" );
+ p.register_Solver( s );
+ s->set_par( PlanningRelaxationSolver::intPRSTransp , transp ? 1 : 0 );
+
+ // without the table the prefixes may cycle: they are cut at 12 steps
+ double best = Inf< double >();
+ std::vector< Block::Index > plan;
+ std::function< void( int ) > dfs = [ & ]( int depth ) {
+  if( s->compute() == Solver::kInfeasible )
+   return;
+  if( s->get_lb() >= best )
+   return;
+  if( s->get_true_ub() < Inf< double >() ) {
+   best = s->get_true_ub();
+   plan = s->prefix();
+   return;
+   }
+  if( depth >= 12 )
+   return;
+  for( auto c : s->branch() ) {
+   auto u = s->apply( c , true );
+   dfs( depth + 1 );
+   s->apply( u );
+   delete u;
+   delete c;
+   }
+  };
+ dfs( 0 );
+
+ check( std::abs( best - opt ) < 1e-9 , sn + "the optimal cost" );
+ check( p.get_Init() == init , sn + "the initial state back" );
+ double cost;
+ check( p.is_plan( plan , & cost ) && ( std::abs( cost - opt ) < 1e-9 ) ,
+	sn + "the plan" );
+ check( s->prefix().empty() && ( s->prefix_cost() == 0 ) ,
+	sn + "the prefix back to empty" );
+ p.unregister_Solvers( true );
+
+ // a PlanningStepChange and its netCDF round trip
+ PlanningStepChange pc( 2 , false , { 0 } , { 1 } );
+ const auto f = std::filesystem::temp_directory_path() / "pbstep.nc4";
+ {
+  netCDF::NcFile nf( f.string() , netCDF::NcFile::replace );
+  auto gr = nf.addGroup( "Change_0" );
+  pc.serialize( gr );
+  }
+ {
+  netCDF::NcFile nf( f.string() , netCDF::NcFile::read );
+  auto rc = Change::new_Change( "PlanningStepChange" );
+  rc->deserialize( nf.getGroup( "Change_0" ) );
+  auto r = dynamic_cast< PlanningStepChange * >( rc );
+  check( r && ( r->op() == 2 ) && ( ! r->forward() ) &&
+	 ( r->nms() == pc.nms() ) && ( r->values() == pc.values() ) ,
+	 sn + "PlanningStepChange netCDF round trip" );
+  delete rc;
+  }
+ std::filesystem::remove( f );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( int argc , char ** argv )
 {
  // the Block factory has the class, i.e., the library is linked in whole
@@ -775,6 +856,10 @@ int main( int argc , char ** argv )
   test_future_cost();
   test_state_copy();
   test_groups_labels();
+  for( bool transp : { false , true } ) {
+   test_relaxation( "gripper.sas" , 7 , transp );
+   test_relaxation( "line.sas" , 3 , transp );
+   }
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );
