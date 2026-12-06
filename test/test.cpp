@@ -9,9 +9,9 @@
  * plan into the Variable of the sub-Block [see set_plan_solution()] and
  * checks that it satisfies all the Constraint, that its cost is the value of
  * the Objective, and that it no longer does once one of its operators is
- * taken away. Then, on line.sas, it changes the availability and the costs
- * of the operators, the initial state and the goal, and checks which plans
- * are still feasible.
+ * taken away; the same for kGroups and kStar. Then, on line.sas, it changes
+ * the availability and the costs of the operators, the initial state and
+ * the goal, and checks which plans are still feasible.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -62,14 +62,22 @@ void check( bool ok , const std::string & what )
  }
 
 /*--------------------------------------------------------------------------*/
-/// the value of the Objective of the AbstractBlock of the operators
+/// the value of the Objective of the PlanningBlock and of its sub-Block,
+/// which in all the structures is the cost of the operators
 
 double operator_cost( PlanningBlock & pb )
 {
- auto obj = static_cast< FRealObjective * >(
-			       pb.get_operator_Block()->get_objective() );
- obj->compute();
- return( obj->value() );
+ double val = 0;
+ const auto add = [ & val ]( Objective * obj ) {
+  if( auto r = dynamic_cast< FRealObjective * >( obj ) ) {
+   r->compute();
+   val += r->value();
+   }
+  };
+ add( pb.get_objective() );
+ for( Index i = 0 ; i < pb.get_number_nested_Blocks() ; ++i )
+  add( pb.get_nested_Block( i )->get_objective() );
+ return( val );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -81,6 +89,19 @@ struct Task {
  double f_cost;
  std::vector< Index > f_wrong;
  };
+
+/*--------------------------------------------------------------------------*/
+
+std::string struct_name( int st )
+{
+ switch( st ) {
+  case( PlanningBlock::kStatic ):       return( "kStatic" );
+  case( PlanningBlock::kTimeExpanded ): return( "kTimeExpanded" );
+  case( PlanningBlock::kGroups ):       return( "kGroups" );
+  case( PlanningBlock::kStar ):         return( "kStar" );
+  default:                              return( "kNoStructure" );
+  }
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -140,14 +161,18 @@ void test_task( const Task & task )
   }
  std::filesystem::remove( file );
 
- // the two structures, with the plan written into their Variable
+ // the structures, with the plan written into their Variable
+ const double T = task.f_plan.size() + 1;
  const std::vector< std::pair< int , double > > structs = {
   { PlanningBlock::kStatic , task.f_cost } ,
-  { PlanningBlock::kTimeExpanded , double( task.f_plan.size() + 1 ) } };
+  { PlanningBlock::kTimeExpanded , T } ,
+  { PlanningBlock::kGroups , task.f_cost } ,
+  { PlanningBlock::kStar , T } };
 
  for( const auto & [ st , val ] : structs ) {
-  const std::string sn = name + ( st == PlanningBlock::kStatic ?
-				  ", kStatic" : ", kTimeExpanded" );
+  const std::string sn = name + ", " + struct_name( st );
+  const bool timed = ( st == PlanningBlock::kTimeExpanded ) ||
+                     ( st == PlanningBlock::kStar );
   PlanningBlock p;
   load( p , task.f_file );
   SimpleConfiguration< std::pair< int , double > > sc( { st , val } );
@@ -156,8 +181,18 @@ void test_task( const Task & task )
   p.generate_abstract_constraints();
   p.generate_objective();
 
-  check( p.get_number_nested_Blocks() == p.get_NVars() + 1 ,
-	 sn + ": the sub-Block" );
+  // one MCFBlock per variable, or per group, and the AbstractBlock of the
+  // operators; with kStar, the master and one AbstractBlock per leaf
+  const Index nsub = ( st == PlanningBlock::kStar ) ?
+                     1 + p.get_NVars() - p.get_star_center().size() :
+                     p.get_number_flows() + 1;
+  check( p.get_number_nested_Blocks() == nsub , sn + ": the sub-Block" );
+  if( ( st == PlanningBlock::kGroups ) && ( p.get_NVars() > 1 ) ) {
+   bool pair = false;
+   for( Index i = 0 ; i < p.get_number_flows() ; ++i )
+    pair = pair || ( p.get_flow_variables( i ).size() == 2 );
+   check( pair , sn + ": the groups of two variables" );
+   }
 
   p.set_plan_solution( task.f_plan );
   check( p.is_feasible( true ) , sn + ": the plan is feasible" );
@@ -169,7 +204,7 @@ void test_task( const Task & task )
    check( std::abs( cnt[ o ] - double( std::count( task.f_plan.begin() ,
 						   task.f_plan.end() , o ) ) )
 	  < 1e-9 , sn + ": the counts" );
-  if( st == PlanningBlock::kTimeExpanded )
+  if( timed )
    check( p.get_plan() == task.f_plan , sn + ": the plan read back" );
 
   // one use less of the first operator, the flows left as they are,
@@ -186,14 +221,15 @@ void test_task( const Task & task )
 
 void test_modifications( void )
 {
- // with kStatic, the bound 4 on the optimal cost gives the jump U = 1
+ // with no time index, the bound 4 on the optimal cost gives the jump U = 1
  const std::vector< std::pair< int , double > > structs = {
-  { PlanningBlock::kStatic , 4 } , { PlanningBlock::kTimeExpanded , 4 } };
+  { PlanningBlock::kStatic , 4 } , { PlanningBlock::kTimeExpanded , 4 } ,
+  { PlanningBlock::kGroups , 4 } , { PlanningBlock::kStar , 4 } };
 
  for( const auto & [ st , val ] : structs ) {
-  const bool stat = ( st == PlanningBlock::kStatic );
-  const std::string sn = std::string( "line.sas, " ) +
-                         ( stat ? "kStatic" : "kTimeExpanded" ) + ": ";
+  const bool stat = ( st == PlanningBlock::kStatic ) ||
+                    ( st == PlanningBlock::kGroups );
+  const std::string sn = "line.sas, " + struct_name( st ) + ": ";
   PlanningBlock p;
   load( p , "line.sas" );
   SimpleConfiguration< std::pair< int , double > > sc( { st , val } );
@@ -220,8 +256,8 @@ void test_modifications( void )
   check( p.get_available( 4 ) && ( ! p.get_x( 4 ).is_fixed() ) &&
 	 feasible( { 4 } ) , sn + "the jump enabled again" );
 
-  // the jump costs 5: with kStatic the bound 4 makes U = 0, and the jump is
-  // cut off, until it costs 3 again
+  // the jump costs 5: with no time index the bound 4 makes U = 0, and the
+  // jump is cut off, until it costs 3 again
   p.chg_costs( std::vector< double >{ 5 } , { 4 } );
   p.set_plan_solution( { 4 } );
   check( std::abs( operator_cost( p ) - 5 ) < 1e-9 , sn + "the new cost" );

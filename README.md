@@ -17,7 +17,11 @@ variable holding the flow on its domain transition graph: with no time index,
 linked by the counts of the operators (whose continuous relaxation is the
 state equation heuristic), or expanded over a horizon, linked by the
 operators of each step (the formulation of van den Briel, Vossen and
-Kambhampati for sequential plans) [see `set_structure()`]. The initial
+Kambhampati for sequential plans) [see `set_structure()`]. Two more
+structures use flows over groups of variables, whose Lagrangian dual is the
+optimal cost partitioning over their projections, and the star topology of
+Gnad and Hoffmann in the shape of `BendersDecompositionSolver`, with the
+center in the master and one subproblem per leaf. The initial
 state, the goal, the costs and the availability of the operators can be
 changed in place, and the change reaches the sub-Blocks as their own
 Modifications.

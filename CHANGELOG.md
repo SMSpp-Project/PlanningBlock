@@ -36,6 +36,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   operator is fixed to 0, and the coefficients of the `Objective`, and with
   `kStatic` the bounds on the counts, follow the costs; the unit test
   checks them on the line task in both structures
+- the structure `kGroups` of `PlanningBlock`, as `kStatic` with one
+  `MCFBlock` per group of variables on the transition graph of the
+  projection of the task on the group (the pairs of variables that some
+  operator links by default, or those of `set_variable_groups()`), whose
+  Lagrangian dual is the optimal cost partitioning over these projections
+- the structure `kStar` of `PlanningBlock`, the star topology of Gnad and
+  Hoffmann over a horizon in the shape of `BendersDecompositionSolver`: the
+  `PlanningBlock` holds the operators of the master, its first sub-Block the
+  flows of the center (a vertex cover of the interactions by default, or
+  that of `set_star_center()`), and each other sub-Block a leaf with its
+  flow and its operators
+- the containers of `Variable`, rows and bounds that `PlanningBlock` gives
+  to its `AbstractBlock`s are deleted with the structure, which they were
+  not before
+- the unit test checks `kGroups` and `kStar` as the other structures, the
+  `Modification`s included
 
 ### Changed
 

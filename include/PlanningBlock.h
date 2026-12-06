@@ -4,10 +4,11 @@
 /** @file
  * Header file for the class PlanningBlock, which implements the Block
  * concept [see Block.h] for a classical planning task in the finite-domain
- * (SAS+) representation, and builds out of it the trees of sub-Block whose
- * linking constraints LagrangianDualSolver relaxes: one MCFBlock per state
- * variable, with the flow on its domain transition graph, either with no
- * time index or expanded over a horizon.
+ * (SAS+) representation, and builds out of it the trees of sub-Block that
+ * LagrangianDualSolver and BendersDecompositionSolver decompose: one
+ * MCFBlock per state variable, or per group of them, with the flow on its
+ * transition graph, either with no time index or expanded over a
+ * horizon.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -36,6 +37,10 @@
 #include "FRowConstraint.h"
 
 #include "OneVarConstraint.h"
+
+#include <list>
+
+#include <map>
 
 /*--------------------------------------------------------------------------*/
 /*------------------------------ NAMESPACE ---------------------------------*/
@@ -71,21 +76,22 @@ namespace SMSpp_di_unipi_it
  * from the file output.sas that the translator of Fast Downward writes out
  * of a PDDL task; conditional effects and axioms are not supported.
  *
- * The PlanningBlock has no Variable of its own. Which tree of sub-Block it
- * has, if any, is chosen by set_structure() [see structure_type], and every
- * tree has the shape that LagrangianDualSolver requires: the father has no
+ * Which tree of sub-Block the PlanningBlock has, if any, is chosen by
+ * set_structure() [see structure_type]. All the trees but that of kStar
+ * have the shape that LagrangianDualSolver requires: the father has no
  * Variable and no Objective, and its Constraint, all linear, are the rows
- * linking the sub-Block. In both structures the domain transition graph of
- * \f$ v \f$ has the nodes \f$ D_v \f$ and a sink \f$ \tau_v \f$; operator
- * \f$ o \f$ changing \f$ v \f$ from \f$ p \f$ to \f$ q \f$ is the arc
- * \f$ ( p , q ) \f$ (all the arcs \f$ ( d , q ) \f$ with \f$ d \neq q \f$ if
- * \f$ p = -1 \f$), and the arcs into \f$ \tau_v \f$ come from every value,
- * those from the values other than \f$ G( v ) \f$ being closed if \f$ v \f$
- * is in the goal (so that changing the goal opens and closes arcs, and
- * changing the initial state moves the supply; see chg_goal() and
- * chg_init()). A plan induces
- * in it a unit flow from \f$ s_0( v ) \f$ to \f$ \tau_v \f$, i.e., an
- * MCFBlock with a unit of supply and one of demand and zero costs.
+ * linking the sub-Block; that of kStar has the shape that
+ * BendersDecompositionSolver requires. In all of them the domain transition
+ * graph of \f$ v \f$ has the nodes \f$ D_v \f$ and a sink \f$ \tau_v \f$;
+ * operator \f$ o \f$ changing \f$ v \f$ from \f$ p \f$ to \f$ q \f$ is the
+ * arc \f$ ( p , q ) \f$ (all the arcs \f$ ( d , q ) \f$ with
+ * \f$ d \neq q \f$ if \f$ p = -1 \f$), and the arcs into \f$ \tau_v \f$
+ * come from every value, those from the values other than \f$ G( v ) \f$
+ * being closed if \f$ v \f$ is in the goal (so that changing the goal opens
+ * and closes arcs, and changing the initial state moves the supply; see
+ * chg_goal() and chg_init()). A plan induces in it a unit flow from
+ * \f$ s_0( v ) \f$ to \f$ \tau_v \f$, i.e., an MCFBlock with a unit of
+ * supply and one of demand and zero costs.
  *
  * - kStatic: one MCFBlock per variable on its domain transition graph, and
  *   one AbstractBlock with the counts \f$ Y_o \geq 0 \f$ of the operators,
@@ -123,6 +129,46 @@ namespace SMSpp_di_unipi_it
  *   plan of at most \f$ T \f$ steps [see get_plan()]. This is the
  *   formulation of van den Briel, Vossen and Kambhampati (JAIR 2008) for
  *   sequential plans.
+ *
+ * - kGroups: as kStatic, but with one MCFBlock per group \f$ P \f$ of
+ *   variables [see set_variable_groups()] on the transition graph of the
+ *   projection of the task on \f$ P \f$, whose nodes are the assignments to
+ *   \f$ P \f$ and whose arcs are the operators that change some variable
+ *   of \f$ P \f$, from each node where their prevail conditions and
+ *   effects on \f$ P \f$ allow them to the node they lead to (the row of
+ *   \f$ o \f$ is \f$ \leq \f$ if \f$ o \f$ may leave the node as it is).
+ *   The groups may overlap, and with all of them of one variable this is
+ *   kStatic. Its continuous relaxation, and hence the Lagrangian dual of
+ *   the father, gives the optimal cost partitioning over the projections on
+ *   the groups (Pommerening et al., ICAPS 2019), which is usually stronger
+ *   than that over single variables; by default, the groups are the pairs
+ *   of variables that some operator links, one changing and the other
+ *   changed or read, and the variables in no pair alone.
+ *
+ * - kStar: the flows of kTimeExpanded over the horizon \f$ T \f$, for the
+ *   star topology of Gnad and Hoffmann (AIJ 2018): the variables are split
+ *   into a center [see set_star_center()] and leaves, and the plans are
+ *   those that apply at each step at most one operator per factor (the
+ *   center, or a leaf), which can be applied in any order. An operator that
+ *   changes the variable of one leaf alone, and reads only it and the
+ *   center, belongs to that leaf, and the others to the master. The first
+ *   sub-Block is an AbstractBlock with the MCFBlock of the center, and the
+ *   PlanningBlock has the binary \f$ x_{o,t} \f$ of the operators of the
+ *   master, with their costs as its Objective, the copies of the values of
+ *   the center that the operators of the leaves read, and the rows of
+ *   kTimeExpanded that involve these alone, one row
+ *   \f$ \sum_o x_{o,t} \leq 1 \f$ per step being over the operators of
+ *   the master that change the center or nothing. Each of the other
+ *   sub-Block is the AbstractBlock of a leaf, with its MCFBlock, the
+ *   \f$ x_{o,t} \f$ of its operators, continuous, with their costs as its
+ *   Objective, and the rows of kTimeExpanded that involve its flow or its
+ *   operators, which are linear in the Variable of the PlanningBlock. This
+ *   is the shape of BendersDecompositionSolver with the master in position
+ *   0 (vintMasterBlock = { 0 }): given an integer master, each leaf is a
+ *   flow with some arcs closed, whose continuous relaxation has an integer
+ *   solution, and hence the cuts of its linear dual are exact. By default,
+ *   the center is a vertex cover of the pairs of variables that some
+ *   operator links, so that no operator touches two leaves.
  *
  * An effect that sets the value it requires changes nothing, and it is
  * dealt with as a prevail condition. An operator that has been disabled
@@ -171,7 +217,9 @@ class PlanningBlock : public Block
  enum structure_type {
   kNoStructure = 0 ,  ///< no sub-Block
   kStatic = 2 ,       ///< flows with no time index and the counts
-  kTimeExpanded = 3   ///< flows over a horizon and the operators per step
+  kTimeExpanded = 3 , ///< flows over a horizon and the operators per step
+  kGroups = 4 ,       ///< as kStatic, with flows over groups of variables
+  kStar = 6           ///< as kTimeExpanded, a master and the leaves
   };
 
 /*--------------------------------------------------------------------------*/
@@ -235,15 +283,34 @@ class PlanningBlock : public Block
   * either a SimpleConfiguration< int >, the structure_type, or a
   * SimpleConfiguration< std::pair< int , double > >, the structure_type and
   * a number: the bound \f$ \bar{C} \f$ on the cost of an optimal plan for
-  * kStatic (if it is not positive, the number of states bounds the counts)
-  * and the horizon \f$ T \f$, which is mandatory, for kTimeExpanded [see the
-  * class comments].
+  * kStatic and kGroups (if it is not positive, the number of states bounds
+  * the counts) and the horizon \f$ T \f$, which is mandatory, for
+  * kTimeExpanded and kStar [see the class comments].
   *
   * The structure can be changed as long as the abstract representation has
   * not been generated, the sub-Block being thrown away and built anew;
   * after that it throws std::logic_error. */
 
  void set_structure( Configuration * strc = nullptr ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// sets the groups of variables of kGroups
+ /** Sets the groups of variables over which kGroups builds its flows, each
+  * a nonempty set of variables (the groups may overlap); an empty vector
+  * gives the default ones [see the class comments]. A group must have at
+  * most 1e6 assignments. If the structure is kGroups it is built again,
+  * which throws std::logic_error once the abstract representation has been
+  * generated; the groups are forgotten when a new task is loaded. */
+
+ void set_variable_groups( std::vector< std::vector< Index > > && groups );
+
+/*--------------------------------------------------------------------------*/
+ /// sets the center of kStar
+ /** Sets the variables of the center of kStar, the others being the leaves;
+  * an empty vector gives the default one [see the class comments]. If the
+  * structure is kStar it is built again, as in set_variable_groups(). */
+
+ void set_star_center( std::vector< Index > && center );
 
 /*--------------------------------------------------------------------------*/
  /// generates the Variable of the sub-Block, building them if needed
@@ -321,23 +388,38 @@ class PlanningBlock : public Block
  /// the horizon of kTimeExpanded, 0 otherwise
  [[nodiscard]] Index get_horizon( void ) const { return( f_horizon ); }
 
- /// the MCFBlock of variable v in the current structure
- [[nodiscard]] MCFBlock * get_flow( Index v ) const {
-  return( static_cast< MCFBlock * >( v_Block.at( v ) ) );
+ /// the number of MCFBlock of the current structure
+ [[nodiscard]] Index get_number_flows( void ) const {
+  return( v_flow.size() );
   }
 
- /// the AbstractBlock of the counts or of the operators per step
+ /// the i-th MCFBlock of the current structure: that of variable i, or of
+ /// the i-th group with kGroups
+ [[nodiscard]] MCFBlock * get_flow( Index i ) const {
+  return( v_flow.at( i ) );
+  }
+
+ /// the variables of the i-th MCFBlock of the current structure
+ [[nodiscard]] const std::vector< Index > & get_flow_variables( Index i )
+  const { return( v_fvars.at( i ) ); }
+
+ /// the center of the current kStar, empty with another structure
+ [[nodiscard]] const std::vector< Index > & get_star_center( void ) const {
+  return( v_center );
+  }
+
+ /// the AbstractBlock of the counts or of the operators per step, nullptr
+ /// with kStar
  [[nodiscard]] AbstractBlock * get_operator_Block( void ) const {
   return( f_YB );
   }
 
- /// the Variable of operator o: Y_o with kStatic, x_{o,t} with
- /// kTimeExpanded; throws std::logic_error if there is none
+ /// the Variable of operator o: Y_o with kStatic and kGroups, x_{o,t}
+ /// otherwise; throws std::logic_error if there is none
  [[nodiscard]] ColVariable & get_x( Index o , Index t = 0 ) const {
-  if( ( ! v_Y ) || ( o >= get_NOps() ) ||
-      ( ( o + t * get_NOps() ) >= v_Y->size() ) )
+  if( ( o >= get_NOps() ) || ( ( o + t * get_NOps() ) >= v_x.size() ) )
    throw( std::logic_error( "PlanningBlock::get_x: no such Variable" ) );
-  return( ( *v_Y )[ o + t * get_NOps() ] );
+  return( *v_x[ o + t * get_NOps() ] );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -345,16 +427,17 @@ class PlanningBlock : public Block
 /*--------------------------------------------------------------------------*/
 
  /// the counts of the operators in the current solution of the sub-Block
- /** With kStatic, the values of the \f$ Y_o \f$; with kTimeExpanded, the
-  * sums over the steps of the \f$ x_{o,t} \f$. Throws std::logic_error if
+ /** With kStatic and kGroups, the values of the \f$ Y_o \f$; otherwise,
+  * the sums over the steps of the \f$ x_{o,t} \f$. Throws std::logic_error if
   * there is no structure or the Variable have not been generated. */
 
  [[nodiscard]] std::vector< double > get_counts( void ) const;
 
- /// the plan in the current solution of kTimeExpanded
- /** The operators \f$ o \f$ with \f$ x_{o,t} \geq 1/2 \f$, step by step;
-  * the solution is assumed to be integer. Throws std::logic_error if the
-  * structure is not kTimeExpanded or the Variable have not been
+ /// the plan in the current solution of kTimeExpanded or kStar
+ /** The operators \f$ o \f$ with \f$ x_{o,t} \geq 1/2 \f$, step by step
+  * (with kStar, those of one step can be applied in any order); the
+  * solution is assumed to be integer. Throws std::logic_error if the
+  * structure is not over a horizon or the Variable have not been
   * generated. */
 
  [[nodiscard]] std::vector< Index > get_plan( void ) const;
@@ -370,10 +453,11 @@ class PlanningBlock : public Block
 
  /// writes the solution that \p plan induces into the current structure
  /** Writes into the Variable of the sub-Block the solution that the plan
-  * \p plan induces: the counts of its operators (kStatic) or the operators
-  * of each step (kTimeExpanded, which needs the plan to have at most
-  * get_horizon() operators), and in each MCFBlock the flow that the values
-  * of its variable follow. Throws std::invalid_argument if \p plan is not a
+  * \p plan induces: the counts of its operators (kStatic and kGroups) or the
+  * operators of each step (kTimeExpanded and kStar, which need the plan to
+  * have at most get_horizon() operators), and in each MCFBlock the flow that
+  * the values of its variables follow (and, with kStar, the copies of the
+  * values of the center). Throws std::invalid_argument if \p plan is not a
   * plan [see is_plan()] or is too long, and std::logic_error if there is no
   * structure or the Variable have not been generated. */
 
@@ -489,40 +573,98 @@ class PlanningBlock : public Block
  Index f_horizon;  ///< the horizon T of kTimeExpanded
  double f_bound;   ///< the bound on the optimal cost of kStatic
 
- AbstractBlock * f_YB;  ///< the AbstractBlock of the operators
+ std::vector< std::vector< Index > > v_groups_set;  ///< set_variable_groups()
+ std::vector< Index > v_center_set;                ///< set_star_center()
 
- /// the Variable of f_YB, owned by it: Y_o, or x_{o,t} at o + t * NOps
+ AbstractBlock * f_YB;  ///< the AbstractBlock of the operators
+ AbstractBlock * f_center = nullptr;  ///< the AbstractBlock of the center
+
+ /// the containers of Variable, rows and bounds given to the AbstractBlock,
+ /// which do not delete them
+ std::list< std::vector< ColVariable > > v_xstore;
+ std::list< std::vector< FRowConstraint > > v_rstore;
+ std::list< std::vector< BoxConstraint > > v_ubstore;
+
+ /// the Variable of f_YB: Y_o, or x_{o,t} at o + t * NOps
  std::vector< ColVariable > * v_Y = nullptr;
 
- /// the upper bounds Y_o <= U_o of kStatic, one per operator, owned by f_YB
+ /// the upper bounds Y_o <= U_o of kStatic and kGroups, one per operator
  std::vector< BoxConstraint > * v_UB = nullptr;
 
- /// the rows sum_o x_{o,t} <= 1 of kTimeExpanded, owned by f_YB
+ /// the rows sum_o x_{o,t} <= 1 of kTimeExpanded
  std::vector< FRowConstraint > * v_step = nullptr;
 
  FRealObjective f_Yobj;  ///< the Objective of f_YB
 
- /// for each operator o, the variables it changes and, for each of them,
- /// the arcs of o in its MCFBlock (those of step 0 with kTimeExpanded)
+ /// the variables of each MCFBlock, and the radix of each of them in the
+ /// number of a node (a node being an assignment to the variables)
+ std::vector< std::vector< Index > > v_fvars;
+ std::vector< std::vector< Index > > v_radix;  ///< see v_fvars
+
+ std::vector< MCFBlock * > v_flow;  ///< the MCFBlock, owned by the sub-Block
+
+ /// the Variable of each operator: Y_o, or x_{o,t} at o + t * NOps
+ std::vector< ColVariable * > v_x;
+
+ /// where the coefficient of the x of an operator is in an Objective: that
+ /// of x_{o,t} is the ( f_pos + t * f_stride )-th
+ struct XPos {
+  FRealObjective * f_obj = nullptr;
+  Index f_pos = 0;
+  Index f_stride = 0;
+  };
+ std::vector< XPos > v_xpos;  ///< the XPos of each operator
+
+ /// for each operator o, the MCFBlock where it has arcs and, for each of
+ /// them, the arcs of o in it (those of step 0 over a horizon)
  std::vector< std::vector< std::pair< Index , std::vector< Index > > > >
  v_arcs;
 
- /// for each entry of v_arcs, whether o sets the variable whatever its
- /// value, i.e., with the value -1 before
- std::vector< std::vector< bool > > v_any;
+ /// for each entry of v_arcs, whether the linking row is <=, i.e., o may
+ /// leave the node as it is
+ std::vector< std::vector< bool > > v_le;
 
- /// with kTimeExpanded, the number of the arcs of each step in the MCFBlock
- /// of each variable
+ /// over a horizon, the number of the arcs of each step in each MCFBlock
  std::vector< Index > v_step_arcs;
 
- /// with kTimeExpanded, the arc keeping value d of variable v at step 0
+ /// over a horizon, the arc keeping value d of the variable of the i-th
+ /// MCFBlock at step 0
  std::vector< std::vector< Index > > v_keep;
 
- /// the first arc into the sink in the MCFBlock of each variable
+ /// the first arc into the sink in each MCFBlock
  std::vector< Index > v_sink;
 
  std::vector< FRowConstraint > v_link;     ///< the linking rows
  std::vector< FRowConstraint > v_prevail;  ///< the prevail rows
+ std::vector< FRowConstraint > v_rstep;    ///< the step rows of kStar
+ std::vector< FRowConstraint > v_rcopy;    ///< the copy rows of kStar
+
+ /// all the rows, these of this Block and those of the AbstractBlock
+ std::vector< std::vector< FRowConstraint > * > v_rows;
+
+ std::vector< Index > v_center;  ///< the center of kStar
+
+ /// the Variable of kStar: the x of the master, x_{o,t} at
+ /// loc( o ) + t * f_nmaster, and the copies, f_nmaster * T + k * T + t
+ std::vector< ColVariable > v_rx;
+
+ Index f_nmaster = 0;  ///< the number of operators of the master of kStar
+
+ FRealObjective f_robj;  ///< the Objective of kStar
+
+ std::list< FRealObjective > v_lobj;  ///< the Objective of the leaves
+
+ /// with kStar, the position of the sub-Block of the leaf of each variable,
+ /// Inf< Index >() for the center
+ std::vector< Index > v_leafblk;
+
+ /// with kStar, the leaf of each operator, -1 for the master
+ std::vector< int > v_owner;
+
+ /// with kStar, the values ( w , d ) of the center that some operator of a
+ /// leaf reads, the k-th having its copies, and their k
+ std::vector< std::pair< Index , Index > > v_copy;
+ std::map< std::pair< Index , Index > , Index > m_copy;  ///< see v_copy
 
  unsigned char AR;  ///< bit-wise coded: what abstract is there
 
@@ -555,14 +697,55 @@ class PlanningBlock : public Block
  /// builds the sub-Block of the structure
  void build_structure( void );
 
- /// builds the MCFBlock of kStatic for variable v
- MCFBlock * build_static_flow( Index v );
+ /// builds the master and the leaves of kStar
+ void build_star( void );
 
- /// builds the MCFBlock of kTimeExpanded for variable v
- MCFBlock * build_time_flow( Index v );
+ /// builds the i-th MCFBlock with no time index
+ MCFBlock * build_group_flow( Index i );
+
+ /// builds the i-th MCFBlock over the horizon, of one variable
+ MCFBlock * build_time_flow( Index i );
+
+ /// whether the structure is over a horizon
+ [[nodiscard]] bool is_timed( void ) const {
+  return( ( f_structure == kTimeExpanded ) || ( f_structure == kStar ) );
+  }
 
  /// the number of states, +infinity if it does not fit a double
  [[nodiscard]] double num_states( void ) const;
+
+ /// the node of the i-th MCFBlock of the assignment s (at step 0)
+ [[nodiscard]] Index node_of( Index i , const std::vector< Index > & s )
+  const;
+
+ /// the number of assignments to the variables of the i-th MCFBlock
+ [[nodiscard]] Index factor_size( Index i ) const;
+
+ /// whether variable v is one of those of the i-th MCFBlock
+ [[nodiscard]] bool in_factor( Index i , Index v ) const;
+
+ /// whether node n of the i-th MCFBlock agrees with the goal
+ [[nodiscard]] bool agrees_with_goal( Index i , Index n ) const;
+
+ /// with kStar, whether o changes some variable and only of the leaves
+ [[nodiscard]] bool changes_leaves_only( Index o ) const;
+
+ /// with kStar, the position in v_rx of the copy of ( w , d ) at step t
+ [[nodiscard]] Index copy_index( Index w , Index d , Index t ) const;
+
+ /// the pairs of variables that some operator links, one changing
+ [[nodiscard]] std::vector< std::pair< Index , Index > > interactions( void )
+  const;
+
+ /// the default groups of kGroups [see the class comments]
+ [[nodiscard]] std::vector< std::vector< Index > > default_groups( void )
+  const;
+
+ /// the default center of kStar [see the class comments]
+ [[nodiscard]] std::vector< Index > default_center( void ) const;
+
+ /// clears the structure if it is st, throwing if it cannot be
+ void rebuild_if( int st , const std::string & prfx );
 
  /// the bound U_o of kStatic on the count of operator o
  [[nodiscard]] double count_bound( Index o ) const;

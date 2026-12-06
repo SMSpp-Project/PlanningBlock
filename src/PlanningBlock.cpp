@@ -22,7 +22,13 @@
 
 #include <algorithm>
 
+#include <array>
+
 #include <cmath>
+
+#include <map>
+
+#include <set>
 
 #include <sstream>
 
@@ -383,21 +389,23 @@ void PlanningBlock::set_structure( Configuration * strc )
 				 "SimpleConfiguration< int > or < std::pair<"
 				 " int , double > >" ) );
 
- if( ( st != kNoStructure ) && ( st != kStatic ) && ( st != kTimeExpanded ) )
+ if( ( st != kNoStructure ) && ( st != kStatic ) && ( st != kTimeExpanded ) &&
+     ( st != kGroups ) && ( st != kStar ) )
   throw( std::invalid_argument( _prfx + "unknown structure " +
 				std::to_string( st ) ) );
 
+ const bool timed = ( st == kTimeExpanded ) || ( st == kStar );
  Index T = 0;
- if( st == kTimeExpanded ) {
+ if( timed ) {
   if( val < 1 )
-   throw( std::invalid_argument( _prfx + "kTimeExpanded needs a positive "
-				 "horizon" ) );
+   throw( std::invalid_argument( _prfx + "a structure over a horizon needs "
+				 "a positive horizon" ) );
   T = Index( val );
   }
- const double bound = ( st == kStatic ) && ( val > 0 ) ? val : 0;
+ const double bound = ( ! timed ) && ( val > 0 ) ? val : 0;
 
  if( ( st == f_structure ) && ( T == f_horizon ) && ( bound == f_bound ) &&
-     ( ( st == kNoStructure ) || ( ! v_Block.empty() ) ) )
+     ( ( st == kNoStructure ) || ( ! v_flow.empty() ) ) )
   return;  // the structure is the one asked for
 
  if( AR & HasVar )
@@ -416,12 +424,59 @@ void PlanningBlock::set_structure( Configuration * strc )
 
 /*--------------------------------------------------------------------------*/
 
+void PlanningBlock::set_variable_groups(
+			     std::vector< std::vector< Index > > && groups )
+{
+ static const std::string _prfx = "PlanningBlock::set_variable_groups: ";
+
+ for( const auto & g : groups ) {
+  if( g.empty() )
+   throw( std::invalid_argument( _prfx + "empty group" ) );
+  std::vector< bool > in( get_NVars() , false );
+  for( auto v : g ) {
+   if( ( v >= get_NVars() ) || in[ v ] )
+    throw( std::invalid_argument( _prfx + "wrong or repeated variable " +
+				  std::to_string( v ) ) );
+   in[ v ] = true;
+   }
+  }
+
+ rebuild_if( kGroups , _prfx );
+ v_groups_set = std::move( groups );
+ if( ( f_structure == kGroups ) && v_flow.empty() )
+  build_structure();
+
+ }  // end( PlanningBlock::set_variable_groups )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_star_center( std::vector< Index > && center )
+{
+ static const std::string _prfx = "PlanningBlock::set_star_center: ";
+
+ std::vector< bool > in( get_NVars() , false );
+ for( auto v : center ) {
+  if( ( v >= get_NVars() ) || in[ v ] )
+   throw( std::invalid_argument( _prfx + "wrong or repeated variable " +
+				 std::to_string( v ) ) );
+  in[ v ] = true;
+  }
+
+ rebuild_if( kStar , _prfx );
+ v_center_set = std::move( center );
+ if( ( f_structure == kStar ) && v_flow.empty() )
+  build_structure();
+
+ }  // end( PlanningBlock::set_star_center )
+
+/*--------------------------------------------------------------------------*/
+
 void PlanningBlock::generate_abstract_variables( Configuration * stvv )
 {
  if( AR & HasVar )  // the Variable are there already
   return;           // nothing to do
 
- if( ( f_structure != kNoStructure ) && v_Block.empty() )
+ if( ( f_structure != kNoStructure ) && v_flow.empty() )
   build_structure();
 
  // the continuous relaxation, if the Configuration asks for it
@@ -429,9 +484,9 @@ void PlanningBlock::generate_abstract_variables( Configuration * stvv )
  if( ( ! c ) && f_BlockConfig )
   c = dynamic_cast< SimpleConfiguration< int > * >(
                         f_BlockConfig->f_static_variables_Configuration );
- if( c && ( c->value() == 1 ) && v_Y )
-  for( auto & y : *v_Y )
-   y.set_type( ColVariable::kNonNegative , eNoMod );
+ if( c && ( c->value() == 1 ) )
+  for( auto x : v_x )
+   x->set_type( ColVariable::kNonNegative , eNoMod );
 
  Block::generate_abstract_variables();  // these of the sub-Block
 
@@ -457,44 +512,66 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
   }
 
  const Index no = get_NOps();
- const Index T = ( f_structure == kTimeExpanded ) ? f_horizon : 1;
+ const bool timed = is_timed();
+ const bool star = ( f_structure == kStar );
+ const Index T = timed ? f_horizon : 1;
 
- // the coefficients of the rows, and whether each linking one is <=
- std::vector< std::pair< LinearFunction::v_coeff_pair , bool > > link;
- std::vector< LinearFunction::v_coeff_pair > prv;
+ // the rows, by the Block they go to (nullptr for this one) and by kind
+ enum { cLink = 0 , cPrevail , cStep , cCopy , cKinds };
+ static const char * names[ cKinds ] = { "Link" , "Prevail" , "Step" ,
+					  "Copy" };
+ struct Row {
+  LinearFunction::v_coeff_pair f_coeffs;
+  double f_lhs;
+  double f_rhs;
+  };
+ std::map< Block * , std::array< std::vector< Row > , cKinds > > rows;
+
+ // the leaf Block of variable v in kStar, nullptr for this one
+ const auto leaf = [ & ]( Index v ) -> Block * {
+  return( ( star && ( v_leafblk[ v ] < Inf< Index >() ) ) ?
+	  v_Block[ v_leafblk[ v ] ] : nullptr );
+  };
 
  for( Index t = 0 ; t < T ; ++t )
   for( Index o = 0 ; o < no ; ++o ) {
-   auto y = & ( *v_Y )[ o + t * no ];
+   auto x = v_x[ o + t * no ];
 
-   // sum of the flows on the arcs of o in the graph of v, minus y: = 0, or
-   // <= 0 with kStatic if o sets v whatever its value [see build_*_flow()]
+   // sum of the flows on the arcs of o in the graph of a factor, minus x:
+   // = 0, or <= 0 if o may leave the factor as it is [see build_*_flow()]
    for( Index i = 0 ; i < v_arcs[ o ].size() ; ++i ) {
-    const auto & [ v , arcs ] = v_arcs[ o ][ i ];
-    auto mcf = get_flow( v );
-    const Index off = ( f_structure == kTimeExpanded ) ?
-                      t * v_step_arcs[ v ] : 0;
+    const auto & [ f , arcs ] = v_arcs[ o ][ i ];
+    auto mcf = v_flow[ f ];
+    const Index off = timed ? t * v_step_arcs[ f ] : 0;
     LinearFunction::v_coeff_pair coeffs;
     coeffs.reserve( arcs.size() + 1 );
     for( auto a : arcs )
      coeffs.emplace_back( mcf->i2p_x( a + off ) , 1.0 );
-    coeffs.emplace_back( y , -1.0 );
-    link.emplace_back( std::move( coeffs ) ,
-		       v_any[ o ][ i ] && ( f_structure == kStatic ) );
+    coeffs.emplace_back( x , -1.0 );
+    const double lhs = v_le[ o ][ i ] ? -Inf< double >() : 0;
+    rows[ leaf( v_fvars[ f ].front() ) ][ cLink ].push_back(
+					  { std::move( coeffs ) , lhs , 0 } );
     }
 
-   if( f_structure != kTimeExpanded )
+   if( ! timed )
     continue;
 
    // x_{o,t} <= the flow keeping w at d from t to t + 1, for each prevail
-   // condition ( w , d ) of o, including the effects that change nothing
+   // condition ( w , d ) of o, including the effects that change nothing;
+   // in kStar, a leaf operator reads a value of the center from its copy
    const auto prevail = [ & ]( Index w , Index d ) {
-    auto mcf = get_flow( w );
+    ColVariable * keep = v_flow[ w ]->i2p_x( v_keep[ w ][ d ] +
+					     t * v_step_arcs[ w ] );
+    Block * home = leaf( w );
+    if( star && ( ! home ) && ( v_owner[ o ] >= 0 ) ) {
+     home = v_Block[ v_leafblk[ v_owner[ o ] ] ];
+     keep = & v_rx[ copy_index( w , d , t ) ];
+     }
     LinearFunction::v_coeff_pair coeffs( 2 );
-    coeffs[ 0 ] = { y , 1.0 };
-    coeffs[ 1 ] = { mcf->i2p_x( v_keep[ w ][ d ] + t * v_step_arcs[ w ] ) ,
-		    -1.0 };
-    prv.push_back( std::move( coeffs ) );
+    coeffs[ 0 ] = { x , 1.0 };
+    coeffs[ 1 ] = { keep , -1.0 };
+    rows[ home ][ cPrevail ].push_back( { std::move( coeffs ) ,
+					  -Inf< double >() , 0 } );
     };
 
    for( const auto & [ w , d ] : v_Ops[ o ].f_prevail )
@@ -504,24 +581,56 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
      prevail( e.f_var , e.f_post );
    }
 
- v_link.resize( link.size() );
- for( Index i = 0 ; i < link.size() ; ++i ) {
-  v_link[ i ].set_lhs( link[ i ].second ? -Inf< double >() : 0 , eNoMod );
-  v_link[ i ].set_rhs( 0 , eNoMod );
-  v_link[ i ].set_function( new LinearFunction(
-				     std::move( link[ i ].first ) ) , eNoMod );
-  }
- add_static_constraint( v_link , "Link" );
+ if( star ) {
+  // one operator per step on the center: those of the master that change
+  // it or change nothing [see the class comments]
+  for( Index t = 0 ; t < T ; ++t ) {
+   LinearFunction::v_coeff_pair coeffs;
+   for( Index o = 0 ; o < no ; ++o )
+    if( ( v_owner[ o ] < 0 ) && ( ! changes_leaves_only( o ) ) )
+     coeffs.emplace_back( v_x[ o + t * no ] , 1.0 );
+   if( ! coeffs.empty() )
+    rows[ nullptr ][ cStep ].push_back( { std::move( coeffs ) ,
+					  -Inf< double >() , 1 } );
+   }
 
- v_prevail.resize( prv.size() );
- for( Index i = 0 ; i < prv.size() ; ++i ) {
-  v_prevail[ i ].set_lhs( -Inf< double >() , eNoMod );
-  v_prevail[ i ].set_rhs( 0 , eNoMod );
-  v_prevail[ i ].set_function( new LinearFunction( std::move( prv[ i ] ) ) ,
-			       eNoMod );
+  // the copies of the values of the center that the leaf operators read
+  for( Index k = 0 ; k < v_copy.size() ; ++k ) {
+   const auto [ w , d ] = v_copy[ k ];
+   for( Index t = 0 ; t < T ; ++t ) {
+    LinearFunction::v_coeff_pair coeffs( 2 );
+    coeffs[ 0 ] = { & v_rx[ copy_index( w , d , t ) ] , 1.0 };
+    coeffs[ 1 ] = { v_flow[ w ]->i2p_x( v_keep[ w ][ d ] +
+					t * v_step_arcs[ w ] ) , -1.0 };
+    rows[ nullptr ][ cCopy ].push_back( { std::move( coeffs ) , 0 , 0 } );
+    }
+   }
   }
- if( ! v_prevail.empty() )
-  add_static_constraint( v_prevail , "Prevail" );
+
+ // the rows into their containers: those of this Block are its own, those
+ // of a leaf are kept here and given to the leaf
+ std::array< std::vector< FRowConstraint > * , cKinds > mine = {
+  & v_link , & v_prevail , & v_rstep , & v_rcopy };
+ for( auto & [ b , kinds ] : rows )
+  for( int k = 0 ; k < cKinds ; ++k ) {
+   auto & rs = kinds[ k ];
+   if( rs.empty() )
+    continue;
+   auto & cont = b ? v_rstore.emplace_back( rs.size() ) : *mine[ k ];
+   cont.resize( rs.size() );
+   for( Index i = 0 ; i < rs.size() ; ++i ) {
+    cont[ i ].set_lhs( rs[ i ].f_lhs , eNoMod );
+    cont[ i ].set_rhs( rs[ i ].f_rhs , eNoMod );
+    auto lf = new LinearFunction( std::move( rs[ i ].f_coeffs ) );
+    cont[ i ].set_function( lf , eNoMod );
+    }
+   if( b )
+    static_cast< AbstractBlock * >( b )->add_static_constraint( cont ,
+							       names[ k ] );
+   else
+    add_static_constraint( cont , names[ k ] );
+   v_rows.push_back( & cont );
+   }
 
  AR |= HasCns;
 
@@ -548,14 +657,14 @@ void PlanningBlock::generate_objective( Configuration * objc )
 
 std::vector< double > PlanningBlock::get_counts( void ) const
 {
- if( ( f_structure == kNoStructure ) || ( ! v_Y ) )
+ if( v_x.empty() )
   throw( std::logic_error( "PlanningBlock::get_counts: no structure or no "
 			   "Variable" ) );
 
  const Index no = get_NOps();
  std::vector< double > cnt( no , 0 );
- for( Index i = 0 ; i < v_Y->size() ; ++i )
-  cnt[ i % no ] += ( *v_Y )[ i ].get_value();
+ for( Index i = 0 ; i < v_x.size() ; ++i )
+  cnt[ i % no ] += v_x[ i ]->get_value();
  return( cnt );
 
  }  // end( PlanningBlock::get_counts )
@@ -564,15 +673,15 @@ std::vector< double > PlanningBlock::get_counts( void ) const
 
 std::vector< Block::Index > PlanningBlock::get_plan( void ) const
 {
- if( ( f_structure != kTimeExpanded ) || ( ! v_Y ) )
+ if( ( ! is_timed() ) || v_x.empty() )
   throw( std::logic_error( "PlanningBlock::get_plan: the structure is not "
-			   "kTimeExpanded or there are no Variable" ) );
+			   "over a horizon or there are no Variable" ) );
 
  const Index no = get_NOps();
  std::vector< Index > plan;
  for( Index t = 0 ; t < f_horizon ; ++t )
   for( Index o = 0 ; o < no ; ++o )
-   if( ( *v_Y )[ o + t * no ].get_value() >= 0.5 )
+   if( v_x[ o + t * no ]->get_value() >= 0.5 )
     plan.push_back( o );
  return( plan );
 
@@ -616,67 +725,78 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
 {
  static const std::string _prfx = "PlanningBlock::set_plan_solution: ";
 
- if( ( f_structure == kNoStructure ) || ( ! v_Y ) )
+ if( v_x.empty() )
   throw( std::logic_error( _prfx + "no structure or no Variable" ) );
  if( ! is_plan( plan ) )
   throw( std::invalid_argument( _prfx + "not a plan" ) );
- if( ( f_structure == kTimeExpanded ) && ( plan.size() > f_horizon ) )
+ const bool timed = is_timed();
+ if( timed && ( plan.size() > f_horizon ) )
   throw( std::invalid_argument( _prfx + "the plan is longer than the "
 				"horizon" ) );
 
- const Index nv = get_NVars();
+ const Index nf = v_flow.size();
  const Index no = get_NOps();
- const bool tx = ( f_structure == kTimeExpanded );
 
- std::vector< double > y( v_Y->size() , 0 );
- std::vector< std::vector< double > > f( nv );
- for( Index v = 0 ; v < nv ; ++v )
-  f[ v ].assign( get_flow( v )->get_NArcs() , 0 );
+ std::vector< double > y( v_x.size() , 0 );
+ std::vector< std::vector< double > > f( nf );
+ for( Index i = 0 ; i < nf ; ++i )
+  f[ i ].assign( v_flow[ i ]->get_NArcs() , 0 );
+
+ // the arc of o in the graph of factor i leaving the node n at step 0
+ const auto arc_from = [ & ]( Index o , Index i , Index n ) {
+  for( const auto & [ g , arcs ] : v_arcs[ o ] )
+   if( g == i )
+    for( auto a : arcs )
+     if( v_flow[ i ]->get_SN( a ) == n + 1 )
+      return( a );
+  throw( std::logic_error( _prfx + "no arc of an operator of the plan" ) );
+  };
 
  auto s = v_Init;
- const Index T = tx ? f_horizon : plan.size();
+ const Index T = timed ? f_horizon : plan.size();
  for( Index t = 0 ; t < T ; ++t ) {
-  std::vector< bool > moved( nv , false );
+  std::vector< bool > moved( nf , false );
   if( t < plan.size() ) {
    const Index o = plan[ t ];
-   y[ tx ? o + t * no : o ] += 1;
-   for( Index i = 0 ; i < v_arcs[ o ].size() ; ++i ) {
-    const auto & [ v , arcs ] = v_arcs[ o ][ i ];
-    Index post = 0;
-    for( const auto & e : v_Ops[ o ].f_effect )
-     if( e.f_var == v )
-      post = e.f_post;
-    const Index cur = s[ v ];
-    if( tx ) {
-     f[ v ][ arcs[ v_any[ o ][ i ] ? cur : 0 ] + t * v_step_arcs[ v ] ] = 1;
-     moved[ v ] = true;
+   y[ timed ? o + t * no : o ] += 1;
+   auto s2 = s;
+   for( const auto & e : v_Ops[ o ].f_effect )
+    s2[ e.f_var ] = e.f_post;
+   for( const auto & [ i , arcs ] : v_arcs[ o ] ) {
+    const Index cur = node_of( i , s );
+    if( timed ) {  // there is an arc also when the value stays the same
+     f[ i ][ arc_from( o , i , cur ) + t * v_step_arcs[ i ] ] = 1;
+     moved[ i ] = true;
      }
     else
-     if( ! v_any[ o ][ i ] )
-      f[ v ][ arcs[ 0 ] ] += 1;
-     else
-      if( cur != post )
-       f[ v ][ arcs[ cur < post ? cur : cur - 1 ] ] += 1;
+     if( cur != node_of( i , s2 ) )
+      f[ i ][ arc_from( o , i , cur ) ] += 1;
     }
-   for( const auto & e : v_Ops[ o ].f_effect )
-    s[ e.f_var ] = e.f_post;
+   s = std::move( s2 );
    }
-  if( tx )  // the other variables keep their value
-   for( Index v = 0 ; v < nv ; ++v )
-    if( ! moved[ v ] )
-     f[ v ][ v_keep[ v ][ s[ v ] ] + t * v_step_arcs[ v ] ] = 1;
+  if( timed )  // the other factors keep their value
+   for( Index i = 0 ; i < nf ; ++i )
+    if( ! moved[ i ] )
+     f[ i ][ v_keep[ i ][ s[ v_fvars[ i ].front() ] ] +
+	     t * v_step_arcs[ i ] ] = 1;
   }
 
- // the arcs into the sinks, from the final values
- for( Index v = 0 ; v < nv ; ++v )
-  f[ v ][ v_sink[ v ] + s[ v ] ] = 1;
+ // the arcs into the sinks, from the final states
+ for( Index i = 0 ; i < nf ; ++i )
+  f[ i ][ v_sink[ i ] + node_of( i , s ) ] = 1;
 
  for( Index i = 0 ; i < y.size() ; ++i )
-  ( *v_Y )[ i ].set_value( y[ i ] );
- for( Index v = 0 ; v < nv ; ++v ) {
-  auto mcf = get_flow( v );
-  for( Index a = 0 ; a < f[ v ].size() ; ++a )
-   mcf->i2p_x( a )->set_value( f[ v ][ a ] );
+  v_x[ i ]->set_value( y[ i ] );
+ for( Index i = 0 ; i < nf ; ++i )
+  for( Index a = 0 ; a < f[ i ].size() ; ++a )
+   v_flow[ i ]->i2p_x( a )->set_value( f[ i ][ a ] );
+
+ // in kStar, the copies of the values of the center
+ for( Index k = 0 ; k < v_copy.size() ; ++k ) {
+  const auto [ w , d ] = v_copy[ k ];
+  for( Index t = 0 ; t < f_horizon ; ++t )
+   v_rx[ copy_index( w , d , t ) ].set_value(
+		     f[ w ][ v_keep[ w ][ d ] + t * v_step_arcs[ w ] ] );
   }
  }  // end( PlanningBlock::set_plan_solution )
 
@@ -710,17 +830,19 @@ void PlanningBlock::chg_init( Subset && vars ,
   return;
 
  if( not_dry_run( issueMod ) )
-  for( Index i = 0 ; i < chg.size() ; ++i ) {
-   const auto v = chg[ i ];
-   const auto old = v_Init[ v ];
-   v_Init[ v ] = val[ i ];
-   // the unit of supply moves from the old value to the new one, whose
-   // nodes are the first ones in both structures (those of step 0)
-   if( f_YB ) {
-    const std::vector< double > dfct = { 0 , -1 };
-    get_flow( v )->chg_dfcts( dfct , Subset{ old , val[ i ] } , false ,
-			      issueMod , issueAMod );
-    }
+  for( Index k = 0 ; k < chg.size() ; ++k ) {
+   const auto v = chg[ k ];
+   auto s = v_Init;
+   v_Init[ v ] = val[ k ];
+   // in the graph of each factor of v, the unit of supply moves from the
+   // node of the old initial state to that of the new one (at step 0)
+   for( Index i = 0 ; i < v_flow.size() ; ++i )
+    if( in_factor( i , v ) ) {
+     const std::vector< double > dfct = { 0 , -1 };
+     v_flow[ i ]->chg_dfcts( dfct , Subset{ node_of( i , s ) ,
+					    node_of( i , v_Init ) } ,
+			     false , issueMod , issueAMod );
+     }
    }
 
  if( issue_pmod( issueMod , PlanningBlockMod::changes_of(
@@ -759,10 +881,10 @@ void PlanningBlock::chg_goal( Subset && vars ,
  if( chg.empty() )  // nothing changes, avoid issuing the Modification
   return;
 
- if( not_dry_run( issueMod ) )
-  for( Index i = 0 ; i < chg.size() ; ++i ) {
-   const auto v = chg[ i ];
-   const int g = val[ i ];
+ if( not_dry_run( issueMod ) ) {
+  for( Index k = 0 ; k < chg.size() ; ++k ) {
+   const auto v = chg[ k ];
+   const int g = val[ k ];
    const auto it = std::find_if( v_Goal.begin() , v_Goal.end() ,
 				 [ v ]( const auto & p ) {
 				  return( p.first == v ); } );
@@ -773,21 +895,22 @@ void PlanningBlock::chg_goal( Subset && vars ,
      v_Goal.emplace_back( v , Index( g ) );
     else
      it->second = Index( g );
-
-   // the arcs into the sink: the one from the goal value open and the
-   // others closed, or all open if v is no longer in the goal
-   if( f_YB ) {
-    Subset opn , cls;
-    for( Index d = 0 ; d < v_Domain[ v ] ; ++d )
-     ( ( g < 0 ) || ( d == Index( g ) ) ? opn : cls ).push_back(
-							   v_sink[ v ] + d );
-    if( ! cls.empty() )
-     get_flow( v )->close_arcs( std::move( cls ) , true , issueMod ,
-				issueAMod );
-    get_flow( v )->open_arcs( std::move( opn ) , true , issueMod ,
-			      issueAMod );
-    }
    }
+
+  // in the graph of each factor of a changed variable, the arcs into the
+  // sink from the nodes that agree with the goal are open, the others closed
+  for( Index i = 0 ; i < v_flow.size() ; ++i )
+   if( std::any_of( chg.begin() , chg.end() , [ & ]( Index v ) {
+	             return( in_factor( i , v ) ); } ) ) {
+    Subset opn , cls;
+    for( Index n = 0 ; n < factor_size( i ) ; ++n )
+     ( agrees_with_goal( i , n ) ? opn : cls ).push_back( v_sink[ i ] + n );
+    if( ! cls.empty() )
+     v_flow[ i ]->close_arcs( std::move( cls ) , true , issueMod ,
+			      issueAMod );
+    v_flow[ i ]->open_arcs( std::move( opn ) , true , issueMod , issueAMod );
+    }
+  }
 
  if( issue_pmod( issueMod , PlanningBlockMod::changes_of(
                  PlanningBlockMod::eChgGoal ) ) )
@@ -827,34 +950,36 @@ void PlanningBlock::chg_costs( MF_dbl_sp NCost , Subset && ops ,
   for( Index i = 0 ; i < chg.size() ; ++i )
    v_Ops[ chg[ i ] ].f_cost = cst[ i ];
 
-  if( f_YB ) {
-   // the coefficients of the Objective, that of x_{o,t} being the
-   // ( o + t * NOps )-th
-   const Index no = get_NOps();
-   const Index T = ( f_structure == kTimeExpanded ) ? f_horizon : 1;
-   Subset idx;
-   LinearFunction::Vec_FunctionValue coef;
-   idx.reserve( chg.size() * T );
-   coef.reserve( chg.size() * T );
-   for( Index t = 0 ; t < T ; ++t )
-    for( Index i = 0 ; i < chg.size() ; ++i ) {
-     idx.push_back( chg[ i ] + t * no );
+  if( ! v_x.empty() ) {
+   // the coefficients of the Objective that holds the x of each operator,
+   // that of x_{o,t} being the ( f_pos + t * f_stride )-th
+   const Index T = is_timed() ? f_horizon : 1;
+   std::map< FRealObjective * ,
+	     std::pair< Subset , LinearFunction::Vec_FunctionValue > > cf;
+   for( Index i = 0 ; i < chg.size() ; ++i ) {
+    const auto & p = v_xpos[ chg[ i ] ];
+    auto & [ idx , coef ] = cf[ p.f_obj ];
+    for( Index t = 0 ; t < T ; ++t ) {
+     idx.push_back( p.f_pos + t * p.f_stride );
      coef.push_back( cst[ i ] );
      }
-   auto lf = static_cast< LinearFunction * >( f_Yobj.get_function() );
-   lf->modify_coefficients( std::move( coef ) , std::move( idx ) , false ,
-			    un_ModBlock( issueAMod ) );
+    }
+   for( auto & [ obj , ic ] : cf )
+    static_cast< LinearFunction * >( obj->get_function()
+				     )->modify_coefficients(
+                          std::move( ic.second ) , std::move( ic.first ) ,
+			  false , un_ModBlock( issueAMod ) );
 
    // with a bound on the optimal cost, U_o depends on c( o ): the bound
    // on Y_o and the capacities of the arcs of o change with it
-   if( ( f_structure == kStatic ) && ( f_bound > 0 ) )
+   if( v_UB && ( f_bound > 0 ) )
     for( auto o : chg ) {
      const double U = count_bound( o );
      ( *v_UB )[ o ].set_rhs( U , un_ModBlock( issueAMod ) );
-     for( const auto & [ v , arcs ] : v_arcs[ o ] ) {
+     for( const auto & [ i , arcs ] : v_arcs[ o ] ) {
       const std::vector< double > cap( arcs.size() , U );
-      get_flow( v )->chg_ucaps( cap , Subset( arcs ) , true , issueMod ,
-				issueAMod );
+      v_flow[ i ]->chg_ucaps( cap , Subset( arcs ) , true , issueMod ,
+			      issueAMod );
       }
      }
    }
@@ -910,8 +1035,10 @@ bool PlanningBlock::is_feasible( bool useabstract , Configuration * fsbc )
   return( true );
   };
 
- return( check( & v_link ) && check( & v_prevail ) && check( v_step ) &&
-	 check( v_UB ) );
+ for( auto rows : v_rows )
+  if( ! check( rows ) )
+   return( false );
+ return( check( v_UB ) );
 
  }  // end( PlanningBlock::is_feasible )
 
@@ -1018,28 +1145,56 @@ void PlanningBlock::print( std::ostream & output , char vlvl ) const
 
 void PlanningBlock::clear_structure( void )
 {
- // the Function of the linking Constraint and of the Objective of the
- // AbstractBlock are emptied before the sub-Block, whose Variable they
- // use, are deleted
- Constraint::clear( v_link );
- Constraint::clear( v_prevail );
- reset_static_constraints();
+ // the Function of the rows and of the Objective are emptied before the
+ // sub-Block, whose Variable they use, are deleted, since a row of a leaf
+ // of kStar uses Variable of other sub-Block
+ for( auto rows : v_rows )
+  Constraint::clear( *rows );
  f_Yobj.clear();
+ f_robj.clear();
+ for( auto & obj : v_lobj )
+  obj.clear();
+ reset_static_constraints();
+ reset_static_variables();
+ reset_objective();
 
- reset_nested_Block();  // the AbstractBlock deletes its Variable and rows
+ reset_nested_Block();  // the AbstractBlock delete their sub-Block
  f_YB = nullptr;
+ f_center = nullptr;
+ f_Yobj.set_function( nullptr , eNoMod );
+ f_robj.set_function( nullptr , eNoMod );
+
+ // what the AbstractBlock were given, which they do not delete
+ v_xstore.clear();
+ v_rstore.clear();
+ v_ubstore.clear();
+ v_lobj.clear();
  v_Y = nullptr;
  v_UB = nullptr;
  v_step = nullptr;
- f_Yobj.set_function( nullptr , eNoMod );
 
  v_link.clear();
  v_prevail.clear();
+ v_rstep.clear();
+ v_rcopy.clear();
+ v_rows.clear();
+ v_rx.clear();
+ v_fvars.clear();
+ v_radix.clear();
+ v_flow.clear();
+ v_x.clear();
+ v_xpos.clear();
  v_arcs.clear();
- v_any.clear();
+ v_le.clear();
  v_step_arcs.clear();
  v_keep.clear();
  v_sink.clear();
+ v_center.clear();
+ v_leafblk.clear();
+ v_owner.clear();
+ v_copy.clear();
+ m_copy.clear();
+ f_nmaster = 0;
  AR = 0;
 
  }  // end( PlanningBlock::clear_structure )
@@ -1052,8 +1207,24 @@ void PlanningBlock::guts_of_destructor( void )
  f_structure = kNoStructure;
  f_horizon = 0;
  f_bound = 0;
+ v_groups_set.clear();
+ v_center_set.clear();
 
  }  // end( PlanningBlock::guts_of_destructor )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::rebuild_if( int st , const std::string & prfx )
+{
+ if( f_structure != st )
+  return;
+ if( AR & HasVar )
+  throw( std::logic_error( prfx + "the abstract representation has been "
+			   "generated already, hence the structure can no "
+			   "longer be changed" ) );
+ clear_structure();  // built again by the caller
+
+ }  // end( PlanningBlock::rebuild_if )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1121,6 +1292,74 @@ int PlanningBlock::goal_of( Index v ) const
 
 /*--------------------------------------------------------------------------*/
 
+Block::Index PlanningBlock::node_of( Index i ,
+				     const std::vector< Index > & s ) const
+{
+ Index n = 0;
+ for( Index k = 0 ; k < v_fvars[ i ].size() ; ++k )
+  n += s[ v_fvars[ i ][ k ] ] * v_radix[ i ][ k ];
+ return( n );
+
+ }  // end( PlanningBlock::node_of )
+
+/*--------------------------------------------------------------------------*/
+
+Block::Index PlanningBlock::factor_size( Index i ) const
+{
+ Index n = 1;
+ for( auto v : v_fvars[ i ] )
+  n *= v_Domain[ v ];
+ return( n );
+
+ }  // end( PlanningBlock::factor_size )
+
+/*--------------------------------------------------------------------------*/
+
+bool PlanningBlock::in_factor( Index i , Index v ) const
+{
+ return( std::find( v_fvars[ i ].begin() , v_fvars[ i ].end() , v ) !=
+	 v_fvars[ i ].end() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool PlanningBlock::agrees_with_goal( Index i , Index n ) const
+{
+ for( Index k = 0 ; k < v_fvars[ i ].size() ; ++k ) {
+  const Index v = v_fvars[ i ][ k ];
+  const int g = goal_of( v );
+  if( ( g >= 0 ) &&
+      ( ( n / v_radix[ i ][ k ] ) % v_Domain[ v ] != Index( g ) ) )
+   return( false );
+  }
+ return( true );
+
+ }  // end( PlanningBlock::agrees_with_goal )
+
+/*--------------------------------------------------------------------------*/
+
+bool PlanningBlock::changes_leaves_only( Index o ) const
+{
+ bool any = false;
+ for( const auto & e : v_Ops[ o ].f_effect )
+  if( e.f_pre != int( e.f_post ) ) {
+   if( v_leafblk[ e.f_var ] == Inf< Index >() )
+    return( false );
+   any = true;
+   }
+ return( any );
+
+ }  // end( PlanningBlock::changes_leaves_only )
+
+/*--------------------------------------------------------------------------*/
+
+Block::Index PlanningBlock::copy_index( Index w , Index d , Index t ) const
+{
+ return( f_nmaster * f_horizon + m_copy.at( { w , d } ) * f_horizon + t );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void PlanningBlock::check_ops( const Subset & ops ,
 			       const std::string & prfx ) const
 {
@@ -1149,34 +1388,33 @@ void PlanningBlock::set_available( Subset && ops , bool avail ,
 
  if( not_dry_run( issueMod ) ) {
   const Index no = get_NOps();
-  const Index T = ( f_structure == kTimeExpanded ) ? f_horizon : 1;
+  const bool timed = is_timed();
+  const Index T = timed ? f_horizon : 1;
   for( auto o : chg ) {
    v_Avail[ o ] = avail;
-   if( ! f_YB )  // no sub-Block, the data alone
+   if( v_x.empty() )  // no sub-Block, the data alone
     continue;
 
    // the Variable of o fixed to 0, or free again
    for( Index t = 0 ; t < T ; ++t ) {
-    auto & y = ( *v_Y )[ o + t * no ];
+    auto x = v_x[ o + t * no ];
     if( ! avail )
-     y.set_value( 0 );
-    y.is_fixed( ! avail , un_ModBlock( issueAMod ) );
+     x->set_value( 0 );
+    x->is_fixed( ! avail , un_ModBlock( issueAMod ) );
     }
 
-   // the arcs of o, at every step with kTimeExpanded, closed or opened
-   for( const auto & [ v , arcs ] : v_arcs[ o ] ) {
-    const Index sa = ( f_structure == kTimeExpanded ) ? v_step_arcs[ v ]
-	                                               : 0;
+   // the arcs of o, at every step over a horizon, closed or opened
+   for( const auto & [ i , arcs ] : v_arcs[ o ] ) {
+    const Index sa = timed ? v_step_arcs[ i ] : 0;
     Subset a;
     a.reserve( arcs.size() * T );
     for( Index t = 0 ; t < T ; ++t )
-     for( auto i : arcs )
-      a.push_back( i + t * sa );
+     for( auto k : arcs )
+      a.push_back( k + t * sa );
     if( avail )
-     get_flow( v )->open_arcs( std::move( a ) , true , issueMod , issueAMod );
+     v_flow[ i ]->open_arcs( std::move( a ) , true , issueMod , issueAMod );
     else
-     get_flow( v )->close_arcs( std::move( a ) , true , issueMod ,
-				issueAMod );
+     v_flow[ i ]->close_arcs( std::move( a ) , true , issueMod , issueAMod );
     }
    }
   }
@@ -1192,142 +1430,409 @@ void PlanningBlock::set_available( Subset && ops , bool avail ,
 
 /*--------------------------------------------------------------------------*/
 
+std::vector< std::pair< Block::Index , Block::Index > >
+PlanningBlock::interactions( void ) const
+{
+ // { v , w } if some operator changes v and mentions w, or vice versa
+ std::set< std::pair< Index , Index > > pairs;
+ for( const auto & op : v_Ops ) {
+  std::vector< Index > chg , all;
+  for( const auto & [ w , d ] : op.f_prevail )
+   all.push_back( w );
+  for( const auto & e : op.f_effect ) {
+   all.push_back( e.f_var );
+   if( e.f_pre != int( e.f_post ) )
+    chg.push_back( e.f_var );
+   }
+  for( auto v : chg )
+   for( auto w : all )
+    if( v != w )
+     pairs.insert( std::minmax( v , w ) );
+  }
+ return( std::vector< std::pair< Index , Index > >( pairs.begin() ,
+						      pairs.end() ) );
+
+ }  // end( PlanningBlock::interactions )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::vector< Block::Index > >
+PlanningBlock::default_groups( void ) const
+{
+ // the pairs of interacting variables, and the others alone
+ std::vector< std::vector< Index > > groups;
+ std::vector< bool > covered( get_NVars() , false );
+ for( const auto & [ v , w ] : interactions() ) {
+  groups.push_back( { v , w } );
+  covered[ v ] = covered[ w ] = true;
+  }
+ for( Index v = 0 ; v < get_NVars() ; ++v )
+  if( ! covered[ v ] )
+   groups.push_back( { v } );
+ return( groups );
+
+ }  // end( PlanningBlock::default_groups )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< Block::Index > PlanningBlock::default_center( void ) const
+{
+ // a vertex cover of the interactions, taking each time the variable that
+ // covers the most of those left, so that no operator mentions two leaves
+ const auto edges = interactions();
+ std::vector< bool > left( edges.size() , true ) , in( get_NVars() , false );
+ for( ;; ) {
+  std::vector< Index > deg( get_NVars() , 0 );
+  for( Index e = 0 ; e < edges.size() ; ++e )
+   if( left[ e ] ) {
+    ++deg[ edges[ e ].first ];
+    ++deg[ edges[ e ].second ];
+    }
+  const auto best = std::max_element( deg.begin() , deg.end() );
+  if( ( best == deg.end() ) || ( *best == 0 ) )
+   break;
+  const Index v = Index( best - deg.begin() );
+  in[ v ] = true;
+  for( Index e = 0 ; e < edges.size() ; ++e )
+   if( ( edges[ e ].first == v ) || ( edges[ e ].second == v ) )
+    left[ e ] = false;
+  }
+
+ std::vector< Index > center;
+ for( Index v = 0 ; v < get_NVars() ; ++v )
+  if( in[ v ] )
+   center.push_back( v );
+ return( center );
+
+ }  // end( PlanningBlock::default_center )
+
+/*--------------------------------------------------------------------------*/
+
 void PlanningBlock::build_structure( void )
 {
+ static const std::string _prfx = "PlanningBlock::build_structure: ";
+
  const Index nv = get_NVars();
  const Index no = get_NOps();
- const Index T = ( f_structure == kTimeExpanded ) ? f_horizon : 1;
+ const bool timed = is_timed();
+ const Index T = timed ? f_horizon : 1;
+
+ // the factors: the groups with kGroups, single variables otherwise
+ v_fvars.clear();
+ if( f_structure == kGroups )
+  v_fvars = v_groups_set.empty() ? default_groups() : v_groups_set;
+ else
+  for( Index v = 0 ; v < nv ; ++v )
+   v_fvars.push_back( { v } );
+ const Index nf = v_fvars.size();
+
+ v_radix.assign( nf , {} );
+ for( Index i = 0 ; i < nf ; ++i ) {
+  double n = 1;
+  for( auto v : v_fvars[ i ] ) {
+   v_radix[ i ].push_back( Index( n ) );
+   n *= v_Domain[ v ];
+   }
+  if( n > 1e6 )
+   throw( std::invalid_argument( _prfx + "a group has more than 1e6 "
+				 "states" ) );
+  }
 
  v_arcs.assign( no , {} );
- v_any.assign( no , {} );
- v_sink.assign( nv , 0 );
- if( f_structure == kTimeExpanded ) {
-  v_step_arcs.assign( nv , 0 );
-  v_keep.assign( nv , {} );
+ v_le.assign( no , {} );
+ v_sink.assign( nf , 0 );
+ if( timed ) {
+  v_step_arcs.assign( nf , 0 );
+  v_keep.assign( nf , {} );
   }
+ v_flow.resize( nf );
+ for( Index i = 0 ; i < nf ; ++i )
+  v_flow[ i ] = timed ? build_time_flow( i ) : build_group_flow( i );
 
- for( Index v = 0 ; v < nv ; ++v )
-  add_nested_Block( f_structure == kStatic ? build_static_flow( v )
-		                           : build_time_flow( v ) );
+ v_x.assign( no * T , nullptr );
+ v_xpos.assign( no , {} );
 
- // the AbstractBlock of the operators: Y_o, or x_{o,t}
- f_YB = new AbstractBlock( this );
- v_Y = new std::vector< ColVariable >( no * T );
- for( auto & y : *v_Y )
-  y.set_type( f_structure == kStatic ? ColVariable::kNatural
-		                     : ColVariable::kBinary , eNoMod );
- f_YB->add_static_variable( *v_Y , "x" );
+ if( f_structure == kStar )
+  build_star();
+ else {
+  for( auto mcf : v_flow )
+   add_nested_Block( mcf );
+
+  // the AbstractBlock of the operators: Y_o, or x_{o,t}
+  f_YB = new AbstractBlock( this );
+  v_Y = & v_xstore.emplace_back( no * T );
+  for( Index k = 0 ; k < v_Y->size() ; ++k ) {
+   ( *v_Y )[ k ].set_type( timed ? ColVariable::kBinary
+			         : ColVariable::kNatural , eNoMod );
+   v_x[ k ] = & ( *v_Y )[ k ];
+   }
+  f_YB->add_static_variable( *v_Y , "x" );
+  for( Index o = 0 ; o < no ; ++o )
+   v_xpos[ o ] = { & f_Yobj , o , no };
+
+  if( ! timed ) {
+   // Y_o <= U_o [see the class comments], one per operator so that a new
+   // cost changes its own
+   v_UB = & v_ubstore.emplace_back( no );
+   for( Index o = 0 ; o < no ; ++o ) {
+    ( *v_UB )[ o ].set_variable( v_x[ o ] , eNoMod );
+    ( *v_UB )[ o ].set_lhs( 0 , eNoMod );
+    ( *v_UB )[ o ].set_rhs( count_bound( o ) , eNoMod );
+    }
+   f_YB->add_static_constraint( *v_UB , "UB" );
+   }
+  else {
+   // sum_o x_{o,t} <= 1 for each step t
+   v_step = & v_rstore.emplace_back( T );
+   for( Index t = 0 ; t < T ; ++t ) {
+    LinearFunction::v_coeff_pair coeffs( no );
+    for( Index o = 0 ; o < no ; ++o )
+     coeffs[ o ] = { v_x[ o + t * no ] , 1.0 };
+    ( *v_step )[ t ].set_lhs( -Inf< double >() , eNoMod );
+    ( *v_step )[ t ].set_rhs( 1 , eNoMod );
+    ( *v_step )[ t ].set_function( new LinearFunction( std::move( coeffs ) ) ,
+				   eNoMod );
+    }
+   f_YB->add_static_constraint( *v_step , "Step" );
+   v_rows.push_back( v_step );
+   }
+
+  // the Objective: the costs of the operators, with a coefficient for each
+  // Variable, the k-th of v_Y, also when it is 0 so that it can be changed
+  LinearFunction::v_coeff_pair coeffs( no * T );
+  for( Index k = 0 ; k < no * T ; ++k )
+   coeffs[ k ] = { v_x[ k ] , v_Ops[ k % no ].f_cost };
+  f_Yobj.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
+  f_Yobj.set_sense( Objective::eMin , eNoMod );
+  f_YB->set_objective( & f_Yobj , eNoMod );
+
+  add_nested_Block( f_YB );
+  }
 
  // the Variable of the disabled operators are fixed to 0
- for( Index t = 0 ; t < T ; ++t )
-  for( Index o = 0 ; o < no ; ++o )
-   if( ! v_Avail[ o ] ) {
-    ( *v_Y )[ o + t * no ].set_value( 0 );
-    ( *v_Y )[ o + t * no ].is_fixed( true , eNoMod );
-    }
-
- if( f_structure == kStatic ) {
-  // Y_o <= U_o [see the class comments], one per operator so that a new
-  // cost changes its own
-  v_UB = new std::vector< BoxConstraint >( no );
-  for( Index o = 0 ; o < no ; ++o ) {
-   ( *v_UB )[ o ].set_variable( & ( *v_Y )[ o ] , eNoMod );
-   ( *v_UB )[ o ].set_lhs( 0 , eNoMod );
-   ( *v_UB )[ o ].set_rhs( count_bound( o ) , eNoMod );
+ for( Index k = 0 ; k < v_x.size() ; ++k )
+  if( ! v_Avail[ k % no ] ) {
+   v_x[ k ]->set_value( 0 );
+   v_x[ k ]->is_fixed( true , eNoMod );
    }
-  f_YB->add_static_constraint( *v_UB , "UB" );
-  }
- else {
-  // sum_o x_{o,t} <= 1 for each step t
-  v_step = new std::vector< FRowConstraint >( T );
-  for( Index t = 0 ; t < T ; ++t ) {
-   LinearFunction::v_coeff_pair coeffs( no );
-   for( Index o = 0 ; o < no ; ++o )
-    coeffs[ o ] = { & ( *v_Y )[ o + t * no ] , 1.0 };
-   ( *v_step )[ t ].set_lhs( -Inf< double >() , eNoMod );
-   ( *v_step )[ t ].set_rhs( 1 , eNoMod );
-   ( *v_step )[ t ].set_function( new LinearFunction( std::move( coeffs ) ) ,
-				  eNoMod );
-   }
-  f_YB->add_static_constraint( *v_step , "Step" );
-  }
-
- // the Objective: the costs of the operators, with a coefficient for each
- // Variable, the k-th of v_Y, also when it is 0 so that it can be changed
- LinearFunction::v_coeff_pair coeffs( no * T );
- for( Index t = 0 ; t < T ; ++t )
-  for( Index o = 0 ; o < no ; ++o )
-   coeffs[ o + t * no ] = { & ( *v_Y )[ o + t * no ] , v_Ops[ o ].f_cost };
- f_Yobj.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
- f_Yobj.set_sense( Objective::eMin , eNoMod );
- f_YB->set_objective( & f_Yobj , eNoMod );
-
- add_nested_Block( f_YB );
 
  }  // end( PlanningBlock::build_structure )
 
 /*--------------------------------------------------------------------------*/
 
-MCFBlock * PlanningBlock::build_static_flow( Index v )
+void PlanningBlock::build_star( void )
 {
- const Index D = v_Domain[ v ];
- const Index tau = D;  // the sink, 0-based
+ const Index nv = get_NVars();
+ const Index no = get_NOps();
+ const Index T = f_horizon;
+
+ v_center = v_center_set.empty() ? default_center() : v_center_set;
+ std::vector< bool > inC( nv , false );
+ for( auto v : v_center )
+  inC[ v ] = true;
+
+ // the owner of each operator: the leaf whose variable it changes, if it
+ // changes no other and reads only that and the center, and else -1, the
+ // master
+ v_owner.assign( no , -1 );
+ for( Index o = 0 ; o < no ; ++o ) {
+  int lf = -1;
+  bool ok = true;
+  for( const auto & e : v_Ops[ o ].f_effect )
+   if( e.f_pre != int( e.f_post ) ) {
+    if( inC[ e.f_var ] || ( ( lf >= 0 ) && ( Index( lf ) != e.f_var ) ) )
+     ok = false;
+    lf = int( e.f_var );
+    }
+  if( ( ! ok ) || ( lf < 0 ) )
+   continue;
+  const auto reads = [ & ]( Index w ) {
+   return( inC[ w ] || ( w == Index( lf ) ) );
+   };
+  for( const auto & [ w , d ] : v_Ops[ o ].f_prevail )
+   ok = ok && reads( w );
+  for( const auto & e : v_Ops[ o ].f_effect )
+   ok = ok && reads( e.f_var );
+  if( ok )
+   v_owner[ o ] = lf;
+  }
+
+ // the center: its flows in one AbstractBlock, the master with this Block
+ f_center = new AbstractBlock( this );
+ for( auto v : v_center )
+  f_center->add_nested_Block( v_flow[ v ] );
+ add_nested_Block( f_center );
+
+ // the Variable of this Block: the x of the operators of the master, and
+ // the copies of the values of the center that the leaf operators read
+ std::vector< Index > loc( no , 0 );
+ f_nmaster = 0;
+ for( Index o = 0 ; o < no ; ++o )
+  if( v_owner[ o ] < 0 )
+   loc[ o ] = f_nmaster++;
+ for( Index o = 0 ; o < no ; ++o )
+  if( v_owner[ o ] >= 0 ) {
+   const auto copy = [ & ]( Index w , Index d ) {
+    if( inC[ w ] && ( ! m_copy.count( { w , d } ) ) ) {
+     m_copy[ { w , d } ] = v_copy.size();
+     v_copy.emplace_back( w , d );
+     }
+    };
+   for( const auto & [ w , d ] : v_Ops[ o ].f_prevail )
+    copy( w , d );
+   for( const auto & e : v_Ops[ o ].f_effect )
+    if( e.f_pre == int( e.f_post ) )
+     copy( e.f_var , e.f_post );
+   }
+ v_rx.assign( ( f_nmaster + v_copy.size() ) * T , ColVariable() );
+ for( Index k = 0 ; k < v_rx.size() ; ++k )
+  v_rx[ k ].set_type( k < f_nmaster * T ? ColVariable::kBinary
+		                        : ColVariable::kNonNegative , eNoMod );
+ add_static_variable( v_rx , "x" );
+
+ LinearFunction::v_coeff_pair coeffs( f_nmaster * T );
+ for( Index o = 0 ; o < no ; ++o )
+  if( v_owner[ o ] < 0 ) {
+   v_xpos[ o ] = { & f_robj , loc[ o ] , f_nmaster };
+   for( Index t = 0 ; t < T ; ++t ) {
+    auto x = & v_rx[ loc[ o ] + t * f_nmaster ];
+    v_x[ o + t * no ] = x;
+    coeffs[ loc[ o ] + t * f_nmaster ] = { x , v_Ops[ o ].f_cost };
+    }
+   }
+ f_robj.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
+ f_robj.set_sense( Objective::eMin , eNoMod );
+ set_objective( & f_robj , eNoMod );
+
+ // one AbstractBlock per leaf: its flow, the x of its operators, which are
+ // continuous since, given the master, the flow is integer, and their costs
+ v_leafblk.assign( nv , Inf< Index >() );
+ for( Index v = 0 ; v < nv ; ++v ) {
+  if( inC[ v ] )
+   continue;
+  auto lb = new AbstractBlock( this );
+  lb->add_nested_Block( v_flow[ v ] );
+
+  std::vector< Index > own;
+  for( Index o = 0 ; o < no ; ++o )
+   if( v_owner[ o ] == int( v ) )
+    own.push_back( o );
+  const Index nl = own.size();
+  auto & lx = v_xstore.emplace_back( nl * T );
+  for( auto & x : lx )
+   x.set_type( ColVariable::kNonNegative , eNoMod );
+  lb->add_static_variable( lx , "x" );
+
+  auto & obj = v_lobj.emplace_back();
+  LinearFunction::v_coeff_pair lc( nl * T );
+  for( Index j = 0 ; j < nl ; ++j ) {
+   const Index o = own[ j ];
+   v_xpos[ o ] = { & obj , j , nl };
+   for( Index t = 0 ; t < T ; ++t ) {
+    v_x[ o + t * no ] = & lx[ j + t * nl ];
+    lc[ j + t * nl ] = { & lx[ j + t * nl ] , v_Ops[ o ].f_cost };
+    }
+   }
+  obj.set_function( new LinearFunction( std::move( lc ) ) , eNoMod );
+  obj.set_sense( Objective::eMin , eNoMod );
+  lb->set_objective( & obj , eNoMod );
+
+  v_leafblk[ v ] = get_number_nested_Blocks();
+  add_nested_Block( lb );
+  }
+ }  // end( PlanningBlock::build_star )
+
+/*--------------------------------------------------------------------------*/
+
+MCFBlock * PlanningBlock::build_group_flow( Index i )
+{
+ const auto & P = v_fvars[ i ];
+ const Index N = factor_size( i );
+ const Index tau = N;  // the sink, 0-based
  Subset Sn , En;
  MCFBlock::Vec_FNumber U;
  MCFBlock::Vec_CNumber C;
 
+ // the position in P of variable v, P.size() if it is not there
+ const auto pos = [ & ]( Index v ) {
+  return( Index( std::find( P.begin() , P.end() , v ) - P.begin() ) );
+  };
+ // the value of the k-th variable of P in node n
+ const auto val = [ & ]( Index n , Index k ) {
+  return( ( n / v_radix[ i ][ k ] ) % v_Domain[ P[ k ] ] );
+  };
+
  for( Index o = 0 ; o < get_NOps() ; ++o ) {
   const auto & op = v_Ops[ o ];
+  if( std::none_of( op.f_effect.begin() , op.f_effect.end() ,
+		    [ & ]( const Effect & e ) {
+		     return( ( e.f_pre != int( e.f_post ) ) &&
+			     ( pos( e.f_var ) < P.size() ) ); } ) )
+   continue;  // o changes no variable of P
+
   const double cap = count_bound( o );
   const double cst = v_Avail[ o ] ? 0 : Inf< double >();
 
-  for( const auto & e : op.f_effect ) {
-   if( ( e.f_var != v ) || ( e.f_pre == int( e.f_post ) ) )
-    continue;  // not on v, or a prevail condition
-   std::vector< Index > arcs;
-   for( Index d = 0 ; d < D ; ++d )
-    if( ( d != e.f_post ) && ( ( e.f_pre < 0 ) || ( d == Index( e.f_pre ) ) ) )
-     {
-     arcs.push_back( Sn.size() );
-     Sn.push_back( d + 1 );
-     En.push_back( e.f_post + 1 );
-     U.push_back( cap );
-     C.push_back( cst );
+  // an arc from each node where o can be applied to the one it leads to,
+  // if it is another one; if o can leave the node as it is, the flow on
+  // its arcs is at most its count
+  std::vector< Index > arcs;
+  bool le = false;
+  for( Index n = 0 ; n < N ; ++n ) {
+   bool ok = true;
+   for( const auto & [ w , d ] : op.f_prevail )
+    if( const Index k = pos( w ) ; ( k < P.size() ) && ( val( n , k ) != d ) )
+     ok = false;
+   Index m = n;
+   for( const auto & e : op.f_effect )
+    if( const Index k = pos( e.f_var ) ; k < P.size() ) {
+     if( ( e.f_pre >= 0 ) && ( val( n , k ) != Index( e.f_pre ) ) )
+      ok = false;
+     m = m - val( n , k ) * v_radix[ i ][ k ] + e.f_post * v_radix[ i ][ k ];
      }
-   if( ! arcs.empty() ) {
-    v_arcs[ o ].emplace_back( v , std::move( arcs ) );
-    // with any value before, o may also leave v as it is: hence the
-    // flow on its arcs is at most its count
-    v_any[ o ].push_back( e.f_pre < 0 );
+   if( ! ok )
+    continue;
+   if( m == n ) {
+    le = true;
+    continue;
     }
+   arcs.push_back( Sn.size() );
+   Sn.push_back( n + 1 );
+   En.push_back( m + 1 );
+   U.push_back( cap );
+   C.push_back( cst );
+   }
+  if( ! arcs.empty() ) {
+   v_arcs[ o ].emplace_back( i , std::move( arcs ) );
+   v_le[ o ].push_back( le );
    }
   }
 
- // the arcs into the sink, one from each value, those from the values
- // other than the goal one closed
- v_sink[ v ] = Sn.size();
- const int g = goal_of( v );
- for( Index d = 0 ; d < D ; ++d ) {
-  Sn.push_back( d + 1 );
+ // the arcs into the sink, one from each node, those from the nodes that
+ // do not agree with the goal closed
+ v_sink[ i ] = Sn.size();
+ for( Index n = 0 ; n < N ; ++n ) {
+  Sn.push_back( n + 1 );
   En.push_back( tau + 1 );
   U.push_back( Inf< double >() );
-  C.push_back( ( g < 0 ) || ( d == Index( g ) ) ? 0 : Inf< double >() );
+  C.push_back( agrees_with_goal( i , n ) ? 0 : Inf< double >() );
   }
 
- MCFBlock::Vec_FNumber B( D + 1 , 0 );
- B[ v_Init[ v ] ] = -1;
+ MCFBlock::Vec_FNumber B( N + 1 , 0 );
+ B[ node_of( i , v_Init ) ] = -1;
  B[ tau ] = 1;
 
  auto mcf = new MCFBlock( this );
- mcf->load( D + 1 , Sn.size() , En , Sn , U , C , B );
+ mcf->load( N + 1 , Sn.size() , En , Sn , U , C , B );
  return( mcf );
 
- }  // end( PlanningBlock::build_static_flow )
+ }  // end( PlanningBlock::build_group_flow )
 
 /*--------------------------------------------------------------------------*/
 
-MCFBlock * PlanningBlock::build_time_flow( Index v )
+MCFBlock * PlanningBlock::build_time_flow( Index i )
 {
+ const Index v = v_fvars[ i ].front();
  const Index D = v_Domain[ v ];
  const Index T = f_horizon;
  const Index tau = ( T + 1 ) * D;  // the sink, 0-based
@@ -1351,17 +1856,17 @@ MCFBlock * PlanningBlock::build_time_flow( Index v )
      arc0.emplace_back( d , e.f_post );
      cst0.push_back( v_Avail[ o ] ? 0 : Inf< double >() );
      }
-   v_arcs[ o ].emplace_back( v , std::move( arcs ) );
-   v_any[ o ].push_back( e.f_pre < 0 );
+   v_arcs[ o ].emplace_back( i , std::move( arcs ) );
+   v_le[ o ].push_back( false );
    }
   }
- v_keep[ v ].resize( D );
+ v_keep[ i ].resize( D );
  for( Index d = 0 ; d < D ; ++d ) {
-  v_keep[ v ][ d ] = arc0.size();
+  v_keep[ i ][ d ] = arc0.size();
   arc0.emplace_back( d , d );
   cst0.push_back( 0 );
   }
- v_step_arcs[ v ] = arc0.size();
+ v_step_arcs[ i ] = arc0.size();
 
  Subset Sn , En;
  MCFBlock::Vec_FNumber U;
@@ -1376,13 +1881,12 @@ MCFBlock * PlanningBlock::build_time_flow( Index v )
 
  // the arcs into the sink from step T, one from each value, those from
  // the values other than the goal one closed
- v_sink[ v ] = Sn.size();
- const int g = goal_of( v );
+ v_sink[ i ] = Sn.size();
  for( Index d = 0 ; d < D ; ++d ) {
   Sn.push_back( node( d , T ) );
   En.push_back( tau + 1 );
   U.push_back( 1 );
-  C.push_back( ( g < 0 ) || ( d == Index( g ) ) ? 0 : Inf< double >() );
+  C.push_back( agrees_with_goal( i , d ) ? 0 : Inf< double >() );
   }
 
  MCFBlock::Vec_FNumber B( tau + 1 , 0 );
