@@ -848,7 +848,7 @@ Solution * PlanningBlock::get_Solution( Configuration * solc , bool emptys )
  auto c = dynamic_cast< SimpleConfiguration< int > * >( solc );
  if( ( ! c ) && f_BlockConfig )
   c = dynamic_cast< SimpleConfiguration< int > * >(
-				      f_BlockConfig->f_solution_Configuration );
+			    f_BlockConfig->f_solution_Configuration );
 
  Solution * sol;
  switch( c ? c->value() : 0 ) {
