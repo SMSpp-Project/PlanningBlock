@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LagrangianDualSolver` relaxes; `set_plan_solution()` writes a plan into
   the Variables of the structure, and `is_feasible()` checks the rows of the
   father as well
+- with its static `Variable` configured to 1, the `Variable` of the
+  operators of a `PlanningBlock` are continuous, i.e., the problem is the
+  continuous relaxation of the structure; with no bound on the optimal cost,
+  the counts of `kStatic` are bounded by the number of states, which some
+  optimal plan does not exceed
 - the unit test checks, with no Solver, a gripper task and a line task: the
   plans, the netCDF round trip, and the plans written into both structures,
   which satisfy all the rows until an operator is taken away

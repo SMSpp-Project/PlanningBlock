@@ -422,6 +422,15 @@ void PlanningBlock::generate_abstract_variables( Configuration * stvv )
  if( ( f_structure != kNoStructure ) && v_Block.empty() )
   build_structure();
 
+ // the continuous relaxation, if the Configuration asks for it
+ auto c = dynamic_cast< SimpleConfiguration< int > * >( stvv );
+ if( ( ! c ) && f_BlockConfig )
+  c = dynamic_cast< SimpleConfiguration< int > * >(
+                        f_BlockConfig->f_static_variables_Configuration );
+ if( c && ( c->value() == 1 ) && v_Y )
+  for( auto & y : *v_Y )
+   y.set_type( ColVariable::kNonNegative , eNoMod );
+
  Block::generate_abstract_variables();  // these of the sub-Block
 
  AR |= HasVar;
@@ -925,10 +934,9 @@ void PlanningBlock::build_structure( void )
    if( ! v_Avail[ o ] )
     U[ o ] = 0;
    else
-    if( f_bound > 0 )
-     U[ o ] = v_Ops[ o ].f_cost > 0 ?
-              std::floor( f_bound / v_Ops[ o ].f_cost + 1e-9 ) :
-              num_states();
+    U[ o ] = ( ( f_bound > 0 ) && ( v_Ops[ o ].f_cost > 0 ) ) ?
+             std::floor( f_bound / v_Ops[ o ].f_cost + 1e-9 ) :
+             num_states();
    if( U[ o ] < Inf< double >() )
     ++cnt;
    }
@@ -1002,10 +1010,8 @@ MCFBlock * PlanningBlock::build_static_flow( Index v )
 
  for( Index o = 0 ; o < get_NOps() ; ++o ) {
   const auto & op = v_Ops[ o ];
-  double cap = Inf< double >();
-  if( f_bound > 0 )
-   cap = op.f_cost > 0 ? std::floor( f_bound / op.f_cost + 1e-9 )
-                       : num_states();
+  const double cap = ( ( f_bound > 0 ) && ( op.f_cost > 0 ) ) ?
+                     std::floor( f_bound / op.f_cost + 1e-9 ) : num_states();
   const double cst = v_Avail[ o ] ? 0 : Inf< double >();
 
   for( const auto & e : op.f_effect ) {

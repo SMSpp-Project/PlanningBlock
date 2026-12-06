@@ -96,11 +96,14 @@ namespace SMSpp_di_unipi_it
  *   state equation heuristic, which ignores the order of the operators and
  *   their prevail conditions. With the bound \f$ \bar{C} \f$ on the cost of
  *   an optimal plan given to set_structure(), \f$ U_o = \lfloor \bar{C} /
- *   c( o ) \rfloor \f$ if \f$ c( o ) > 0 \f$ and the number of states
- *   otherwise, which an optimal plan does not exceed; the same \f$ U_o \f$
- *   is the capacity of the arcs of \f$ o \f$. Without it there is no upper
- *   bound, and the Lagrangian function of the father is unbounded at the
- *   multipliers that are not a cost partitioning.
+ *   c( o ) \rfloor \f$ if \f$ c( o ) > 0 \f$, and the number of states
+ *   otherwise; without it, \f$ U_o \f$ is the number of states for every
+ *   operator. Some optimal plan satisfies either bound, since it need not
+ *   visit a state twice, and the same \f$ U_o \f$ is the capacity of the
+ *   arcs of \f$ o \f$. The bound keeps finite the Lagrangian function of
+ *   the father at the multipliers that are not a cost partitioning, where
+ *   it would be unbounded otherwise; if the number of states does not fit a
+ *   double, there is none.
  *
  * - kTimeExpanded: for the horizon \f$ T \f$ given to set_structure(), one
  *   MCFBlock per variable on its domain transition graph expanded over the
@@ -228,8 +231,9 @@ class PlanningBlock : public Block
   * either a SimpleConfiguration< int >, the structure_type, or a
   * SimpleConfiguration< std::pair< int , double > >, the structure_type and
   * a number: the bound \f$ \bar{C} \f$ on the cost of an optimal plan for
-  * kStatic (none if it is not positive) and the horizon \f$ T \f$, which is
-  * mandatory, for kTimeExpanded [see the class comments].
+  * kStatic (if it is not positive, the number of states bounds the counts)
+  * and the horizon \f$ T \f$, which is mandatory, for kTimeExpanded [see the
+  * class comments].
   *
   * The structure can be changed as long as the abstract representation has
   * not been generated, the sub-Block being thrown away and built anew;
@@ -241,7 +245,12 @@ class PlanningBlock : public Block
  /// generates the Variable of the sub-Block, building them if needed
  /** The PlanningBlock has no Variable of its own: this builds the sub-Block
   * of the structure, if they are not there, and generates their Variable;
-  * with no structure there is nothing to do. */
+  * with no structure there is nothing to do. With \p stvv (or, if it is
+  * nullptr, the f_static_variables_Configuration of the BlockConfig) a
+  * SimpleConfiguration< int > of value 1, the Variable of the operators are
+  * continuous, the \f$ Y_o \f$ nonnegative and the \f$ x_{o,t} \f$ in
+  * \f$ [ 0 , 1 ] \f$, i.e., the problem is the continuous relaxation;
+  * otherwise they are integer and binary, respectively. */
 
  void generate_abstract_variables( Configuration * stvv = nullptr ) override;
 
