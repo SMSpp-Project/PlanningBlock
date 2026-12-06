@@ -39,6 +39,8 @@
 
 #include <numeric>
 
+#include <set>
+
 #include <sstream>
 
 #include "PlanningBlock.h"
@@ -680,6 +682,62 @@ void test_state_copy( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the systematic groups and the labels, on gripper.sas
+
+void test_groups_labels( void )
+{
+ const std::vector< Index > plan = { 2 , 0 , 7 , 1 , 4 , 0 , 9 };
+ const std::string sn = "gripper.sas, groups and labels: ";
+
+ // the interesting patterns: distinct, sorted, of at most k variables, the
+ // goal variables alone among them
+ PlanningBlock p;
+ load( p , "gripper.sas" );
+ for( Index k = 1 ; k <= 3 ; ++k ) {
+  const auto sg = p.systematic_groups( k );
+  std::set< std::vector< Index > > seen;
+  bool ok = ! sg.empty();
+  for( const auto & g : sg )
+   ok = ok && ( g.size() <= k ) && std::is_sorted( g.begin() , g.end() ) &&
+	seen.insert( g ).second;
+  for( const auto & [ v , d ] : p.get_Goal() )
+   ok = ok && seen.count( { v } );
+  check( ok , sn + "the interesting patterns of size " + std::to_string( k ) );
+  }
+
+ // the same plan feasible with and without the labels, with fewer arcs and
+ // rows with them, for kStatic and for the systematic groups of size 2
+ for( int st : { int( PlanningBlock::kStatic ) ,
+		 int( PlanningBlock::kGroups ) } ) {
+  Index arcs[ 2 ] , rows[ 2 ];
+  for( int lc = 0 ; lc < 2 ; ++lc ) {
+   PlanningBlock q;
+   load( q , "gripper.sas" );
+   q.set_systematic_groups( 2 );
+   q.set_label_combination( lc );
+   SimpleConfiguration< int > sc( st );
+   q.set_structure( & sc );
+   q.generate_abstract_variables();
+   q.generate_abstract_constraints();
+   q.generate_objective();
+   arcs[ lc ] = 0;
+   for( Index i = 0 ; i < q.get_number_flows() ; ++i )
+    arcs[ lc ] += q.get_flow( i )->get_NArcs();
+   rows[ lc ] = 0;
+   q.for_each_constraint_group( [ & ]( const BaseGroup & g ) {
+     g.for_each_as< FRowConstraint >( [ & ]( FRowConstraint & ) {
+       ++rows[ lc ]; } ); } );
+   q.set_plan_solution( plan );
+   check( q.is_feasible( true ) , sn + "the plan, structure " +
+	  std::to_string( st ) + ( lc ? " with" : " without" ) + " labels" );
+   }
+  check( ( arcs[ 1 ] < arcs[ 0 ] ) && ( rows[ 1 ] < rows[ 0 ] ) ,
+	 sn + "fewer arcs and rows with the labels, structure " +
+	 std::to_string( st ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 
 }  // end( namespace )
 
@@ -716,6 +774,7 @@ int main( int argc , char ** argv )
   test_design();
   test_future_cost();
   test_state_copy();
+  test_groups_labels();
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

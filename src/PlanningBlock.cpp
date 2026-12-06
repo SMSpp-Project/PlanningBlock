@@ -38,6 +38,8 @@
 
 #include <set>
 
+#include <set>
+
 #include <sstream>
 
 /*--------------------------------------------------------------------------*/
@@ -415,6 +417,16 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
   }
  if( auto ag = group.getAtt( "GoalPenalty" ) ; ! ag.isNull() )
   ag.getValues( & f_gpen );
+ if( auto as = group.getAtt( "SystematicGroups" ) ; ! as.isNull() ) {
+  int k = 0;
+  as.getValues( & k );
+  f_sys = Index( std::max( k , 0 ) );
+  }
+ if( auto al = group.getAtt( "LabelCombination" ) ; ! al.isNull() ) {
+  int lc = 0;
+  al.getValues( & lc );
+  f_lcomb = ( lc != 0 );
+  }
 
  // the structure, if the PlanningBlock that was saved had one
  if( auto as = group.getAtt( "Structure" ) ; ! as.isNull() ) {
@@ -473,8 +485,20 @@ void PlanningBlock::set_structure( Configuration * strc )
   }
  const double bound = ( ! timed ) && ( val > 0 ) ? val : 0;
 
+ // the options of the groups in the extra Configuration of the BlockConfig,
+ // if any: the k of set_systematic_groups() and set_label_combination()
+ Index sys = f_sys;
+ bool lcomb = f_lcomb;
+ if( f_BlockConfig )
+  if( auto e = dynamic_cast< SimpleConfiguration< std::pair< int , int > > * >(
+				     f_BlockConfig->f_extra_Configuration ) ) {
+   sys = Index( std::max( e->value().first , 0 ) );
+   lcomb = ( e->value().second != 0 );
+   }
+ const bool same_opts = ( sys == f_sys ) && ( lcomb == f_lcomb );
+
  if( ( st == f_structure ) && ( T == f_horizon ) && ( bound == f_bound ) &&
-     ( ( st == kNoStructure ) || is_built() ) )
+     same_opts && ( ( st == kNoStructure ) || is_built() ) )
   return;  // the structure is the one asked for
 
  if( AR & HasVar )
@@ -486,6 +510,8 @@ void PlanningBlock::set_structure( Configuration * strc )
  f_structure = st;
  f_horizon = T;
  f_bound = bound;
+ f_sys = sys;
+ f_lcomb = lcomb;
  if( f_structure != kNoStructure )
   build_structure();
 
@@ -516,6 +542,146 @@ void PlanningBlock::set_variable_groups(
   build_structure();
 
  }  // end( PlanningBlock::set_variable_groups )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_systematic_groups( Index k )
+{
+ static const std::string _prfx = "PlanningBlock::set_systematic_groups: ";
+
+ if( k == f_sys )
+  return;
+ rebuild_if( kGroups , _prfx );
+ f_sys = k;
+ if( ( f_structure == kGroups ) && ! is_built() )
+  build_structure();
+
+ }  // end( PlanningBlock::set_systematic_groups )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_label_combination( bool lc )
+{
+ static const std::string _prfx = "PlanningBlock::set_label_combination: ";
+
+ if( lc == f_lcomb )
+  return;
+ if( ( f_structure != kNoStructure ) && ( AR & HasVar ) )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated already, hence the structure can no "
+			   "longer be changed" ) );
+ const bool built = is_built();
+ if( built )
+  clear_structure();
+ f_lcomb = lc;
+ if( built )
+  build_structure();
+
+ }  // end( PlanningBlock::set_label_combination )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::vector< Block::Index > >
+PlanningBlock::systematic_groups( Index k ) const
+{
+ const Index nv = get_NVars();
+ using Pattern = std::vector< Index >;
+ std::vector< Pattern > out;
+ if( k == 0 )
+  return( out );
+
+ // the causal graph: pre_to_eff successors, eff_to_eff neighbours, and
+ // the eff_pre neighbours (predecessors along pre_to_eff)
+ std::vector< std::set< Index > > succ( nv ) , effpre( nv );
+ for( const auto & op : v_Ops ) {
+  std::vector< Index > pre , eff;
+  for( const auto & [ w , d ] : op.f_prevail )
+   pre.push_back( w );
+  for( const auto & e : op.f_effect ) {
+   eff.push_back( e.f_var );
+   if( e.f_pre >= 0 )
+    pre.push_back( e.f_var );
+   }
+  for( auto u : pre )
+   for( auto v : eff )
+    if( u != v ) {
+     succ[ u ].insert( v );
+     effpre[ v ].insert( u );
+     }
+  for( auto v1 : eff )
+   for( auto v2 : eff )
+    if( v1 != v2 )
+     succ[ v1 ].insert( v2 );
+  }
+
+ std::set< Pattern > seen;
+ const auto enqueue = [ & ]( std::vector< Pattern > & q , Pattern && p ) {
+  if( seen.insert( p ).second )
+   q.push_back( std::move( p ) );
+  };
+ const auto eff_pre_neighbours = [ & ]( const Pattern & p ) {
+  std::set< Index > n;
+  for( auto v : p )
+   n.insert( effpre[ v ].begin() , effpre[ v ].end() );
+  for( auto v : p )
+   n.erase( v );
+  return( n );
+  };
+
+ // the SGA patterns, grown from the goal variables, by size
+ std::vector< Pattern > sga;
+ for( const auto & g : v_Goal )
+  enqueue( sga , { g.first } );
+ for( Index i = 0 ; i < sga.size() ; ++i ) {
+  if( sga[ i ].size() >= k )
+   continue;
+  for( auto u : eff_pre_neighbours( sga[ i ] ) ) {
+   Pattern p = sga[ i ];
+   p.push_back( u );
+   std::sort( p.begin() , p.end() );
+   enqueue( sga , std::move( p ) );
+   }
+  }
+
+ // the SGA patterns that contain each variable, by size
+ std::vector< std::vector< Index > > with( nv );
+ for( Index i = 0 ; i < sga.size() ; ++i )
+  for( auto v : sga[ i ] )
+   with[ v ].push_back( i );
+
+ // the interesting patterns: the SGA ones, and the unions of two disjoint
+ // ones through a connection point
+ seen.clear();
+ for( const auto & p : sga ) {
+  Pattern q = p;
+  enqueue( out , std::move( q ) );
+  }
+ for( Index i = 0 ; i < out.size() ; ++i ) {
+  const Pattern p = out[ i ];
+  std::set< Index > cp;
+  for( auto v : p )
+   cp.insert( succ[ v ].begin() , succ[ v ].end() );
+  for( auto v : p )
+   cp.erase( v );
+  for( auto u : eff_pre_neighbours( p ) )
+   cp.erase( u );
+  for( auto c : cp )
+   for( auto j : with[ c ] ) {
+    const auto & s2 = sga[ j ];
+    if( p.size() + s2.size() > k )
+     break;
+    if( std::any_of( s2.begin() , s2.end() , [ & ]( Index v ) {
+	  return( std::binary_search( p.begin() , p.end() , v ) ); } ) )
+     continue;
+    Pattern u = p;
+    u.insert( u.end() , s2.begin() , s2.end() );
+    std::sort( u.begin() , u.end() );
+    enqueue( out , std::move( u ) );
+    }
+  }
+ return( out );
+
+ }  // end( PlanningBlock::systematic_groups )
 
 /*--------------------------------------------------------------------------*/
 
@@ -764,16 +930,26 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
    auto x = v_x[ o + t * no ];
 
    // sum of the flows on the arcs of o in the graph of a factor, minus x:
-   // = 0, or <= 0 if o may leave the factor as it is [see build_*_flow()]
+   // = 0, or <= 0 if o may leave the factor as it is [see build_*_flow()];
+   // with no time index, one row per label, written by its first operator
+   // with the Variable of all of them
    for( Index i = 0 ; i < v_arcs[ o ].size() ; ++i ) {
     const auto & [ f , arcs ] = v_arcs[ o ][ i ];
+    const std::vector< Index > * lab = timed ? nullptr
+                                     : & v_lab[ f ][ v_labof[ o ][ i ] ];
+    if( lab && ( lab->front() != o ) )
+     continue;
     auto mcf = v_flow[ f ];
     const Index off = timed ? t * v_step_arcs[ f ] : 0;
     LinearFunction::v_coeff_pair coeffs;
     coeffs.reserve( arcs.size() + 1 );
     for( auto a : arcs )
      coeffs.emplace_back( mcf->i2p_x( a + off ) , 1.0 );
-    coeffs.emplace_back( x , -1.0 );
+    if( lab )
+     for( auto o2 : *lab )
+      coeffs.emplace_back( v_x[ o2 ] , -1.0 );
+    else
+     coeffs.emplace_back( x , -1.0 );
     const double lhs = v_le[ o ][ i ] ? -Inf< double >() : 0;
     rows[ leaf( v_fvars[ f ].front() ) ][ cLink ].push_back(
 					  { std::move( coeffs ) , lhs , 0 } );
@@ -1467,6 +1643,8 @@ void PlanningBlock::copy_into( PlanningBlock * pb ) const
  pb->f_scopy = f_scopy;
  pb->f_source = f_source;
  pb->f_gpen = f_gpen;
+ pb->f_sys = f_sys;
+ pb->f_lcomb = f_lcomb;
  pb->v_groups_set = v_groups_set;
  pb->v_center_set = v_center_set;
  pb->f_structure = f_structure;
@@ -1972,6 +2150,10 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
   group.putAtt( "StateCopy" , netCDF::NcInt() , 1 );
  if( f_gpen > 0 )
   group.putAtt( "GoalPenalty" , netCDF::NcDouble() , f_gpen );
+ if( f_sys > 0 )
+  group.putAtt( "SystematicGroups" , netCDF::NcInt() , int( f_sys ) );
+ if( f_lcomb )
+  group.putAtt( "LabelCombination" , netCDF::NcInt() , 1 );
 
  // the structure, if any: its type and its number (the horizon, or the
  // bound on the optimal cost)
@@ -2091,6 +2273,8 @@ void PlanningBlock::clear_structure( void )
  v_xpos.clear();
  v_arcs.clear();
  v_le.clear();
+ v_labof.clear();
+ v_lab.clear();
  v_step_arcs.clear();
  v_keep.clear();
  v_sink.clear();
@@ -2118,6 +2302,8 @@ void PlanningBlock::guts_of_destructor( void )
  f_scopy = false;
  f_source = false;
  f_gpen = 0;
+ f_sys = 0;
+ f_lcomb = false;
  v_center_set.clear();
 
  }  // end( PlanningBlock::guts_of_destructor )
@@ -2489,8 +2675,12 @@ void PlanningBlock::set_costs( MF_dbl_sp NCost , Subset && nms ,
     for( auto o : chg ) {
      const double U = count_bound( o );
      ( *v_UB )[ o ].set_rhs( U , un_ModBlock( issueAMod ) );
-     for( const auto & [ i , arcs ] : v_arcs[ o ] ) {
-      const std::vector< double > cap( arcs.size() , U );
+     for( Index k = 0 ; k < v_arcs[ o ].size() ; ++k ) {
+      const auto & [ i , arcs ] = v_arcs[ o ][ k ];
+      double Ul = 0;  // the capacity of the arcs of the label of o
+      for( auto o2 : v_lab[ i ][ v_labof[ o ][ k ] ] )
+       Ul += ( o2 == o ) ? U : count_bound( o2 );
+      const std::vector< double > cap( arcs.size() , Ul );
       v_flow[ i ]->chg_ucaps( cap , Subset( arcs ) , true , issueMod ,
 			      issueAMod );
       }
@@ -2539,8 +2729,17 @@ void PlanningBlock::set_available( Subset && ops , bool avail ,
     x->is_fixed( ! avail , un_ModBlock( issueAMod ) );
     }
 
-   // the arcs of o, at every step over a horizon, closed or opened
-   for( const auto & [ i , arcs ] : v_arcs[ o ] ) {
+   // the arcs of o, at every step over a horizon, closed or opened; with no
+   // time index they are those of its label, closed when all of its
+   // operators are
+   for( Index k = 0 ; k < v_arcs[ o ].size() ; ++k ) {
+    const auto & [ i , arcs ] = v_arcs[ o ][ k ];
+    if( ( ! avail ) && ( ! timed ) ) {
+     const auto & lab = v_lab[ i ][ v_labof[ o ][ k ] ];
+     if( std::any_of( lab.begin() , lab.end() ,
+		      [ & ]( Index o2 ) { return( v_Avail[ o2 ] ); } ) )
+      continue;
+     }
     const Index sa = timed ? v_step_arcs[ i ] : 0;
     Subset a;
     a.reserve( arcs.size() * T );
@@ -2591,6 +2790,11 @@ PlanningBlock::interactions( void ) const
 std::vector< std::vector< Block::Index > >
 PlanningBlock::default_groups( void ) const
 {
+ // the systematic groups, if asked for and if there are any
+ if( f_sys > 0 )
+  if( auto sg = systematic_groups( f_sys ) ; ! sg.empty() )
+   return( sg );
+
  // the pairs of interacting variables, and the others alone
  std::vector< std::vector< Index > > groups;
  std::vector< bool > covered( get_NVars() , false );
@@ -2707,6 +2911,8 @@ void PlanningBlock::build_structure( void )
 
  v_arcs.assign( no , {} );
  v_le.assign( no , {} );
+ v_labof.assign( no , {} );
+ v_lab.assign( nf , {} );
  v_sink.assign( nf , 0 );
  if( f_source )
   v_src.assign( nf , 0 );
@@ -2989,6 +3195,13 @@ MCFBlock * PlanningBlock::build_group_flow( Index i )
   return( ( n / v_radix[ i ][ k ] ) % v_Domain[ P[ k ] ] );
   };
 
+ // the transitions of each operator that changes some variable of P: an
+ // arc from each node where o can be applied to the one it leads to, if it
+ // is another one; if o can leave the node as it is, the flow on its arcs
+ // is at most its count
+ using Trans = std::vector< std::pair< Index , Index > >;
+ std::vector< Trans > trans( get_NOps() );
+ std::vector< bool > leo( get_NOps() , false );
  for( Index o = 0 ; o < get_NOps() ; ++o ) {
   const auto & op = v_Ops[ o ];
   if( std::none_of( op.f_effect.begin() , op.f_effect.end() ,
@@ -2997,14 +3210,6 @@ MCFBlock * PlanningBlock::build_group_flow( Index i )
 			     ( pos( e.f_var ) < P.size() ) ); } ) )
    continue;  // o changes no variable of P
 
-  const double cap = count_bound( o );
-  const double cst = v_Avail[ o ] ? 0 : Inf< double >();
-
-  // an arc from each node where o can be applied to the one it leads to,
-  // if it is another one; if o can leave the node as it is, the flow on
-  // its arcs is at most its count
-  std::vector< Index > arcs;
-  bool le = false;
   for( Index n = 0 ; n < N ; ++n ) {
    bool ok = true;
    for( const auto & [ w , d ] : op.f_prevail )
@@ -3019,21 +3224,58 @@ MCFBlock * PlanningBlock::build_group_flow( Index i )
      }
    if( ! ok )
     continue;
-   if( m == n ) {
-    le = true;
+   if( m == n )
+    leo[ o ] = true;
+   else
+    trans[ o ].emplace_back( n , m );
+   }
+  }
+
+ // the labels: the operators with the same transitions and the same kind of
+ // row, if they are combined, else one per operator, in the order of their
+ // first operator
+ std::vector< std::vector< Index > > labels;
+ std::map< std::pair< Trans , bool > , Index > lab_of;
+ for( Index o = 0 ; o < get_NOps() ; ++o ) {
+  if( trans[ o ].empty() )
+   continue;
+  if( f_lcomb ) {
+   auto [ it , fresh ] = lab_of.emplace( std::make_pair( trans[ o ] ,
+							 bool( leo[ o ] ) ) ,
+					 labels.size() );
+   if( ! fresh ) {
+    labels[ it->second ].push_back( o );
     continue;
     }
+   }
+  labels.push_back( { o } );
+  }
+
+ // the arcs of each label, with the sum of the bounds of its operators as
+ // capacity, closed if none of them is available
+ for( Index l = 0 ; l < labels.size() ; ++l ) {
+  const auto & L = labels[ l ];
+  double cap = 0;
+  bool avail = false;
+  for( auto o : L ) {
+   cap += count_bound( o );
+   avail = avail || v_Avail[ o ];
+   }
+  std::vector< Index > arcs;
+  for( const auto & [ n , m ] : trans[ L.front() ] ) {
    arcs.push_back( Sn.size() );
    Sn.push_back( n + 1 );
    En.push_back( m + 1 );
    U.push_back( cap );
-   C.push_back( cst );
+   C.push_back( avail ? 0 : Inf< double >() );
    }
-  if( ! arcs.empty() ) {
-   v_arcs[ o ].emplace_back( i , std::move( arcs ) );
-   v_le[ o ].push_back( le );
+  for( auto o : L ) {
+   v_arcs[ o ].emplace_back( i , arcs );
+   v_le[ o ].push_back( leo[ o ] );
+   v_labof[ o ].push_back( l );
    }
   }
+ v_lab[ i ] = std::move( labels );
 
  // the arcs into the sink, one from each node, those from the nodes that
  // do not agree with the goal closed

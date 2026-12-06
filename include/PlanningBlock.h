@@ -316,6 +316,11 @@ class PlanningBlock : public Block
   * the counts) and the horizon \f$ T \f$, which is mandatory, for
   * kTimeExpanded and kStar [see the class comments].
   *
+  * If the f_extra_Configuration of the BlockConfig is a
+  * SimpleConfiguration< std::pair< int , int > >, it gives the options of
+  * the groups as well: the k of set_systematic_groups() and, if the second
+  * number is not 0, set_label_combination().
+  *
   * The structure can be changed as long as the abstract representation has
   * not been generated, the sub-Block being thrown away and built anew;
   * after that it throws std::logic_error. */
@@ -333,6 +338,59 @@ class PlanningBlock : public Block
   * forgotten when a new task is loaded otherwise. */
 
  void set_variable_groups( std::vector< std::vector< Index > > && groups );
+
+/*--------------------------------------------------------------------------*/
+ /// asks for the systematic groups of at most k variables
+ /** With \p k > 0, the default groups of kGroups [see set_variable_groups()]
+  * are the interesting patterns of at most \p k variables of Pommerening,
+  * R\"oger and Helmert (IJCAI 2013), as the systematic generator of Fast
+  * Downward builds them [see systematic_groups()]; with 0, the default,
+  * they are the pairs of the class comments. The choice is saved in
+  * netCDF, and the structure is built again as in set_variable_groups(). */
+
+ void set_systematic_groups( Index k );
+
+ /// the k of set_systematic_groups(), 0 if none
+ [[nodiscard]] Index get_systematic_groups( void ) const { return( f_sys ); }
+
+ /// the interesting patterns of at most k variables
+ /** Returns the interesting patterns of at most \p k variables, in the
+  * order of the systematic generator of Fast Downward: first the patterns
+  * whose variables are all ancestors of a goal variable in the pattern (the
+  * SGA patterns), grown from each goal variable by the variables that are
+  * preconditions of the operators that change the pattern, and then the
+  * unions of two disjoint ones, the second containing a variable that the
+  * first reaches by a precondition-to-effect or effect-to-effect arc of the
+  * causal graph and that is not a precondition of its operators. */
+
+ [[nodiscard]] std::vector< std::vector< Index > > systematic_groups( Index k )
+  const;
+
+/*--------------------------------------------------------------------------*/
+ /// asks for the combination of the labels
+ /** With \p lc, in the graph of each factor of kStatic and kGroups the
+  * operators that induce the same transitions, with the same kind of
+  * linking row, are one label (Pommerening et al., ICAPS 2021): one set of
+  * arcs, with capacity the sum of their bounds, and one linking row
+  * \f$ \sum_{ a \in A_P( \ell ) } f^P_a = \sum_{ o \in \ell } Y_o \f$,
+  * instead of one set of parallel arcs and one row per operator. The
+  * continuous relaxation, and hence the Lagrangian dual, keep their value,
+  * with fewer arcs, rows and multipliers [see get_labels()]. The choice is
+  * saved in netCDF, and the structure is built again as in
+  * set_design_costs(). */
+
+ void set_label_combination( bool lc = true );
+
+ /// whether the labels are combined [see set_label_combination()]
+ [[nodiscard]] bool has_label_combination( void ) const
+  { return( f_lcomb ); }
+
+ /// the labels of the graph of factor i of kStatic and kGroups, each the
+ /// operators that share its arcs (one each without set_label_combination())
+ [[nodiscard]] const std::vector< std::vector< Index > > & get_labels(
+							  Index i ) const {
+  return( v_lab.at( i ) );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// sets the design costs of the operators
@@ -388,8 +446,9 @@ class PlanningBlock : public Block
   * gives the Lagrangian cuts of SDDiP, with the stage solved as it is (say,
   * as an integer program) by the Solver of the sub-Block; since the state
   * is binary, the Lagrangian dual is the value of the stage at each state.
-  * The data and its changes go to the sub-Block as well, the choice is saved in netCDF, and the
-  * structure is built again as in set_design_costs(). */
+  * The data and its changes go to the sub-Block as well, the choice is
+  * saved in netCDF, and the structure is built again as in
+  * set_design_costs(). */
 
  void set_state_copy( bool sc = true );
 
@@ -924,6 +983,8 @@ class PlanningBlock : public Block
  double f_bound;   ///< the bound on the optimal cost of kStatic
 
  std::vector< std::vector< Index > > v_groups_set;  ///< set_variable_groups()
+ Index f_sys = 0;       ///< the k of set_systematic_groups()
+ bool f_lcomb = false;  ///< whether the labels are combined
  std::vector< Index > v_center_set;                ///< set_star_center()
 
  AbstractBlock * f_YB;  ///< the AbstractBlock of the operators
@@ -996,6 +1057,14 @@ class PlanningBlock : public Block
  /// for each entry of v_arcs, whether the linking row is <=, i.e., o may
  /// leave the node as it is
  std::vector< std::vector< bool > > v_le;
+
+ /// for each entry of v_arcs of kStatic and kGroups, the index of the label
+ /// of the operator in the graph of that factor
+ std::vector< std::vector< Index > > v_labof;
+
+ /// for each factor of kStatic and kGroups, its labels, each the operators
+ /// that share its arcs
+ std::vector< std::vector< std::vector< Index > > > v_lab;
 
  /// over a horizon, the number of the arcs of each step in each MCFBlock
  std::vector< Index > v_step_arcs;

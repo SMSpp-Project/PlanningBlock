@@ -71,6 +71,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods factory, applies a `PlanningBlockChange` and its undo and reads
   it back from netCDF, and maps a solution and some `Modification`s between
   a `PlanningBlock` and its copy
+- `set_systematic_groups()` makes the default groups of kGroups the
+  interesting patterns of at most k variables, as the systematic generator
+  of Fast Downward builds them (`systematic_groups()`), and
+  `set_label_combination()` combines, in the graph of each factor of
+  kStatic and kGroups, the operators that induce the same transitions into
+  one label, with one set of arcs and one linking row, which keeps the
+  value of the relaxation; both are saved in netCDF, and are also given by
+  a `SimpleConfiguration<std::pair<int,int>>` as the extra Configuration of
+  the BlockConfig
 - `set_state_copy()` gives a stage of SDDP the form of SDDiP: the only
   sub-Block is the `PlanningBlock` of the stage, whose initial state is the
   flow out of a source to each value at step 0 (`get_source_var()`), and
