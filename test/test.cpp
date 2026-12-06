@@ -220,6 +220,23 @@ void test_task( const Task & task )
                      1 + p.get_NVars() - p.get_star_center().size() :
                      p.get_number_flows() + 1;
   check( p.get_number_nested_Blocks() == nsub , sn + ": the sub-Block" );
+
+  // the structure in netCDF: a PlanningBlock read back builds the same
+  {
+   const auto sf = std::filesystem::temp_directory_path() / "pbstr.nc4";
+   {
+    netCDF::NcFile f( sf.string() , netCDF::NcFile::replace );
+    auto g = f.addGroup( "Block_0" );
+    p.serialize( g );
+    }
+   netCDF::NcFile f( sf.string() , netCDF::NcFile::read );
+   PlanningBlock back;
+   back.deserialize( f.getGroup( "Block_0" ) );
+   check( ( back.get_structure_type() == st ) &&
+	  ( back.get_number_nested_Blocks() == nsub ) ,
+	  sn + ": the structure in netCDF" );
+   std::filesystem::remove( sf );
+   }
   if( ( st == PlanningBlock::kGroups ) && ( p.get_NVars() > 1 ) ) {
    bool pair = false;
    for( Index i = 0 ; i < p.get_number_flows() ; ++i )

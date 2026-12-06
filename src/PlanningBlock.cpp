@@ -402,6 +402,17 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
   set_star_center( std::vector< Index >( cen.begin() , cen.end() ) );
   }
 
+ // the structure, if the PlanningBlock that was saved had one
+ if( auto as = group.getAtt( "Structure" ) ; ! as.isNull() ) {
+  int st = kNoStructure;
+  as.getValues( & st );
+  double val = 0;
+  if( auto av = group.getAtt( "StructureValue" ) ; ! av.isNull() )
+   av.getValues( & val );
+  SimpleConfiguration< std::pair< int , double > > sc( { st , val } );
+  set_structure( & sc );
+  }
+
  Block::deserialize( group );  // this issues the NBModification
 
  }  // end( PlanningBlock::deserialize )
@@ -1794,6 +1805,14 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
  put_vector( group , "EffectVar" , netCDF::NcInt() , de , evar );
  put_vector( group , "EffectPre" , netCDF::NcInt() , de , epre );
  put_vector( group , "EffectPost" , netCDF::NcInt() , de , epost );
+
+ // the structure, if any: its type and its number (the horizon, or the
+ // bound on the optimal cost)
+ if( f_structure != kNoStructure ) {
+  group.putAtt( "Structure" , netCDF::NcInt() , f_structure );
+  group.putAtt( "StructureValue" , netCDF::NcDouble() ,
+		is_timed() ? double( f_horizon ) : f_bound );
+  }
 
  // the groups of kGroups and the center of kStar, if they were set
  if( ! v_groups_set.empty() ) {

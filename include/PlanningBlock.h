@@ -196,7 +196,11 @@ namespace SMSpp_di_unipi_it
  * NumOperators, the position of the first prevail condition and of the
  * first effect of each operator), PrevailVar and PrevailVal (over
  * NumPrevails), EffectVar, EffectPre and EffectPost (over NumEffects),
- * and, if there are design costs, DesignCost (over NumOperators).
+ * and, if there are design costs, DesignCost (over NumOperators). The
+ * structure, if any, is the pair of attributes Structure and StructureValue
+ * (the horizon, or the bound on the optimal cost) [see set_structure()],
+ * and a PlanningBlock read back builds it, unless its BlockConfig chooses
+ * another one.
  * The groups of kGroups, if they have been given [see
  * set_variable_groups()], are the optional dimensions NumGroups and
  * NumGroupVars with the variables GroupStart (over NumGroups, the position

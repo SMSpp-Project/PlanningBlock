@@ -71,6 +71,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods factory, applies a `PlanningBlockChange` and its undo and reads
   it back from netCDF, and maps a solution and some `Modification`s between
   a `PlanningBlock` and its copy
+- the netCDF format of `PlanningBlock` holds its structure (the attributes
+  `Structure` and `StructureValue`), which a `PlanningBlock` read back
+  builds unless its `BlockConfig` chooses another: the copies that a
+  `TwoStageStochasticBlock` reads for its scenarios, and the whole tree
+  written and read back, have the same sub-Blocks; the unit test reads it
+  back for every structure
 - the design costs of the operators (`set_design_costs()`, saved in netCDF,
   changed by `chg_design_costs()`, which the methods factory has with its
   getter): with them, the `AbstractBlock` of the operators has a binary
