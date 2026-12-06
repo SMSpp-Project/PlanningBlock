@@ -71,6 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods factory, applies a `PlanningBlockChange` and its undo and reads
   it back from netCDF, and maps a solution and some `Modification`s between
   a `PlanningBlock` and its copy
+- the netCDF format of `PlanningBlock` holds the groups of `kGroups` and the
+  center of `kStar` when they have been given, so that a copy read back from
+  netCDF, as that of each scenario of a `TwoStageStochasticBlock`, builds
+  the same structures; the unit test reads them back
 - `benchmarks/translate.sh` and the job `translate` of the CI, run by hand
   with `TRANSLATE_SUITE` set to a suite of downward-benchmarks (e.g.,
   `optimal_strips`), translate its PDDL tasks into the `output.sas` of Fast

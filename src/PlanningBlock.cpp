@@ -364,6 +364,32 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
 
  check_data( _prfx );
 
+ // the groups of kGroups and the center of kStar, if they are there
+ const auto ngr = dim_size( group , "NumGroups" );
+ if( ngr ) {
+  const auto ngv = dim_size( group , "NumGroupVars" );
+  auto gst = get_vector< int >( group , "GroupStart" , ngr , _prfx );
+  auto gvr = get_vector< int >( group , "GroupVar" , ngv , _prfx );
+  std::vector< std::vector< Index > > groups( ngr );
+  for( Index i = 0 ; i < ngr ; ++i ) {
+   const Index e = ( i + 1 < ngr ) ? gst[ i + 1 ] : ngv;
+   if( ( gst[ i ] < 0 ) || ( Index( gst[ i ] ) > e ) || ( e > ngv ) )
+    throw( std::invalid_argument( _prfx + "wrong GroupStart" ) );
+   for( Index k = gst[ i ] ; k < e ; ++k ) {
+    if( gvr[ k ] < 0 )
+     throw( std::invalid_argument( _prfx + "negative GroupVar" ) );
+    groups[ i ].push_back( Index( gvr[ k ] ) );
+    }
+   }
+  set_variable_groups( std::move( groups ) );
+  }
+ const auto nce = dim_size( group , "NumCenter" );
+ if( nce ) {
+  auto cen = get_vector< int >( group , "Center" , nce , _prfx );
+  nonneg( cen , "Center" );
+  set_star_center( std::vector< Index >( cen.begin() , cen.end() ) );
+  }
+
  Block::deserialize( group );  // this issues the NBModification
 
  }  // end( PlanningBlock::deserialize )
@@ -1533,6 +1559,24 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
  put_vector( group , "EffectVar" , netCDF::NcInt() , de , evar );
  put_vector( group , "EffectPre" , netCDF::NcInt() , de , epre );
  put_vector( group , "EffectPost" , netCDF::NcInt() , de , epost );
+
+ // the groups of kGroups and the center of kStar, if they were set
+ if( ! v_groups_set.empty() ) {
+  std::vector< int > gst , gvr;
+  for( const auto & g : v_groups_set ) {
+   gst.push_back( gvr.size() );
+   gvr.insert( gvr.end() , g.begin() , g.end() );
+   }
+  const auto dgr = group.addDim( "NumGroups" , gst.size() );
+  const auto dgv = group.addDim( "NumGroupVars" , gvr.size() );
+  put_vector( group , "GroupStart" , netCDF::NcInt() , dgr , gst );
+  put_vector( group , "GroupVar" , netCDF::NcInt() , dgv , gvr );
+  }
+ if( ! v_center_set.empty() ) {
+  std::vector< int > cen( v_center_set.begin() , v_center_set.end() );
+  const auto dce = group.addDim( "NumCenter" , cen.size() );
+  put_vector( group , "Center" , netCDF::NcInt() , dce , cen );
+  }
 
  }  // end( PlanningBlock::serialize )
 

@@ -183,7 +183,15 @@ namespace SMSpp_di_unipi_it
  * Available (over NumOperators), PrevailStart and EffectStart (over
  * NumOperators, the position of the first prevail condition and of the
  * first effect of each operator), PrevailVar and PrevailVal (over
- * NumPrevails), EffectVar, EffectPre and EffectPost (over NumEffects). */
+ * NumPrevails), EffectVar, EffectPre and EffectPost (over NumEffects).
+ * The groups of kGroups, if they have been given [see
+ * set_variable_groups()], are the optional dimensions NumGroups and
+ * NumGroupVars with the variables GroupStart (over NumGroups, the position
+ * of the first variable of each group) and GroupVar (over NumGroupVars),
+ * and the center of kStar, if it has been given [see set_star_center()],
+ * the optional dimension NumCenter with the variable Center; a copy read
+ * back from netCDF, as that of each scenario of a TwoStageStochasticBlock,
+ * then builds the same structures. */
 
 class PlanningBlock : public Block
 {
@@ -302,7 +310,8 @@ class PlanningBlock : public Block
   * gives the default ones [see the class comments]. A group must have at
   * most 1e6 assignments. If the structure is kGroups it is built again,
   * which throws std::logic_error once the abstract representation has been
-  * generated; the groups are forgotten when a new task is loaded. */
+  * generated; the groups are saved in netCDF [see the class comments], and
+  * forgotten when a new task is loaded otherwise. */
 
  void set_variable_groups( std::vector< std::vector< Index > > && groups );
 

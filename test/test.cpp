@@ -165,6 +165,33 @@ void test_task( const Task & task )
   }
  std::filesystem::remove( file );
 
+ // the groups and the center given, saved and read back with the task
+ if( pb.get_NVars() > 1 ) {
+  PlanningBlock pg;
+  load( pg , task.f_file );
+  pg.set_variable_groups( { { 0 , 1 } } );
+  pg.set_star_center( { 1 } );
+  {
+   netCDF::NcFile f( file.string() , netCDF::NcFile::replace );
+   auto g = f.addGroup( "Block_0" );
+   pg.serialize( g );
+   }
+  netCDF::NcFile f( file.string() , netCDF::NcFile::read );
+  PlanningBlock pr , ps;
+  pr.deserialize( f.getGroup( "Block_0" ) );
+  ps.deserialize( f.getGroup( "Block_0" ) );
+  using SC = SimpleConfiguration< std::pair< int , double > >;
+  SC grp( { PlanningBlock::kGroups , 0 } );
+  SC str( { PlanningBlock::kStar , 3 } );
+  pr.set_structure( & grp );
+  ps.set_structure( & str );
+  check( ( pr.get_number_flows() == 1 ) &&
+	 ( pr.get_flow_variables( 0 ) == std::vector< Index >{ 0 , 1 } ) &&
+	 ( ps.get_star_center() == std::vector< Index >{ 1 } ) ,
+	 name + ": the groups and the center in netCDF" );
+  }
+ std::filesystem::remove( file );
+
  // the structures, with the plan written into their Variable
  const double T = task.f_plan.size() + 1;
  const std::vector< std::pair< int , double > > structs = {
