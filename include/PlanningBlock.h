@@ -32,6 +32,8 @@
 
 #include "Change.h"
 
+#include "PolyhedralFunctionBlock.h"
+
 #include "AbstractBlock.h"
 
 #include "FRealObjective.h"
@@ -351,6 +353,23 @@ class PlanningBlock : public Block
  void set_design_costs( std::vector< double > && costs );
 
 /*--------------------------------------------------------------------------*/
+ /// asks for a future cost on the final state, as a stage of SDDP
+ /** With \p fc, kTimeExpanded has one more sub-Block, last, a
+  * PolyhedralFunctionBlock whose PolyhedralFunction, empty and bounded
+  * below by 0, has as active Variable the final state, i.e., the flow on
+  * the arc into the sink from the value d of variable v at the last step,
+  * for each v and d in this order [see get_end_state_var()], which is the
+  * one-hot encoding of the final state of a plan. The PlanningBlock is then
+  * the problem of a stage of an SDDPBlock, the BendersBFunction of the stage
+  * writing the initial state, with the same encoding, into the flow
+  * conservation rows of the nodes of step 0 [see get_state_row()], and the
+  * future cost being in the PolyhedralFunction; the goal, if any, is that
+  * of the last stage. The choice is saved in netCDF; the other structures
+  * throw, and the structure is built again as in set_design_costs(). */
+
+ void set_future_cost( bool fc = true );
+
+/*--------------------------------------------------------------------------*/
  /// sets the center of kStar
  /** Sets the variables of the center of kStar, the others being the leaves;
   * an empty vector gives the default one [see the class comments]. If the
@@ -454,6 +473,29 @@ class PlanningBlock : public Block
  /// the variables of the i-th MCFBlock of the current structure
  [[nodiscard]] const std::vector< Index > & get_flow_variables( Index i )
   const { return( v_fvars.at( i ) ); }
+
+ /// whether kTimeExpanded has the future cost [see set_future_cost()]
+ [[nodiscard]] bool has_future_cost( void ) const { return( f_future ); }
+
+ /// the size of the state of a stage, the sum of the sizes of the domains
+ [[nodiscard]] Index get_state_size( void ) const;
+
+ /// the flow conservation row of the node of value d of variable v at step
+ /// 0, whose sides are minus the d-th component of the encoding of v in
+ /// the initial state; the abstract constraints must have been generated
+ [[nodiscard]] FRowConstraint * get_state_row( Index v , Index d ) const {
+  return( get_flow( v )->i2p_e( d ) );
+  }
+
+ /// the flow on the arc into the sink from value d of variable v at the
+ /// last step, i.e., the component ( v , d ) of the final state
+ [[nodiscard]] ColVariable * get_end_state_var( Index v , Index d ) const {
+  return( get_flow( v )->i2p_x( v_sink.at( v ) + d ) );
+  }
+
+ /// the PolyhedralFunctionBlock of the future cost, nullptr if none
+ [[nodiscard]] PolyhedralFunctionBlock * get_future_cost_Block( void ) const
+  { return( f_PFB ); }
 
  /// the design costs of the operators, empty if there are none
  [[nodiscard]] const std::vector< double > & get_design_costs( void ) const {
@@ -812,6 +854,7 @@ class PlanningBlock : public Block
  std::vector< Operator > v_Ops;  ///< the operators
  std::vector< bool > v_Avail;    ///< whether each operator is available
  std::vector< double > v_DCost;  ///< the design costs, empty if none
+ bool f_future = false;          ///< whether there is a future cost
 
  int f_structure;  ///< the structure_type
  Index f_horizon;  ///< the horizon T of kTimeExpanded
@@ -831,6 +874,9 @@ class PlanningBlock : public Block
 
  /// the Variable of f_YB: Y_o, or x_{o,t} at o + t * NOps
  std::vector< ColVariable > * v_Y = nullptr;
+
+ /// the PolyhedralFunctionBlock of the future cost, if any
+ PolyhedralFunctionBlock * f_PFB = nullptr;
 
  /// the design Variable z_o of f_YB, if there are design costs
  std::vector< ColVariable > * v_Z = nullptr;

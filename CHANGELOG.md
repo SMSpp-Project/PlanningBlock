@@ -71,6 +71,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods factory, applies a `PlanningBlockChange` and its undo and reads
   it back from netCDF, and maps a solution and some `Modification`s between
   a `PlanningBlock` and its copy
+- `set_future_cost()` makes a `PlanningBlock` over a horizon the problem of
+  a stage of SDDP: a last sub-Block, a `PolyhedralFunctionBlock`, holds the
+  future cost on the final state (the flows into the sink from each value
+  at the last step, one-hot, `get_end_state_var()`), and the initial state,
+  with the same encoding, goes into the flow conservation rows of step 0
+  (`get_state_row()`); the choice is saved in netCDF, and the unit test
+  checks the encoding and the round trip
 - with its static `Variable` configured to 2, the `Variable` of the
   operators of a `PlanningBlock` are continuous and the design ones stay
   binary, as in a network design problem with continuous flows

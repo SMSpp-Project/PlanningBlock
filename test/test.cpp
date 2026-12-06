@@ -557,6 +557,66 @@ void test_design( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the future cost of a stage, on gripper.sas over 8 steps
+
+void test_future_cost( void )
+{
+ const std::vector< Index > plan = { 2 , 0 , 7 , 1 , 4 , 0 , 9 };
+ PlanningBlock p;
+ load( p , "gripper.sas" );
+ p.set_future_cost();
+ SimpleConfiguration< std::pair< int , double > > sc(
+				     { PlanningBlock::kTimeExpanded , 8 } );
+ p.set_structure( & sc );
+ p.generate_abstract_variables();
+ p.generate_abstract_constraints();
+ p.generate_objective();
+
+ const std::string sn = "gripper.sas, future cost: ";
+ const auto pfb = p.get_future_cost_Block();
+ check( ( p.get_number_nested_Blocks() == p.get_NVars() + 2 ) && pfb &&
+	( pfb->get_PolyhedralFunction().get_num_active_var() ==
+	  p.get_state_size() ) ,
+	sn + "the PolyhedralFunctionBlock of the final state" );
+
+ // the final state of the plan, one-hot, and the rows of the initial one
+ p.set_plan_solution( plan );
+ check( p.is_feasible( true ) , sn + "the plan" );
+ std::vector< Index > s = p.get_Init();
+ for( auto o : plan )
+  for( const auto & e : p.get_Op( o ).f_effect )
+   s[ e.f_var ] = e.f_post;
+ bool onehot = true , rows = true;
+ for( Index v = 0 ; v < p.get_NVars() ; ++v )
+  for( Index d = 0 ; d < p.get_Domain( v ) ; ++d ) {
+   onehot = onehot && ( p.get_end_state_var( v , d )->get_value() ==
+			( d == s[ v ] ? 1 : 0 ) );
+   const auto r = p.get_state_row( v , d );
+   rows = rows && ( r->get_lhs() == r->get_rhs() ) &&
+          ( r->get_rhs() == ( d == p.get_Init()[ v ] ? -1 : 0 ) );
+   }
+ check( onehot , sn + "the final state one-hot" );
+ check( rows , sn + "the rows of the initial state" );
+
+ // saved and read back
+ const auto file = std::filesystem::temp_directory_path() / "pbfc.nc4";
+ {
+  netCDF::NcFile f( file.string() , netCDF::NcFile::replace );
+  auto g = f.addGroup( "Block_0" );
+  p.serialize( g );
+  }
+ {
+  netCDF::NcFile f( file.string() , netCDF::NcFile::read );
+  PlanningBlock r;
+  r.deserialize( f.getGroup( "Block_0" ) );
+  check( r.has_future_cost() &&
+	 ( r.get_number_nested_Blocks() == p.get_NVars() + 2 ) ,
+	 sn + "in netCDF" );
+  }
+ std::filesystem::remove( file );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 }  // end( namespace )
 
@@ -591,6 +651,7 @@ int main( int argc , char ** argv )
   test_modifications();
   test_infrastructure();
   test_design();
+  test_future_cost();
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

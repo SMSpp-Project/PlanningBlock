@@ -402,6 +402,13 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
   set_star_center( std::vector< Index >( cen.begin() , cen.end() ) );
   }
 
+ // the future cost, if asked for
+ if( auto af = group.getAtt( "FutureCost" ) ; ! af.isNull() ) {
+  int fc = 0;
+  af.getValues( & fc );
+  f_future = ( fc != 0 );
+  }
+
  // the structure, if the PlanningBlock that was saved had one
  if( auto as = group.getAtt( "Structure" ) ; ! as.isNull() ) {
   int st = kNoStructure;
@@ -527,6 +534,37 @@ void PlanningBlock::set_design_costs( std::vector< double > && costs )
   build_structure();
 
  }  // end( PlanningBlock::set_design_costs )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_future_cost( bool fc )
+{
+ static const std::string _prfx = "PlanningBlock::set_future_cost: ";
+
+ if( fc == f_future )
+  return;
+ if( ( f_structure != kNoStructure ) && ( AR & HasVar ) )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated already, hence the structure can no "
+			   "longer be changed" ) );
+ const bool built = ! v_flow.empty();
+ if( built )
+  clear_structure();
+ f_future = fc;
+ if( built )
+  build_structure();
+
+ }  // end( PlanningBlock::set_future_cost )
+
+/*--------------------------------------------------------------------------*/
+
+Block::Index PlanningBlock::get_state_size( void ) const
+{
+ Index n = 0;
+ for( auto d : v_Domain )
+  n += d;
+ return( n );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -1308,6 +1346,7 @@ void PlanningBlock::copy_into( PlanningBlock * pb ) const
 	   std::vector< Prevail >( v_Goal ) , std::move( ops ) );
  pb->v_Avail = v_Avail;
  pb->v_DCost = v_DCost;
+ pb->f_future = f_future;
  pb->v_groups_set = v_groups_set;
  pb->v_center_set = v_center_set;
  pb->f_structure = f_structure;
@@ -1806,6 +1845,10 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
  put_vector( group , "EffectPre" , netCDF::NcInt() , de , epre );
  put_vector( group , "EffectPost" , netCDF::NcInt() , de , epost );
 
+ // the future cost, if asked for
+ if( f_future )
+  group.putAtt( "FutureCost" , netCDF::NcInt() , 1 );
+
  // the structure, if any: its type and its number (the horizon, or the
  // bound on the optimal cost)
  if( f_structure != kNoStructure ) {
@@ -1882,6 +1925,8 @@ void PlanningBlock::clear_structure( void )
  f_Yobj.clear();
  f_robj.clear();
  f_cobj.clear();
+ if( f_PFB )  // its PolyhedralFunction uses the flows of the MCFBlock
+  f_PFB->get_PolyhedralFunction().clear();
  for( auto & obj : v_lobj )
   obj.clear();
  reset_static_constraints();
@@ -1902,6 +1947,7 @@ void PlanningBlock::clear_structure( void )
  v_lobj.clear();
  v_Y = nullptr;
  v_Z = nullptr;
+ f_PFB = nullptr;
  v_UB = nullptr;
  v_step = nullptr;
 
@@ -1941,6 +1987,7 @@ void PlanningBlock::guts_of_destructor( void )
  f_bound = 0;
  v_groups_set.clear();
  v_DCost.clear();
+ f_future = false;
  v_center_set.clear();
 
  }  // end( PlanningBlock::guts_of_destructor )
@@ -2488,6 +2535,8 @@ void PlanningBlock::build_structure( void )
  if( f_structure == kStar ) {
   if( ! v_DCost.empty() )
    throw( std::invalid_argument( _prfx + "kStar has no design Variable" ) );
+  if( f_future )
+   throw( std::invalid_argument( _prfx + "kStar has no future cost" ) );
   build_star();
   }
  else {
@@ -2572,6 +2621,23 @@ void PlanningBlock::build_structure( void )
   f_YB->set_objective( & f_Yobj , eNoMod );
 
   add_nested_Block( f_YB );
+
+  // the future cost of a stage: a PolyhedralFunction of the final state
+  if( f_future ) {
+   if( ! timed )
+    throw( std::invalid_argument( _prfx + "the future cost needs a "
+				  "horizon" ) );
+   PolyhedralFunction::VarVector fs;
+   fs.reserve( get_state_size() );
+   for( Index v = 0 ; v < nv ; ++v )
+    for( Index d = 0 ; d < v_Domain[ v ] ; ++d )
+     fs.push_back( get_end_state_var( v , d ) );
+   f_PFB = new PolyhedralFunctionBlock( this );
+   auto & pf = f_PFB->get_PolyhedralFunction();
+   pf.set_variables( std::move( fs ) );
+   pf.set_PolyhedralFunction( {} , {} , 0 , true , eNoMod );
+   add_nested_Block( f_PFB );
+   }
 
   // an empty Objective of this Block, which LagrangianDualSolver accepts in
   // the father it decomposes, and a LagBFunction wants in its inner Block,
