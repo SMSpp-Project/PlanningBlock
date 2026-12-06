@@ -71,6 +71,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods factory, applies a `PlanningBlockChange` and its undo and reads
   it back from netCDF, and maps a solution and some `Modification`s between
   a `PlanningBlock` and its copy
+- the design costs of the operators (`set_design_costs()`, saved in netCDF,
+  changed by `chg_design_costs()`, which the methods factory has with its
+  getter): with them, the `AbstractBlock` of the operators has a binary
+  design `Variable` per operator, with its cost, and the rows that let an
+  operator be used only if it is built, so that the operators to build can
+  be the here-and-now decisions of a `TwoStageStochasticBlock`; `kStar`
+  refuses them; the unit test checks them on the gripper task
 - `chg_available()`, the setter of the availability of the operators with
   its data (1 enabled, 0 disabled), registered in the methods factory, so
   that a scenario can make operators fail

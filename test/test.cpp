@@ -37,6 +37,8 @@
 
 #include <iostream>
 
+#include <numeric>
+
 #include <sstream>
 
 #include "PlanningBlock.h"
@@ -451,6 +453,78 @@ void test_infrastructure( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the design Variable, on gripper.sas, with a design cost of 1 for each
+/// operator: the optimal plan uses 6 distinct operators, at a total of 13
+
+void test_design( void )
+{
+ const std::vector< Index > plan = { 2 , 0 , 7 , 1 , 4 , 0 , 9 };
+ using SC = SimpleConfiguration< std::pair< int , double > >;
+
+ const std::vector< std::pair< int , double > > structs = {
+  { PlanningBlock::kStatic , 7 } , { PlanningBlock::kTimeExpanded , 8 } };
+ for( const auto & [ st , val ] : structs ) {
+  const std::string sn = "gripper.sas, design, " + struct_name( st ) + ": ";
+  PlanningBlock p;
+  load( p , "gripper.sas" );
+  p.set_design_costs( std::vector< double >( p.get_NOps() , 1 ) );
+  SC sc( { st , val } );
+  p.set_structure( & sc );
+  p.generate_abstract_variables();
+  p.generate_abstract_constraints();
+  p.generate_objective();
+
+  p.set_plan_solution( plan );
+  check( p.is_feasible( true ) , sn + "the plan with its operators built" );
+  check( std::abs( operator_cost( p ) - 13 ) < 1e-9 , sn + "its cost" );
+  p.get_z( plan[ 0 ] ).set_value( 0 );
+  check( ! p.is_feasible( true ) , sn + "an operator used and not built" );
+  p.get_z( plan[ 0 ] ).set_value( 1 );
+
+  auto chg = Block::get_method< Block::FunctionType< Block::MF_dbl_sp ,
+						     Block::Range > >(
+					  "PlanningBlock::chg_design_costs" );
+  check( chg , sn + "chg_design_costs in the methods factory" );
+  if( chg ) {
+   ( *chg )( & p , std::vector< double >{ 5 } ,
+	     Block::Range( plan[ 0 ] , plan[ 0 ] + 1 ) , eNoBlck , eNoBlck );
+   check( std::abs( operator_cost( p ) - 17 ) < 1e-9 ,
+	  sn + "the new design cost" );
+   }
+  }
+
+ // the design costs in netCDF, and kStar, which has no design Variable
+ PlanningBlock p;
+ load( p , "gripper.sas" );
+ std::vector< double > dc( p.get_NOps() );
+ std::iota( dc.begin() , dc.end() , 1 );
+ p.set_design_costs( std::vector< double >( dc ) );
+ const auto file = std::filesystem::temp_directory_path() / "pbdes.nc4";
+ {
+  netCDF::NcFile f( file.string() , netCDF::NcFile::replace );
+  auto g = f.addGroup( "Block_0" );
+  p.serialize( g );
+  }
+ {
+  netCDF::NcFile f( file.string() , netCDF::NcFile::read );
+  PlanningBlock r;
+  r.deserialize( f.getGroup( "Block_0" ) );
+  check( r.get_design_costs() == dc , "the design costs in netCDF" );
+  }
+ std::filesystem::remove( file );
+
+ bool thrown = false;
+ try {
+  SC sc( { PlanningBlock::kStar , 8 } );
+  p.set_structure( & sc );
+  }
+ catch( std::invalid_argument & ) {
+  thrown = true;
+  }
+ check( thrown , "kStar refuses the design Variable" );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 }  // end( namespace )
 
@@ -484,6 +558,7 @@ int main( int argc , char ** argv )
  try {
   test_modifications();
   test_infrastructure();
+  test_design();
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

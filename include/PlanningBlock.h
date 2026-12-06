@@ -179,13 +179,24 @@ namespace SMSpp_di_unipi_it
  * [see get_available() and close_ops()] has its Variable fixed to 0 and its
  * arcs closed.
  *
+ * With design costs \f$ f_o \f$ [see set_design_costs()], the operators
+ * have to be built before they are used, as the arcs of a network design
+ * problem: the AbstractBlock of the operators has the binary
+ * \f$ z_o \f$ with costs \f$ f_o \f$ and the rows \f$ Y_o \leq U_o z_o \f$
+ * (with no time index) or \f$ x_{o,t} \leq z_o \f$ (over a horizon). The
+ * rows being in that AbstractBlock, the father keeps the shape that
+ * LagrangianDualSolver requires, and the \f$ z_o \f$ can be the
+ * here-and-now Variable of a TwoStageStochasticBlock whose scenarios change
+ * the other data of the task.
+ *
  * The netCDF format of a PlanningBlock has the dimensions NumVars, NumGoals,
  * NumOperators, NumPrevails and NumEffects, and the variables Domain and
  * Init (over NumVars), GoalVar and GoalVal (over NumGoals), Cost and
  * Available (over NumOperators), PrevailStart and EffectStart (over
  * NumOperators, the position of the first prevail condition and of the
  * first effect of each operator), PrevailVar and PrevailVal (over
- * NumPrevails), EffectVar, EffectPre and EffectPost (over NumEffects).
+ * NumPrevails), EffectVar, EffectPre and EffectPost (over NumEffects),
+ * and, if there are design costs, DesignCost (over NumOperators).
  * The groups of kGroups, if they have been given [see
  * set_variable_groups()], are the optional dimensions NumGroups and
  * NumGroupVars with the variables GroupStart (over NumGroups, the position
@@ -318,6 +329,24 @@ class PlanningBlock : public Block
  void set_variable_groups( std::vector< std::vector< Index > > && groups );
 
 /*--------------------------------------------------------------------------*/
+ /// sets the design costs of the operators
+ /** Sets the design costs \f$ f_o \geq 0 \f$ of the operators, one per
+  * operator, or none with an empty vector. With design costs, the
+  * structures but kStar have the design Variable \f$ z_o \in \{ 0 , 1 \}
+  * of each operator in the AbstractBlock of the operators, with cost
+  * \f$ f_o \f$ in its Objective, and the rows \f$ Y_o \leq U_o z_o \f$
+  * with no time index (\f$ U_o \f$ must then be finite) or
+  * \f$ x_{o,t} \leq z_o \f$ over a horizon, in the same AbstractBlock:
+  * an operator can be used only if it is built, i.e., the task is that of
+  * a network design problem [see the class comments]; kStar throws. The
+  * design costs are data of the task, saved in netCDF and forgotten when a
+  * new task is loaded; if the structure has been built it is built again,
+  * which throws std::logic_error once the abstract representation has been
+  * generated [see chg_design_costs() for changing the costs later]. */
+
+ void set_design_costs( std::vector< double > && costs );
+
+/*--------------------------------------------------------------------------*/
  /// sets the center of kStar
  /** Sets the variables of the center of kStar, the others being the leaves;
   * an empty vector gives the default one [see the class comments]. If the
@@ -416,6 +445,19 @@ class PlanningBlock : public Block
  /// the variables of the i-th MCFBlock of the current structure
  [[nodiscard]] const std::vector< Index > & get_flow_variables( Index i )
   const { return( v_fvars.at( i ) ); }
+
+ /// the design costs of the operators, empty if there are none
+ [[nodiscard]] const std::vector< double > & get_design_costs( void ) const {
+  return( v_DCost );
+  }
+
+ /// the design Variable of operator o; throws std::logic_error if there is
+ /// none
+ [[nodiscard]] ColVariable & get_z( Index o ) const {
+  if( ( ! v_Z ) || ( o >= v_Z->size() ) )
+   throw( std::logic_error( "PlanningBlock::get_z: no such Variable" ) );
+  return( ( *v_Z )[ o ] );
+  }
 
  /// the center of the current kStar, empty with another structure
  [[nodiscard]] const std::vector< Index > & get_star_center( void ) const {
@@ -579,6 +621,22 @@ class PlanningBlock : public Block
  void close_ops( Subset && nms , bool ordered = false ,
 		 ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
 
+ /// changes the design costs of the operators in \p rng
+ /** The design cost of operator o becomes NDCost[ o - rng.first ], which
+  * must be finite and nonnegative: the coefficient of \f$ z_o \f$ in the
+  * Objective of the AbstractBlock of the operators changes. The
+  * PlanningBlock must have design costs [see set_design_costs()],
+  * otherwise std::logic_error is thrown. */
+
+ void chg_design_costs( MF_dbl_sp NDCost , Range rng ,
+			ModParam issueMod = eNoBlck ,
+			ModParam issueAMod = eNoBlck );
+
+ /// changes the design costs of the operators in \p nms
+ void chg_design_costs( MF_dbl_sp NDCost , Subset && nms ,
+			bool ordered = false , ModParam issueMod = eNoBlck ,
+			ModParam issueAMod = eNoBlck );
+
  /// sets the availability of the operators in \p rng
  /** Operator o is enabled if NAvail[ o - rng.first ] is 1 and disabled if
   * it is 0 [see open_ops() and close_ops()], any other value throwing: this
@@ -628,6 +686,15 @@ class PlanningBlock : public Block
  /// writes the costs of the operators in \p nms
  void get_costs( MF_dbl_msp Cost , c_Subset & nms , bool ordered = false )
   const;
+
+ /// writes the design costs of the operators in \p rng, 0 if there are
+ /// none
+ void get_design_costs( MF_dbl_msp DCost , Range rng ) const;
+
+ /// writes the design costs of the operators in \p nms, 0 if there are
+ /// none
+ void get_design_costs( MF_dbl_msp DCost , c_Subset & nms ,
+			bool ordered = false ) const;
 
  /// writes 1 for the operators in \p rng that are available, 0 otherwise
  void get_available( MF_int_msp Avail , Range rng ) const;
@@ -735,6 +802,7 @@ class PlanningBlock : public Block
  std::vector< Prevail > v_Goal;  ///< the goal
  std::vector< Operator > v_Ops;  ///< the operators
  std::vector< bool > v_Avail;    ///< whether each operator is available
+ std::vector< double > v_DCost;  ///< the design costs, empty if none
 
  int f_structure;  ///< the structure_type
  Index f_horizon;  ///< the horizon T of kTimeExpanded
@@ -754,6 +822,9 @@ class PlanningBlock : public Block
 
  /// the Variable of f_YB: Y_o, or x_{o,t} at o + t * NOps
  std::vector< ColVariable > * v_Y = nullptr;
+
+ /// the design Variable z_o of f_YB, if there are design costs
+ std::vector< ColVariable > * v_Z = nullptr;
 
  /// the upper bounds Y_o <= U_o of kStatic and kGroups, one per operator
  std::vector< BoxConstraint > * v_UB = nullptr;
@@ -940,6 +1011,10 @@ class PlanningBlock : public Block
  void set_goal( MF_int_sp NGoal , Subset && nms , const Range * rng ,
 		ModParam issueMod , ModParam issueAMod );
 
+ /// the core of chg_design_costs(), on \p rng if it is not nullptr
+ void set_dcosts( MF_dbl_sp NDCost , Subset && nms , const Range * rng ,
+		  ModParam issueMod , ModParam issueAMod );
+
  /// the core of chg_costs(), on \p rng if it is not nullptr
  void set_costs( MF_dbl_sp NCost , Subset && nms , const Range * rng ,
 		 ModParam issueMod , ModParam issueAMod );
@@ -986,7 +1061,8 @@ class PlanningBlockMod : public Modification
   eChgGoal ,      ///< the goal value of some variables has changed
   eChgCost ,      ///< the costs of some operators have changed
   eOpenOps ,      ///< some operators have been enabled
-  eCloseOps       ///< some operators have been disabled
+  eCloseOps ,     ///< some operators have been disabled
+  eChgDesign      ///< the design costs of some operators have changed
   };
 
  /// what a Modification of the given type changes
@@ -998,6 +1074,7 @@ class PlanningBlockMod : public Modification
  static ModConcern changes_of( int type ) {
   switch( type ) {
    case( eChgCost ):
+   case( eChgDesign ):
     return( ePhysObj );
    case( eOpenOps ):
     return( eModPhys | eRegnGrow | eObjDown );
@@ -1043,6 +1120,7 @@ class PlanningBlockMod : public Modification
    case( eChgCost ):  output << "change costs of "; break;
    case( eOpenOps ):  output << "enable "; break;
    case( eCloseOps ): output << "disable "; break;
+   case( eChgDesign ): output << "change design costs of "; break;
    default:           output << "type " << f_type << " of ";
    }
   }
@@ -1136,7 +1214,8 @@ class PlanningBlockSbstMod : public PlanningBlockMod
  * which apply() makes by the method of the same type [see
  * PlanningBlockMod::PlanningBlock_mod_type]: the new initial values of
  * some variables (eChgInit), their new goal values, -1 taking them out of
- * the goal (eChgGoal), the new costs of some operators (eChgCost), and the
+ * the goal (eChgGoal), the new costs of some operators (eChgCost) or their
+ * new design costs (eChgDesign), and the
  * operators to enable (eOpenOps) or to disable (eCloseOps), the last two
  * with no values. A sequence of PlanningBlockChange is a sequence of related
  * planning tasks, which can be saved and read back.

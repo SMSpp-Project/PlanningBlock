@@ -370,6 +370,12 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
 
  check_data( _prfx );
 
+ // the design costs, if they are there
+ if( ! group.getVar( "DesignCost" ).isNull() ) {
+  auto dc = get_vector< double >( group , "DesignCost" , no , _prfx );
+  set_design_costs( std::move( dc ) );
+  }
+
  // the groups of kGroups and the center of kStar, if they are there
  const auto ngr = dim_size( group , "NumGroups" );
  if( ngr ) {
@@ -488,6 +494,31 @@ void PlanningBlock::set_variable_groups(
 
 /*--------------------------------------------------------------------------*/
 
+void PlanningBlock::set_design_costs( std::vector< double > && costs )
+{
+ static const std::string _prfx = "PlanningBlock::set_design_costs: ";
+
+ if( ( ! costs.empty() ) && ( costs.size() != get_NOps() ) )
+  throw( std::invalid_argument( _prfx + "one design cost per operator" ) );
+ for( auto c : costs )
+  if( ( ! ( c >= 0 ) ) || ( c == Inf< double >() ) )
+   throw( std::invalid_argument( _prfx + "wrong design cost" ) );
+
+ if( ( f_structure != kNoStructure ) && ( AR & HasVar ) )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated already, hence the structure can no "
+			   "longer be changed" ) );
+ const bool built = ! v_flow.empty();
+ if( built )
+  clear_structure();
+ v_DCost = std::move( costs );
+ if( built )
+  build_structure();
+
+ }  // end( PlanningBlock::set_design_costs )
+
+/*--------------------------------------------------------------------------*/
+
 void PlanningBlock::set_star_center( std::vector< Index > && center )
 {
  static const std::string _prfx = "PlanningBlock::set_star_center: ";
@@ -525,6 +556,9 @@ void PlanningBlock::generate_abstract_variables( Configuration * stvv )
  if( c && ( c->value() == 1 ) )
   for( auto x : v_x )
    x->set_type( ColVariable::kNonNegative , eNoMod );
+ if( c && ( c->value() == 1 ) && v_Z )
+  for( auto & z : *v_Z )
+   z.set_type( ColVariable::kPosUnitary , eNoMod );
 
  Block::generate_abstract_variables();  // these of the sub-Block
 
@@ -839,6 +873,12 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
    v_rx[ copy_index( w , d , t ) ].set_value(
 		     f[ w ][ v_keep[ w ][ d ] + t * v_step_arcs[ w ] ] );
   }
+
+ // the design Variable: the operators of the plan are built
+ if( v_Z )
+  for( Index o = 0 ; o < no ; ++o )
+   ( *v_Z )[ o ].set_value( std::count( plan.begin() , plan.end() , o ) ? 1
+			                                                 : 0 );
  }  // end( PlanningBlock::set_plan_solution )
 
 /*--------------------------------------------------------------------------*/
@@ -968,6 +1008,80 @@ void PlanningBlock::close_ops( Subset && nms , bool , ModParam issueMod ,
 {
  set_available( std::move( nms ) , false , nullptr , issueMod , issueAMod );
  }
+
+void PlanningBlock::chg_design_costs( MF_dbl_sp NDCost , Range rng ,
+				      ModParam issueMod , ModParam issueAMod )
+{
+ rng.second = std::min( rng.second , get_NOps() );
+ if( rng.second <= rng.first )
+  return;
+ Subset nms( rng.second - rng.first );
+ std::iota( nms.begin() , nms.end() , rng.first );
+ set_dcosts( NDCost , std::move( nms ) , & rng , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_design_costs( MF_dbl_sp NDCost , Subset && nms ,
+				      bool , ModParam issueMod ,
+				      ModParam issueAMod )
+{
+ set_dcosts( NDCost , std::move( nms ) , nullptr , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_dcosts( MF_dbl_sp NDCost , Subset && nms ,
+				const Range * rng ,
+				ModParam issueMod , ModParam issueAMod )
+{
+ static const std::string _prfx = "PlanningBlock::chg_design_costs: ";
+
+ if( v_DCost.empty() )
+  throw( std::logic_error( _prfx + "the PlanningBlock has no design "
+			   "costs" ) );
+ if( NDCost.size() < nms.size() )
+  throw( std::invalid_argument( _prfx + "the span is shorter than the "
+				"operators" ) );
+ check_ops( nms , _prfx );
+
+ Subset chg;
+ std::vector< double > cst;
+ for( Index i = 0 ; i < nms.size() ; ++i ) {
+  if( ( ! ( NDCost[ i ] >= 0 ) ) || ( NDCost[ i ] == Inf< double >() ) )
+   throw( std::invalid_argument( _prfx + "wrong design cost of operator " +
+				 std::to_string( nms[ i ] ) ) );
+  if( v_DCost[ nms[ i ] ] != NDCost[ i ] ) {
+   chg.push_back( nms[ i ] );
+   cst.push_back( NDCost[ i ] );
+   }
+  }
+ if( chg.empty() )  // nothing changes, avoid issuing the Modification
+  return;
+
+ if( not_dry_run( issueMod ) ) {
+  for( Index i = 0 ; i < chg.size() ; ++i )
+   v_DCost[ chg[ i ] ] = cst[ i ];
+
+  // the coefficient of z_o, the ( NOps * T + o )-th of the Objective
+  if( v_Z ) {
+   const Index base = get_NOps() * ( is_timed() ? f_horizon : 1 );
+   Subset idx;
+   LinearFunction::Vec_FunctionValue coef( cst.begin() , cst.end() );
+   for( auto o : chg )
+    idx.push_back( base + o );
+   auto lf = static_cast< LinearFunction * >( f_Yobj.get_function() );
+   lf->modify_coefficients( std::move( coef ) , std::move( idx ) , false ,
+			    un_ModBlock( issueAMod ) );
+   }
+  }
+
+ issue_mod( PlanningBlockMod::eChgDesign , std::move( chg ) , rng ,
+	    issueMod );
+
+ }  // end( PlanningBlock::set_dcosts )
+
+/*--------------------------------------------------------------------------*/
 
 void PlanningBlock::chg_available( MF_int_sp NAvail , Range rng ,
 				   ModParam issueMod , ModParam issueAMod )
@@ -1105,6 +1219,25 @@ void PlanningBlock::get_costs( MF_dbl_msp Cost , c_Subset & nms , bool )
 
 /*--------------------------------------------------------------------------*/
 
+void PlanningBlock::get_design_costs( MF_dbl_msp DCost , Range rng ) const
+{
+ read_back( DCost , rng , get_NOps() ,
+	    [ this ]( Index o ) {
+	     return( v_DCost.empty() ? 0.0 : v_DCost[ o ] ); } ,
+	    "PlanningBlock::get_design_costs" );
+ }
+
+void PlanningBlock::get_design_costs( MF_dbl_msp DCost , c_Subset & nms ,
+				      bool ) const
+{
+ read_back( DCost , nms , get_NOps() ,
+	    [ this ]( Index o ) {
+	     return( v_DCost.empty() ? 0.0 : v_DCost[ o ] ); } ,
+	    "PlanningBlock::get_design_costs" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void PlanningBlock::get_available( MF_int_msp Avail , Range rng ) const
 {
  read_back( Avail , rng , get_NOps() ,
@@ -1163,6 +1296,7 @@ void PlanningBlock::copy_into( PlanningBlock * pb ) const
  pb->load( std::vector< Index >( v_Domain ) , std::vector< Index >( v_Init ) ,
 	   std::vector< Prevail >( v_Goal ) , std::move( ops ) );
  pb->v_Avail = v_Avail;
+ pb->v_DCost = v_DCost;
  pb->v_groups_set = v_groups_set;
  pb->v_center_set = v_center_set;
  pb->f_structure = f_structure;
@@ -1350,6 +1484,12 @@ bool PlanningBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
    pb->chg_costs( val , std::move( nms ) , true , aPM , aAM );
    break;
    }
+  case( PlanningBlockMod::eChgDesign ): {
+   std::vector< double > val( nms.size() );
+   get_design_costs( val , nms );
+   pb->chg_design_costs( val , std::move( nms ) , true , aPM , aAM );
+   break;
+   }
   case( PlanningBlockMod::eOpenOps ):
   case( PlanningBlockMod::eCloseOps ): {
    // the availability now, whichever the Modification says
@@ -1406,6 +1546,18 @@ void PlanningBlock::static_initialization( void )
 				& PB::close_ops );
  register_method< PB , Subset && , bool >( "PlanningBlock::close_ops" ,
 					   & PB::close_ops );
+ register_method< PB , MF_dbl_sp , Range >(
+				    "PlanningBlock::chg_design_costs" ,
+				    & PB::chg_design_costs );
+ register_method< PB , MF_dbl_sp , Subset && , bool >(
+				    "PlanningBlock::chg_design_costs" ,
+				    & PB::chg_design_costs );
+ register_method< PB , MF_dbl_msp , Range >(
+				    "PlanningBlock::get_design_costs" ,
+				    & PB::get_design_costs );
+ register_method< PB , MF_dbl_msp , c_Subset & , bool >(
+				    "PlanningBlock::get_design_costs" ,
+				    & PB::get_design_costs );
  register_method< PB , MF_int_sp , Range >( "PlanningBlock::chg_available" ,
 					    & PB::chg_available );
  register_method< PB , MF_int_sp , Subset && , bool >(
@@ -1449,7 +1601,9 @@ Change * PlanningBlockChange::apply( Block * block , bool doUndo ,
  if( ! pb )
   throw( std::invalid_argument( _prfx + "the Block is not a PlanningBlock" ) );
  const bool data = ( f_type == PBM::eChgInit ) ||
-                   ( f_type == PBM::eChgGoal ) || ( f_type == PBM::eChgCost );
+                   ( f_type == PBM::eChgGoal ) ||
+                   ( f_type == PBM::eChgCost ) ||
+                   ( f_type == PBM::eChgDesign );
  if( ( ! data ) && ( f_type != PBM::eOpenOps ) &&
      ( f_type != PBM::eCloseOps ) )
   throw( std::invalid_argument( _prfx + "wrong type " +
@@ -1482,6 +1636,9 @@ Change * PlanningBlockChange::apply( Block * block , bool doUndo ,
    }
   case( PBM::eChgCost ):
    pb->get_costs( old , f_nms );
+   break;
+  case( PBM::eChgDesign ):
+   pb->get_design_costs( old , f_nms );
    break;
   default: {
    std::vector< int > a( f_nms.size() );
@@ -1516,6 +1673,10 @@ Change * PlanningBlockChange::apply( Block * block , bool doUndo ,
    case( PBM::eChgCost ):
     pb->chg_costs( f_values , Block::Subset( f_nms ) , false , issueMod ,
 		   issueAMod );
+    break;
+   case( PBM::eChgDesign ):
+    pb->chg_design_costs( f_values , Block::Subset( f_nms ) , false ,
+			  issueMod , issueAMod );
     break;
    case( PBM::eOpenOps ):
     pb->open_ops( Block::Subset( f_nms ) , false , issueMod , issueAMod );
@@ -1625,6 +1786,7 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
  put_vector( group , "GoalVal" , netCDF::NcInt() , dg , gval );
  put_vector( group , "Cost" , netCDF::NcDouble() , dop , cost );
  put_vector( group , "Available" , netCDF::NcInt() , dop , avail );
+ put_vector( group , "DesignCost" , netCDF::NcDouble() , dop , v_DCost );
  put_vector( group , "PrevailStart" , netCDF::NcInt() , dop , pst );
  put_vector( group , "EffectStart" , netCDF::NcInt() , dop , est );
  put_vector( group , "PrevailVar" , netCDF::NcInt() , dp , pvar );
@@ -1720,6 +1882,7 @@ void PlanningBlock::clear_structure( void )
  v_ubstore.clear();
  v_lobj.clear();
  v_Y = nullptr;
+ v_Z = nullptr;
  v_UB = nullptr;
  v_step = nullptr;
 
@@ -1758,6 +1921,7 @@ void PlanningBlock::guts_of_destructor( void )
  f_horizon = 0;
  f_bound = 0;
  v_groups_set.clear();
+ v_DCost.clear();
  v_center_set.clear();
 
  }  // end( PlanningBlock::guts_of_destructor )
@@ -2302,8 +2466,11 @@ void PlanningBlock::build_structure( void )
  v_x.assign( no * T , nullptr );
  v_xpos.assign( no , {} );
 
- if( f_structure == kStar )
+ if( f_structure == kStar ) {
+  if( ! v_DCost.empty() )
+   throw( std::invalid_argument( _prfx + "kStar has no design Variable" ) );
   build_star();
+  }
  else {
   for( auto mcf : v_flow )
    add_nested_Block( mcf );
@@ -2347,11 +2514,40 @@ void PlanningBlock::build_structure( void )
    v_rows.push_back( v_step );
    }
 
+  // the design Variable z_o, if there are design costs, with the rows
+  // Y_o <= U_o z_o, or x_{o,t} <= z_o over a horizon
+  if( ! v_DCost.empty() ) {
+   v_Z = & v_xstore.emplace_back( no );
+   for( auto & z : *v_Z )
+    z.set_type( ColVariable::kBinary , eNoMod );
+   f_YB->add_static_variable( *v_Z , "z" );
+   auto & rows = v_rstore.emplace_back( no * T );
+   for( Index k = 0 ; k < no * T ; ++k ) {
+    const Index o = k % no;
+    const double U = timed ? 1 : count_bound( o );
+    if( U == Inf< double >() )
+     throw( std::invalid_argument( _prfx + "the design rows need a finite "
+				   "bound on the count of each operator" ) );
+    LinearFunction::v_coeff_pair rc( 2 );
+    rc[ 0 ] = { v_x[ k ] , 1.0 };
+    rc[ 1 ] = { & ( *v_Z )[ o ] , -U };
+    rows[ k ].set_lhs( -Inf< double >() , eNoMod );
+    rows[ k ].set_rhs( 0 , eNoMod );
+    rows[ k ].set_function( new LinearFunction( std::move( rc ) ) , eNoMod );
+    }
+   f_YB->add_static_constraint( rows , "Design" );
+   v_rows.push_back( & rows );
+   }
+
   // the Objective: the costs of the operators, with a coefficient for each
-  // Variable, the k-th of v_Y, also when it is 0 so that it can be changed
+  // Variable, the k-th of v_Y, also when it is 0 so that it can be changed,
+  // and then the design costs, that of z_o being the ( no * T + o )-th
   LinearFunction::v_coeff_pair coeffs( no * T );
   for( Index k = 0 ; k < no * T ; ++k )
    coeffs[ k ] = { v_x[ k ] , v_Ops[ k % no ].f_cost };
+  if( v_Z )
+   for( Index o = 0 ; o < no ; ++o )
+    coeffs.emplace_back( & ( *v_Z )[ o ] , v_DCost[ o ] );
   f_Yobj.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
   f_Yobj.set_sense( Objective::eMin , eNoMod );
   f_YB->set_objective( & f_Yobj , eNoMod );

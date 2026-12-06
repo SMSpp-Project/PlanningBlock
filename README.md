@@ -27,7 +27,8 @@ changed in place, by methods registered in the methods factory (so that a
 `StochasticBlock` can apply scenarios to it) or by a `PlanningBlockChange`,
 which can be saved in netCDF and undone, and the change reaches the
 sub-Blocks as their own Modifications; the copy of a `PlanningBlock` is its
-R3 Block.
+R3 Block. With design costs, an operator can be used only if it is
+built, as an arc of a network design problem.
 
 
 ## Getting started
