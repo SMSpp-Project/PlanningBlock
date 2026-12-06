@@ -28,6 +28,8 @@
 
 #include <map>
 
+#include <numeric>
+
 #include <set>
 
 #include <sstream>
@@ -45,6 +47,10 @@ using namespace SMSpp_di_unipi_it;
 // register PlanningBlock in the Block factory
 
 SMSpp_insert_in_factory_cpp_1( PlanningBlock );
+
+// register PlanningBlockChange in the Change factory
+
+SMSpp_insert_in_factory_cpp_1( PlanningBlockChange );
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- AUXILIARY FUNCTIONS --------------------------*/
@@ -516,7 +522,9 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
  const bool star = ( f_structure == kStar );
  const Index T = timed ? f_horizon : 1;
 
- // the rows, by the Block they go to (nullptr for this one) and by kind
+ // the rows, by the Block they go to (0 for this one, p + 1 for the
+ // sub-Block in position p, so that the order of the groups is the same in
+ // every copy) and by kind
  enum { cLink = 0 , cPrevail , cStep , cCopy , cKinds };
  static const char * names[ cKinds ] = { "Link" , "Prevail" , "Step" ,
 					  "Copy" };
@@ -525,12 +533,12 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
   double f_lhs;
   double f_rhs;
   };
- std::map< Block * , std::array< std::vector< Row > , cKinds > > rows;
+ std::map< Index , std::array< std::vector< Row > , cKinds > > rows;
 
- // the leaf Block of variable v in kStar, nullptr for this one
- const auto leaf = [ & ]( Index v ) -> Block * {
+ // the key of the leaf Block of variable v in kStar, 0 for this one
+ const auto leaf = [ & ]( Index v ) -> Index {
   return( ( star && ( v_leafblk[ v ] < Inf< Index >() ) ) ?
-	  v_Block[ v_leafblk[ v ] ] : nullptr );
+	  v_leafblk[ v ] + 1 : 0 );
   };
 
  for( Index t = 0 ; t < T ; ++t )
@@ -562,9 +570,9 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
    const auto prevail = [ & ]( Index w , Index d ) {
     ColVariable * keep = v_flow[ w ]->i2p_x( v_keep[ w ][ d ] +
 					     t * v_step_arcs[ w ] );
-    Block * home = leaf( w );
+    Index home = leaf( w );
     if( star && ( ! home ) && ( v_owner[ o ] >= 0 ) ) {
-     home = v_Block[ v_leafblk[ v_owner[ o ] ] ];
+     home = v_leafblk[ v_owner[ o ] ] + 1;
      keep = & v_rx[ copy_index( w , d , t ) ];
      }
     LinearFunction::v_coeff_pair coeffs( 2 );
@@ -590,7 +598,7 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
     if( ( v_owner[ o ] < 0 ) && ( ! changes_leaves_only( o ) ) )
      coeffs.emplace_back( v_x[ o + t * no ] , 1.0 );
    if( ! coeffs.empty() )
-    rows[ nullptr ][ cStep ].push_back( { std::move( coeffs ) ,
+    rows[ 0 ][ cStep ].push_back( { std::move( coeffs ) ,
 					  -Inf< double >() , 1 } );
    }
 
@@ -602,7 +610,7 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
     coeffs[ 0 ] = { & v_rx[ copy_index( w , d , t ) ] , 1.0 };
     coeffs[ 1 ] = { v_flow[ w ]->i2p_x( v_keep[ w ][ d ] +
 					t * v_step_arcs[ w ] ) , -1.0 };
-    rows[ nullptr ][ cCopy ].push_back( { std::move( coeffs ) , 0 , 0 } );
+    rows[ 0 ][ cCopy ].push_back( { std::move( coeffs ) , 0 , 0 } );
     }
    }
   }
@@ -611,8 +619,9 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
  // of a leaf are kept here and given to the leaf
  std::array< std::vector< FRowConstraint > * , cKinds > mine = {
   & v_link , & v_prevail , & v_rstep , & v_rcopy };
- for( auto & [ b , kinds ] : rows )
+ for( auto & [ key , kinds ] : rows )
   for( int k = 0 ; k < cKinds ; ++k ) {
+   Block * b = key ? v_Block[ key - 1 ] : nullptr;
    auto & rs = kinds[ k ];
    if( rs.empty() )
     continue;
@@ -804,209 +813,217 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
 /*------------------ METHODS FOR CHANGING THE DATA -------------------------*/
 /*--------------------------------------------------------------------------*/
 
-void PlanningBlock::chg_init( Subset && vars ,
-			      const std::vector< Index > & vals ,
+void PlanningBlock::chg_init( MF_int_sp NInit , Range rng ,
 			      ModParam issueMod , ModParam issueAMod )
 {
- static const std::string _prfx = "PlanningBlock::chg_init: ";
-
- if( vals.size() < vars.size() )
-  throw( std::invalid_argument( _prfx + "fewer values than variables" ) );
-
- // the variables whose initial value changes, with the new one
- Subset chg;
- std::vector< Index > val;
- for( Index i = 0 ; i < vars.size() ; ++i ) {
-  const auto v = vars[ i ];
-  if( ( v >= get_NVars() ) || ( vals[ i ] >= v_Domain[ v ] ) )
-   throw( std::invalid_argument( _prfx + "wrong value of variable " +
-				 std::to_string( v ) ) );
-  if( v_Init[ v ] != vals[ i ] ) {
-   chg.push_back( v );
-   val.push_back( vals[ i ] );
-   }
-  }
- if( chg.empty() )  // nothing changes, avoid issuing the Modification
+ rng.second = std::min( rng.second , get_NVars() );
+ if( rng.second <= rng.first )
   return;
-
- if( not_dry_run( issueMod ) )
-  for( Index k = 0 ; k < chg.size() ; ++k ) {
-   const auto v = chg[ k ];
-   auto s = v_Init;
-   v_Init[ v ] = val[ k ];
-   // in the graph of each factor of v, the unit of supply moves from the
-   // node of the old initial state to that of the new one (at step 0)
-   for( Index i = 0 ; i < v_flow.size() ; ++i )
-    if( in_factor( i , v ) ) {
-     const std::vector< double > dfct = { 0 , -1 };
-     v_flow[ i ]->chg_dfcts( dfct , Subset{ node_of( i , s ) ,
-					    node_of( i , v_Init ) } ,
-			     false , issueMod , issueAMod );
-     }
-   }
-
- if( issue_pmod( issueMod , PlanningBlockMod::changes_of(
-                 PlanningBlockMod::eChgInit ) ) )
-  add_Modification( std::make_shared< PlanningBlockMod >( this ,
-			     PlanningBlockMod::eChgInit , std::move( chg ) ) ,
-		    Observer::par2chnl( issueMod ) );
-
- }  // end( PlanningBlock::chg_init )
-
-/*--------------------------------------------------------------------------*/
-
-void PlanningBlock::chg_goal( Subset && vars ,
-			      const std::vector< int > & vals ,
-			      ModParam issueMod , ModParam issueAMod )
-{
- static const std::string _prfx = "PlanningBlock::chg_goal: ";
-
- if( vals.size() < vars.size() )
-  throw( std::invalid_argument( _prfx + "fewer values than variables" ) );
-
- // the variables whose goal value changes, with the new one
- Subset chg;
- std::vector< int > val;
- for( Index i = 0 ; i < vars.size() ; ++i ) {
-  const auto v = vars[ i ];
-  if( ( v >= get_NVars() ) || ( vals[ i ] < -1 ) ||
-      ( vals[ i ] >= int( v_Domain[ v ] ) ) )
-   throw( std::invalid_argument( _prfx + "wrong value of variable " +
-				 std::to_string( v ) ) );
-  if( goal_of( v ) != vals[ i ] ) {
-   chg.push_back( v );
-   val.push_back( vals[ i ] );
-   }
-  }
- if( chg.empty() )  // nothing changes, avoid issuing the Modification
-  return;
-
- if( not_dry_run( issueMod ) ) {
-  for( Index k = 0 ; k < chg.size() ; ++k ) {
-   const auto v = chg[ k ];
-   const int g = val[ k ];
-   const auto it = std::find_if( v_Goal.begin() , v_Goal.end() ,
-				 [ v ]( const auto & p ) {
-				  return( p.first == v ); } );
-   if( g < 0 )
-    v_Goal.erase( it );
-   else
-    if( it == v_Goal.end() )
-     v_Goal.emplace_back( v , Index( g ) );
-    else
-     it->second = Index( g );
-   }
-
-  // in the graph of each factor of a changed variable, the arcs into the
-  // sink from the nodes that agree with the goal are open, the others closed
-  for( Index i = 0 ; i < v_flow.size() ; ++i )
-   if( std::any_of( chg.begin() , chg.end() , [ & ]( Index v ) {
-	             return( in_factor( i , v ) ); } ) ) {
-    Subset opn , cls;
-    for( Index n = 0 ; n < factor_size( i ) ; ++n )
-     ( agrees_with_goal( i , n ) ? opn : cls ).push_back( v_sink[ i ] + n );
-    if( ! cls.empty() )
-     v_flow[ i ]->close_arcs( std::move( cls ) , true , issueMod ,
-			      issueAMod );
-    v_flow[ i ]->open_arcs( std::move( opn ) , true , issueMod , issueAMod );
-    }
-  }
-
- if( issue_pmod( issueMod , PlanningBlockMod::changes_of(
-                 PlanningBlockMod::eChgGoal ) ) )
-  add_Modification( std::make_shared< PlanningBlockMod >( this ,
-			     PlanningBlockMod::eChgGoal , std::move( chg ) ) ,
-		    Observer::par2chnl( issueMod ) );
-
- }  // end( PlanningBlock::chg_goal )
-
-/*--------------------------------------------------------------------------*/
-
-void PlanningBlock::chg_costs( MF_dbl_sp NCost , Subset && ops ,
-			       ModParam issueMod , ModParam issueAMod )
-{
- static const std::string _prfx = "PlanningBlock::chg_costs: ";
-
- if( NCost.size() < ops.size() )
-  throw( std::invalid_argument( _prfx + "fewer costs than operators" ) );
- check_ops( ops , _prfx );
-
- // the operators whose cost changes, with the new one
- Subset chg;
- std::vector< double > cst;
- for( Index i = 0 ; i < ops.size() ; ++i ) {
-  if( ( ! ( NCost[ i ] >= 0 ) ) || ( NCost[ i ] == Inf< double >() ) )
-   throw( std::invalid_argument( _prfx + "wrong cost of operator " +
-				 std::to_string( ops[ i ] ) ) );
-  if( v_Ops[ ops[ i ] ].f_cost != NCost[ i ] ) {
-   chg.push_back( ops[ i ] );
-   cst.push_back( NCost[ i ] );
-   }
-  }
- if( chg.empty() )  // nothing changes, avoid issuing the Modification
-  return;
-
- if( not_dry_run( issueMod ) ) {
-  for( Index i = 0 ; i < chg.size() ; ++i )
-   v_Ops[ chg[ i ] ].f_cost = cst[ i ];
-
-  if( ! v_x.empty() ) {
-   // the coefficients of the Objective that holds the x of each operator,
-   // that of x_{o,t} being the ( f_pos + t * f_stride )-th
-   const Index T = is_timed() ? f_horizon : 1;
-   std::map< FRealObjective * ,
-	     std::pair< Subset , LinearFunction::Vec_FunctionValue > > cf;
-   for( Index i = 0 ; i < chg.size() ; ++i ) {
-    const auto & p = v_xpos[ chg[ i ] ];
-    auto & [ idx , coef ] = cf[ p.f_obj ];
-    for( Index t = 0 ; t < T ; ++t ) {
-     idx.push_back( p.f_pos + t * p.f_stride );
-     coef.push_back( cst[ i ] );
-     }
-    }
-   for( auto & [ obj , ic ] : cf )
-    static_cast< LinearFunction * >( obj->get_function()
-				     )->modify_coefficients(
-                          std::move( ic.second ) , std::move( ic.first ) ,
-			  false , un_ModBlock( issueAMod ) );
-
-   // with a bound on the optimal cost, U_o depends on c( o ): the bound
-   // on Y_o and the capacities of the arcs of o change with it
-   if( v_UB && ( f_bound > 0 ) )
-    for( auto o : chg ) {
-     const double U = count_bound( o );
-     ( *v_UB )[ o ].set_rhs( U , un_ModBlock( issueAMod ) );
-     for( const auto & [ i , arcs ] : v_arcs[ o ] ) {
-      const std::vector< double > cap( arcs.size() , U );
-      v_flow[ i ]->chg_ucaps( cap , Subset( arcs ) , true , issueMod ,
-			      issueAMod );
-      }
-     }
-   }
-  }
-
- if( issue_pmod( issueMod , PlanningBlockMod::changes_of(
-                 PlanningBlockMod::eChgCost ) ) )
-  add_Modification( std::make_shared< PlanningBlockMod >( this ,
-			     PlanningBlockMod::eChgCost , std::move( chg ) ) ,
-		    Observer::par2chnl( issueMod ) );
-
- }  // end( PlanningBlock::chg_costs )
-
-/*--------------------------------------------------------------------------*/
-
-void PlanningBlock::open_ops( Subset && ops , ModParam issueMod ,
-			      ModParam issueAMod )
-{
- set_available( std::move( ops ) , true , issueMod , issueAMod );
+ Subset nms( rng.second - rng.first );
+ std::iota( nms.begin() , nms.end() , rng.first );
+ set_init( NInit , std::move( nms ) , & rng , issueMod , issueAMod );
  }
 
 /*--------------------------------------------------------------------------*/
 
-void PlanningBlock::close_ops( Subset && ops , ModParam issueMod ,
+void PlanningBlock::chg_init( MF_int_sp NInit , Subset && nms , bool ,
+			      ModParam issueMod , ModParam issueAMod )
+{
+ set_init( NInit , std::move( nms ) , nullptr , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_goal( MF_int_sp NGoal , Range rng ,
+			      ModParam issueMod , ModParam issueAMod )
+{
+ rng.second = std::min( rng.second , get_NVars() );
+ if( rng.second <= rng.first )
+  return;
+ Subset nms( rng.second - rng.first );
+ std::iota( nms.begin() , nms.end() , rng.first );
+ set_goal( NGoal , std::move( nms ) , & rng , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_goal( MF_int_sp NGoal , Subset && nms , bool ,
+			      ModParam issueMod , ModParam issueAMod )
+{
+ set_goal( NGoal , std::move( nms ) , nullptr , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_costs( MF_dbl_sp NCost , Range rng ,
+			       ModParam issueMod , ModParam issueAMod )
+{
+ rng.second = std::min( rng.second , get_NOps() );
+ if( rng.second <= rng.first )
+  return;
+ Subset nms( rng.second - rng.first );
+ std::iota( nms.begin() , nms.end() , rng.first );
+ set_costs( NCost , std::move( nms ) , & rng , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_costs( MF_dbl_sp NCost , Subset && nms , bool ,
+			       ModParam issueMod , ModParam issueAMod )
+{
+ set_costs( NCost , std::move( nms ) , nullptr , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::open_ops( Range rng , ModParam issueMod ,
+			      ModParam issueAMod )
+{
+ rng.second = std::min( rng.second , get_NOps() );
+ if( rng.second <= rng.first )
+  return;
+ Subset nms( rng.second - rng.first );
+ std::iota( nms.begin() , nms.end() , rng.first );
+ set_available( std::move( nms ) , true , & rng , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::open_ops( Subset && nms , bool , ModParam issueMod ,
+			      ModParam issueAMod )
+{
+ set_available( std::move( nms ) , true , nullptr , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::close_ops( Range rng , ModParam issueMod ,
 			       ModParam issueAMod )
 {
- set_available( std::move( ops ) , false , issueMod , issueAMod );
+ rng.second = std::min( rng.second , get_NOps() );
+ if( rng.second <= rng.first )
+  return;
+ Subset nms( rng.second - rng.first );
+ std::iota( nms.begin() , nms.end() , rng.first );
+ set_available( std::move( nms ) , false , & rng , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::close_ops( Subset && nms , bool , ModParam issueMod ,
+			       ModParam issueAMod )
+{
+ set_available( std::move( nms ) , false , nullptr , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*------------------- METHODS FOR READING THE DATA BACK --------------------*/
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// writes f( i ) into out[ h ] for the h-th index i of the Range, checking
+/// both the Range against n and the span against the Range
+
+template< class T , class F >
+void read_back( std::span< T > out , Block::Range rng , Block::Index n ,
+		F f , const char * who )
+{
+ if( rng.second > n )
+  throw( std::invalid_argument( std::string( who ) + ": index out of "
+				"range" ) );
+ if( rng.second <= rng.first )
+  return;
+ if( out.size() < rng.second - rng.first )
+  throw( std::invalid_argument( std::string( who ) + ": the span is "
+				"shorter than the Range" ) );
+ for( auto i = rng.first ; i < rng.second ; ++i )
+  out[ i - rng.first ] = f( i );
+ }
+
+/// the same for the h-th index of the Subset
+
+template< class T , class F >
+void read_back( std::span< T > out , Block::c_Subset & nms , Block::Index n ,
+		F f , const char * who )
+{
+ if( out.size() < nms.size() )
+  throw( std::invalid_argument( std::string( who ) + ": the span is "
+				"shorter than the Subset" ) );
+ for( Block::Index h = 0 ; h < nms.size() ; ++h ) {
+  if( nms[ h ] >= n )
+   throw( std::invalid_argument( std::string( who ) + ": index out of "
+				 "range" ) );
+  out[ h ] = f( nms[ h ] );
+  }
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::get_init( MF_int_msp Init , Range rng ) const
+{
+ read_back( Init , rng , get_NVars() ,
+	    [ this ]( Index v ) { return( int( v_Init[ v ] ) ); } ,
+	    "PlanningBlock::get_init" );
+ }
+
+void PlanningBlock::get_init( MF_int_msp Init , c_Subset & nms , bool ) const
+{
+ read_back( Init , nms , get_NVars() ,
+	    [ this ]( Index v ) { return( int( v_Init[ v ] ) ); } ,
+	    "PlanningBlock::get_init" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::get_goal( MF_int_msp Goal , Range rng ) const
+{
+ read_back( Goal , rng , get_NVars() ,
+	    [ this ]( Index v ) { return( goal_of( v ) ); } ,
+	    "PlanningBlock::get_goal" );
+ }
+
+void PlanningBlock::get_goal( MF_int_msp Goal , c_Subset & nms , bool ) const
+{
+ read_back( Goal , nms , get_NVars() ,
+	    [ this ]( Index v ) { return( goal_of( v ) ); } ,
+	    "PlanningBlock::get_goal" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::get_costs( MF_dbl_msp Cost , Range rng ) const
+{
+ read_back( Cost , rng , get_NOps() ,
+	    [ this ]( Index o ) { return( v_Ops[ o ].f_cost ); } ,
+	    "PlanningBlock::get_costs" );
+ }
+
+void PlanningBlock::get_costs( MF_dbl_msp Cost , c_Subset & nms , bool )
+ const
+{
+ read_back( Cost , nms , get_NOps() ,
+	    [ this ]( Index o ) { return( v_Ops[ o ].f_cost ); } ,
+	    "PlanningBlock::get_costs" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::get_available( MF_int_msp Avail , Range rng ) const
+{
+ read_back( Avail , rng , get_NOps() ,
+	    [ this ]( Index o ) { return( v_Avail[ o ] ? 1 : 0 ); } ,
+	    "PlanningBlock::get_available" );
+ }
+
+void PlanningBlock::get_available( MF_int_msp Avail , c_Subset & nms ,
+				   bool ) const
+{
+ read_back( Avail , nms , get_NOps() ,
+	    [ this ]( Index o ) { return( v_Avail[ o ] ? 1 : 0 ); } ,
+	    "PlanningBlock::get_available" );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1041,6 +1058,420 @@ bool PlanningBlock::is_feasible( bool useabstract , Configuration * fsbc )
  return( check( v_UB ) );
 
  }  // end( PlanningBlock::is_feasible )
+
+/*--------------------------------------------------------------------------*/
+/*------------------------- Methods for R3 Blocks --------------------------*/
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::copy_into( PlanningBlock * pb ) const
+{
+ auto ops = v_Ops;
+ pb->load( std::vector< Index >( v_Domain ) , std::vector< Index >( v_Init ) ,
+	   std::vector< Prevail >( v_Goal ) , std::move( ops ) );
+ pb->v_Avail = v_Avail;
+ pb->v_groups_set = v_groups_set;
+ pb->v_center_set = v_center_set;
+ pb->f_structure = f_structure;
+ pb->f_horizon = f_horizon;
+ pb->f_bound = f_bound;
+ if( f_structure != kNoStructure )
+  pb->build_structure();
+
+ }  // end( PlanningBlock::copy_into )
+
+/*--------------------------------------------------------------------------*/
+
+Block * PlanningBlock::get_R3_Block( Configuration * r3bc , Block * base ,
+				     Block * father )
+{
+ if( r3bc )
+  throw( std::invalid_argument( "PlanningBlock::get_R3_Block: the only R3 "
+				"Block is the copy, with no Configuration" ) );
+
+ PlanningBlock * pb;
+ if( base ) {
+  pb = dynamic_cast< PlanningBlock * >( base );
+  if( ! pb )
+   throw( std::invalid_argument( "PlanningBlock::get_R3_Block: base is not "
+				 "a PlanningBlock" ) );
+  }
+ else
+  pb = new PlanningBlock( father );
+
+ copy_into( pb );
+ return( pb );
+
+ }  // end( PlanningBlock::get_R3_Block )
+
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// what of the solution is mapped: 1 the primal alone, 2 the dual alone,
+/// 3 both [see PlanningBlock::map_back_solution()]
+
+int what_to_map( Configuration * solc , const BlockConfig * bc )
+{
+ auto c = dynamic_cast< SimpleConfiguration< int > * >( solc );
+ if( ( ! c ) && bc )
+  c = dynamic_cast< SimpleConfiguration< int > * >(
+					     bc->f_solution_Configuration );
+ const int w = c ? c->value() : 0;
+ return( ( w == 1 ) || ( w == 2 ) ? w : 3 );
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::map_back_solution( Block * R3B , Configuration * r3bc ,
+				       Configuration * solc )
+{
+ static const std::string _prfx = "PlanningBlock::map_back_solution: ";
+
+ auto pb = dynamic_cast< PlanningBlock * >( R3B );
+ if( ( ! pb ) || r3bc )
+  throw( std::invalid_argument( _prfx + "R3B is not the copy" ) );
+ if( ( pb->v_x.size() != v_x.size() ) ||
+     ( pb->v_flow.size() != v_flow.size() ) ||
+     ( pb->v_rows.size() != v_rows.size() ) )
+  throw( std::logic_error( _prfx + "the two PlanningBlock do not have the "
+			   "same structure and abstract representation" ) );
+
+ const int w = what_to_map( solc , f_BlockConfig );
+
+ // the MCFBlock map their own flows and potentials
+ for( Index i = 0 ; i < v_flow.size() ; ++i )
+  v_flow[ i ]->map_back_solution( pb->v_flow[ i ] , nullptr , solc );
+
+ if( w & 1 ) {
+  for( Index i = 0 ; i < v_x.size() ; ++i )
+   if( ! v_x[ i ]->is_fixed() )
+    v_x[ i ]->set_value( pb->v_x[ i ]->get_value() );
+  for( Index i = 0 ; i < v_rx.size() ; ++i )
+   v_rx[ i ].set_value( pb->v_rx[ i ].get_value() );
+  }
+
+ if( w & 2 ) {
+  for( Index k = 0 ; k < v_rows.size() ; ++k )
+   for( Index i = 0 ; i < v_rows[ k ]->size() ; ++i )
+    ( *v_rows[ k ] )[ i ].set_dual( ( *pb->v_rows[ k ] )[ i ].get_dual() );
+  if( v_UB && pb->v_UB )
+   for( Index o = 0 ; o < v_UB->size() ; ++o )
+    ( *v_UB )[ o ].set_dual( ( *pb->v_UB )[ o ].get_dual() );
+  }
+ }  // end( PlanningBlock::map_back_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::map_forward_solution( Block * R3B , Configuration * r3bc ,
+					  Configuration * solc )
+{
+ auto pb = dynamic_cast< PlanningBlock * >( R3B );
+ if( ( ! pb ) || r3bc )
+  throw( std::invalid_argument( "PlanningBlock::map_forward_solution: R3B "
+				"is not the copy" ) );
+
+ // the same as map_back_solution(), the other way round
+ pb->map_back_solution( this , nullptr , solc );
+
+ }  // end( PlanningBlock::map_forward_solution )
+
+/*--------------------------------------------------------------------------*/
+
+bool PlanningBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
+					      Configuration * r3bc ,
+					      ModParam issuePMod ,
+					      ModParam issueAMod )
+{
+ auto pb = dynamic_cast< PlanningBlock * >( R3B );
+ if( ( ! pb ) || r3bc )
+  throw( std::invalid_argument( "PlanningBlock::map_forward_Modification: "
+				"R3B is not the copy" ) );
+
+ if( mod->concerns_Block() )  // an abstract Modification
+  return( false );            // the physical one is mapped instead
+
+ // a GroupModification, whose sub-Modification are mapped one by one in
+ // the channels nested into those given
+ if( auto gmod = dynamic_cast< const GroupModification * >( mod ) ) {
+  auto iPM = make_par( par2mod( issuePMod ) ,
+		       pb->open_channel( par2chnl( issuePMod ) ) );
+  auto iPA = make_par( par2mod( issueAMod ) ,
+		       pb->open_channel( par2chnl( issueAMod ) ) );
+  bool ok = true;
+  for( const auto & sub : gmod->sub_Modifications() )
+   if( ! map_forward_Modification( pb , sub.get() , nullptr , iPM , iPA ) )
+    ok = false;
+  pb->close_channel( par2chnl( iPM ) );
+  pb->close_channel( par2chnl( iPA ) );
+  return( ok );
+  }
+
+ if( mod->get_Block() != this )  // a Modification of a sub-Block
+  return( Block::map_forward_Modification( R3B , mod , r3bc , issuePMod ,
+					   issueAMod ) );
+
+ // the whole task again
+ if( dynamic_cast< const NBModification * >( mod ) ) {
+  copy_into( pb );
+  return( true );
+  }
+
+ auto pmod = dynamic_cast< const PlanningBlockMod * >( mod );
+ if( ! pmod )
+  return( false );
+
+ // the indices that have changed, out of the Range or the Subset
+ Subset nms;
+ if( auto rmod = dynamic_cast< const PlanningBlockRngdMod * >( pmod ) ) {
+  nms.resize( rmod->rng().second - rmod->rng().first );
+  std::iota( nms.begin() , nms.end() , rmod->rng().first );
+  }
+ else
+  if( auto smod = dynamic_cast< const PlanningBlockSbstMod * >( pmod ) )
+   nms = smod->nms();
+  else
+   return( false );
+
+ // the current data of this PlanningBlock for them, which the copy takes
+ const auto aPM = issuePMod;
+ const auto aAM = un_ModBlock( issueAMod );
+ switch( pmod->type() ) {
+  case( PlanningBlockMod::eChgInit ): {
+   std::vector< int > val( nms.size() );
+   get_init( val , nms );
+   pb->chg_init( val , std::move( nms ) , true , aPM , aAM );
+   break;
+   }
+  case( PlanningBlockMod::eChgGoal ): {
+   std::vector< int > val( nms.size() );
+   get_goal( val , nms );
+   pb->chg_goal( val , std::move( nms ) , true , aPM , aAM );
+   break;
+   }
+  case( PlanningBlockMod::eChgCost ): {
+   std::vector< double > val( nms.size() );
+   get_costs( val , nms );
+   pb->chg_costs( val , std::move( nms ) , true , aPM , aAM );
+   break;
+   }
+  case( PlanningBlockMod::eOpenOps ):
+  case( PlanningBlockMod::eCloseOps ): {
+   // the availability now, whichever the Modification says
+   Subset opn , cls;
+   for( auto o : nms )
+    ( v_Avail[ o ] ? opn : cls ).push_back( o );
+   pb->open_ops( std::move( opn ) , true , aPM , aAM );
+   pb->close_ops( std::move( cls ) , true , aPM , aAM );
+   break;
+   }
+  default:
+   return( false );
+  }
+ return( true );
+
+ }  // end( PlanningBlock::map_forward_Modification )
+
+/*--------------------------------------------------------------------------*/
+/*------------------------ METHODS FACTORY ---------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::static_initialization( void )
+{
+ // the methods are registered only at the first call, the method being
+ // called again for each derived class that does not redefine it [see
+ // Block::static_initialization()]
+ static bool registered = false;
+ if( registered )
+  return;
+ registered = true;
+
+ using PB = PlanningBlock;
+
+ register_method< PB , MF_int_sp , Range >( "PlanningBlock::chg_init" ,
+					    & PB::chg_init );
+ register_method< PB , MF_int_sp , Subset && , bool >(
+					   "PlanningBlock::chg_init" ,
+					   & PB::chg_init );
+ register_method< PB , MF_int_sp , Range >( "PlanningBlock::chg_goal" ,
+					    & PB::chg_goal );
+ register_method< PB , MF_int_sp , Subset && , bool >(
+					   "PlanningBlock::chg_goal" ,
+					   & PB::chg_goal );
+ register_method< PB , MF_dbl_sp , Range >( "PlanningBlock::chg_costs" ,
+					    & PB::chg_costs );
+ register_method< PB , MF_dbl_sp , Subset && , bool >(
+					   "PlanningBlock::chg_costs" ,
+					   & PB::chg_costs );
+ register_method< PB , Range >( "PlanningBlock::open_ops" ,
+				& PB::open_ops );
+ register_method< PB , Subset && , bool >( "PlanningBlock::open_ops" ,
+					   & PB::open_ops );
+ register_method< PB , Range >( "PlanningBlock::close_ops" ,
+				& PB::close_ops );
+ register_method< PB , Subset && , bool >( "PlanningBlock::close_ops" ,
+					   & PB::close_ops );
+
+ register_method< PB , MF_int_msp , Range >( "PlanningBlock::get_init" ,
+					     & PB::get_init );
+ register_method< PB , MF_int_msp , c_Subset & , bool >(
+					   "PlanningBlock::get_init" ,
+					   & PB::get_init );
+ register_method< PB , MF_int_msp , Range >( "PlanningBlock::get_goal" ,
+					     & PB::get_goal );
+ register_method< PB , MF_int_msp , c_Subset & , bool >(
+					   "PlanningBlock::get_goal" ,
+					   & PB::get_goal );
+ register_method< PB , MF_dbl_msp , Range >( "PlanningBlock::get_costs" ,
+					     & PB::get_costs );
+ register_method< PB , MF_dbl_msp , c_Subset & , bool >(
+					   "PlanningBlock::get_costs" ,
+					   & PB::get_costs );
+ register_method< PB , MF_int_msp , Range >( "PlanningBlock::get_available" ,
+					     & PB::get_available );
+ register_method< PB , MF_int_msp , c_Subset & , bool >(
+					   "PlanningBlock::get_available" ,
+					   & PB::get_available );
+
+ }  // end( PlanningBlock::static_initialization )
+
+/*--------------------------------------------------------------------------*/
+/*----------------------- METHODS OF PlanningBlockChange -------------------*/
+/*--------------------------------------------------------------------------*/
+
+Change * PlanningBlockChange::apply( Block * block , bool doUndo ,
+				     ModParam issueMod , ModParam issueAMod )
+{
+ static const std::string _prfx = "PlanningBlockChange::apply: ";
+ using PBM = PlanningBlockMod;
+
+ auto pb = dynamic_cast< PlanningBlock * >( block );
+ if( ! pb )
+  throw( std::invalid_argument( _prfx + "the Block is not a PlanningBlock" ) );
+ const bool data = ( f_type == PBM::eChgInit ) ||
+                   ( f_type == PBM::eChgGoal ) || ( f_type == PBM::eChgCost );
+ if( ( ! data ) && ( f_type != PBM::eOpenOps ) &&
+     ( f_type != PBM::eCloseOps ) )
+  throw( std::invalid_argument( _prfx + "wrong type " +
+				std::to_string( f_type ) ) );
+ if( data && ( f_values.size() != f_nms.size() ) )
+  throw( std::invalid_argument( _prfx + std::to_string( f_values.size() ) +
+				" values for " + std::to_string( f_nms.size() )
+				+ " indices" ) );
+
+ // the old data, read before anything changes (which also checks the
+ // indices); the integer data must be integer
+ std::vector< int > ival;
+ std::vector< double > old( f_nms.size() );
+ Block::Subset flip;  // the operators whose availability changes
+ switch( f_type ) {
+  case( PBM::eChgInit ):
+  case( PBM::eChgGoal ): {
+   std::vector< int > o( f_nms.size() );
+   if( f_type == PBM::eChgInit )
+    pb->get_init( o , f_nms );
+   else
+    pb->get_goal( o , f_nms );
+   old.assign( o.begin() , o.end() );
+   for( auto v : f_values ) {
+    if( v != std::floor( v ) )
+     throw( std::invalid_argument( _prfx + "a value is not integer" ) );
+    ival.push_back( int( v ) );
+    }
+   break;
+   }
+  case( PBM::eChgCost ):
+   pb->get_costs( old , f_nms );
+   break;
+  default: {
+   std::vector< int > a( f_nms.size() );
+   pb->get_available( a , f_nms );
+   for( Block::Index h = 0 ; h < f_nms.size() ; ++h )
+    if( bool( a[ h ] ) != ( f_type == PBM::eOpenOps ) )
+     flip.push_back( f_nms[ h ] );
+   }
+  }
+
+ Change * undo = nullptr;
+ if( doUndo ) {
+  if( data )
+   undo = new PlanningBlockChange( f_type , Block::Subset( f_nms ) ,
+				   std::move( old ) );
+  else
+   undo = new PlanningBlockChange( f_type == PBM::eOpenOps ? PBM::eCloseOps
+				                         : PBM::eOpenOps ,
+				   Block::Subset( flip ) );
+  }
+
+ try {
+  switch( f_type ) {
+   case( PBM::eChgInit ):
+    pb->chg_init( ival , Block::Subset( f_nms ) , false , issueMod ,
+		  issueAMod );
+    break;
+   case( PBM::eChgGoal ):
+    pb->chg_goal( ival , Block::Subset( f_nms ) , false , issueMod ,
+		  issueAMod );
+    break;
+   case( PBM::eChgCost ):
+    pb->chg_costs( f_values , Block::Subset( f_nms ) , false , issueMod ,
+		   issueAMod );
+    break;
+   case( PBM::eOpenOps ):
+    pb->open_ops( Block::Subset( f_nms ) , false , issueMod , issueAMod );
+    break;
+   default:
+    pb->close_ops( Block::Subset( f_nms ) , false , issueMod , issueAMod );
+   }
+  }
+ catch( ... ) {
+  delete undo;
+  throw;
+  }
+
+ return( undo );
+
+ }  // end( PlanningBlockChange::apply )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlockChange::deserialize( const netCDF::NcGroup & group )
+{
+ auto ftype = group.getAtt( "PlanningBlockChange_type" );
+ if( ftype.isNull() )
+  throw( std::invalid_argument( "PlanningBlockChange::deserialize: no "
+				"type" ) );
+ ftype.getValues( & f_type );
+
+ f_nms.clear();
+ f_values.clear();
+ const auto ni = group.getDim( "NumIndex" );
+ if( ni.isNull() )
+  return;
+ f_nms.resize( ni.getSize() );
+ group.getVar( "Index" ).getVar( f_nms.data() );
+ const auto val = group.getVar( "Value" );
+ if( ! val.isNull() ) {
+  f_values.resize( ni.getSize() );
+  val.getVar( f_values.data() );
+  }
+ }  // end( PlanningBlockChange::deserialize )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlockChange::serialize( netCDF::NcGroup & group ) const
+{
+ Change::serialize( group );
+ group.putAtt( "PlanningBlockChange_type" , netCDF::NcInt() , f_type );
+ if( f_nms.empty() )  // a dimension of size 0 would be unlimited
+  return;
+ const auto ni = group.addDim( "NumIndex" , f_nms.size() );
+ group.addVar( "Index" , netCDF::NcUint() , ni ).putVar( f_nms.data() );
+ if( ! f_values.empty() )
+  group.addVar( "Value" , netCDF::NcDouble() , ni ).putVar(
+							    f_values.data() );
+ }  // end( PlanningBlockChange::serialize )
 
 /*--------------------------------------------------------------------------*/
 /*---------- METHODS FOR LOADING, PRINTING & SAVING THE PlanningBlock ------*/
@@ -1372,7 +1803,211 @@ void PlanningBlock::check_ops( const Subset & ops ,
 
 /*--------------------------------------------------------------------------*/
 
+void PlanningBlock::issue_mod( int type , Subset && chg , const Range * rng ,
+			       ModParam issueMod )
+{
+ if( ! issue_pmod( issueMod , PlanningBlockMod::changes_of( type ) ) )
+  return;
+ if( rng )
+  add_Modification( std::make_shared< PlanningBlockRngdMod >( this , type ,
+							      *rng ) ,
+		    Observer::par2chnl( issueMod ) );
+ else {
+  std::sort( chg.begin() , chg.end() );
+  add_Modification( std::make_shared< PlanningBlockSbstMod >( this , type ,
+							std::move( chg ) ) ,
+		    Observer::par2chnl( issueMod ) );
+  }
+ }  // end( PlanningBlock::issue_mod )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_init( MF_int_sp NInit , Subset && nms ,
+			      const Range * rng ,
+			      ModParam issueMod , ModParam issueAMod )
+{
+ static const std::string _prfx = "PlanningBlock::chg_init: ";
+
+ if( NInit.size() < nms.size() )
+  throw( std::invalid_argument( _prfx + "the span is shorter than the "
+				"variables" ) );
+
+ // the variables whose initial value changes, with the new one
+ Subset chg;
+ std::vector< Index > val;
+ for( Index i = 0 ; i < nms.size() ; ++i ) {
+  const auto v = nms[ i ];
+  if( ( v >= get_NVars() ) || ( NInit[ i ] < 0 ) ||
+      ( Index( NInit[ i ] ) >= v_Domain[ v ] ) )
+   throw( std::invalid_argument( _prfx + "wrong value of variable " +
+				 std::to_string( v ) ) );
+  if( v_Init[ v ] != Index( NInit[ i ] ) ) {
+   chg.push_back( v );
+   val.push_back( Index( NInit[ i ] ) );
+   }
+  }
+ if( chg.empty() )  // nothing changes, avoid issuing the Modification
+  return;
+
+ if( not_dry_run( issueMod ) )
+  for( Index k = 0 ; k < chg.size() ; ++k ) {
+   const auto v = chg[ k ];
+   auto s = v_Init;
+   v_Init[ v ] = val[ k ];
+   // in the graph of each factor of v, the unit of supply moves from the
+   // node of the old initial state to that of the new one (at step 0)
+   for( Index i = 0 ; i < v_flow.size() ; ++i )
+    if( in_factor( i , v ) ) {
+     const std::vector< double > dfct = { 0 , -1 };
+     v_flow[ i ]->chg_dfcts( dfct , Subset{ node_of( i , s ) ,
+					    node_of( i , v_Init ) } ,
+			     false , issueMod , issueAMod );
+     }
+   }
+
+ issue_mod( PlanningBlockMod::eChgInit , std::move( chg ) , rng , issueMod );
+
+ }  // end( PlanningBlock::set_init )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_goal( MF_int_sp NGoal , Subset && nms ,
+			      const Range * rng ,
+			      ModParam issueMod , ModParam issueAMod )
+{
+ static const std::string _prfx = "PlanningBlock::chg_goal: ";
+
+ if( NGoal.size() < nms.size() )
+  throw( std::invalid_argument( _prfx + "the span is shorter than the "
+				"variables" ) );
+
+ // the variables whose goal value changes, with the new one
+ Subset chg;
+ std::vector< int > val;
+ for( Index i = 0 ; i < nms.size() ; ++i ) {
+  const auto v = nms[ i ];
+  if( ( v >= get_NVars() ) || ( NGoal[ i ] < -1 ) ||
+      ( NGoal[ i ] >= int( v_Domain[ v ] ) ) )
+   throw( std::invalid_argument( _prfx + "wrong value of variable " +
+				 std::to_string( v ) ) );
+  if( goal_of( v ) != NGoal[ i ] ) {
+   chg.push_back( v );
+   val.push_back( NGoal[ i ] );
+   }
+  }
+ if( chg.empty() )  // nothing changes, avoid issuing the Modification
+  return;
+
+ if( not_dry_run( issueMod ) ) {
+  for( Index k = 0 ; k < chg.size() ; ++k ) {
+   const auto v = chg[ k ];
+   const int g = val[ k ];
+   const auto it = std::find_if( v_Goal.begin() , v_Goal.end() ,
+				 [ v ]( const auto & p ) {
+				  return( p.first == v ); } );
+   if( g < 0 )
+    v_Goal.erase( it );
+   else
+    if( it == v_Goal.end() )
+     v_Goal.emplace_back( v , Index( g ) );
+    else
+     it->second = Index( g );
+   }
+
+  // in the graph of each factor of a changed variable, the arcs into the
+  // sink from the nodes that agree with the goal are open, the others closed
+  for( Index i = 0 ; i < v_flow.size() ; ++i )
+   if( std::any_of( chg.begin() , chg.end() , [ & ]( Index v ) {
+	             return( in_factor( i , v ) ); } ) ) {
+    Subset opn , cls;
+    for( Index n = 0 ; n < factor_size( i ) ; ++n )
+     ( agrees_with_goal( i , n ) ? opn : cls ).push_back( v_sink[ i ] + n );
+    if( ! cls.empty() )
+     v_flow[ i ]->close_arcs( std::move( cls ) , true , issueMod ,
+			      issueAMod );
+    v_flow[ i ]->open_arcs( std::move( opn ) , true , issueMod , issueAMod );
+    }
+  }
+
+ issue_mod( PlanningBlockMod::eChgGoal , std::move( chg ) , rng , issueMod );
+
+ }  // end( PlanningBlock::set_goal )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_costs( MF_dbl_sp NCost , Subset && nms ,
+			       const Range * rng ,
+			       ModParam issueMod , ModParam issueAMod )
+{
+ static const std::string _prfx = "PlanningBlock::chg_costs: ";
+
+ if( NCost.size() < nms.size() )
+  throw( std::invalid_argument( _prfx + "the span is shorter than the "
+				"operators" ) );
+ check_ops( nms , _prfx );
+
+ // the operators whose cost changes, with the new one
+ Subset chg;
+ std::vector< double > cst;
+ for( Index i = 0 ; i < nms.size() ; ++i ) {
+  if( ( ! ( NCost[ i ] >= 0 ) ) || ( NCost[ i ] == Inf< double >() ) )
+   throw( std::invalid_argument( _prfx + "wrong cost of operator " +
+				 std::to_string( nms[ i ] ) ) );
+  if( v_Ops[ nms[ i ] ].f_cost != NCost[ i ] ) {
+   chg.push_back( nms[ i ] );
+   cst.push_back( NCost[ i ] );
+   }
+  }
+ if( chg.empty() )  // nothing changes, avoid issuing the Modification
+  return;
+
+ if( not_dry_run( issueMod ) ) {
+  for( Index i = 0 ; i < chg.size() ; ++i )
+   v_Ops[ chg[ i ] ].f_cost = cst[ i ];
+
+  if( ! v_x.empty() ) {
+   // the coefficients of the Objective that holds the x of each operator,
+   // that of x_{o,t} being the ( f_pos + t * f_stride )-th
+   const Index T = is_timed() ? f_horizon : 1;
+   std::map< FRealObjective * ,
+	     std::pair< Subset , LinearFunction::Vec_FunctionValue > > cf;
+   for( Index i = 0 ; i < chg.size() ; ++i ) {
+    const auto & p = v_xpos[ chg[ i ] ];
+    auto & [ idx , coef ] = cf[ p.f_obj ];
+    for( Index t = 0 ; t < T ; ++t ) {
+     idx.push_back( p.f_pos + t * p.f_stride );
+     coef.push_back( cst[ i ] );
+     }
+    }
+   for( auto & [ obj , ic ] : cf ) {
+    auto lf = static_cast< LinearFunction * >( obj->get_function() );
+    lf->modify_coefficients( std::move( ic.second ) , std::move( ic.first ) ,
+			     false , un_ModBlock( issueAMod ) );
+    }
+
+   // with a bound on the optimal cost, U_o depends on c( o ): the bound
+   // on Y_o and the capacities of the arcs of o change with it
+   if( v_UB && ( f_bound > 0 ) )
+    for( auto o : chg ) {
+     const double U = count_bound( o );
+     ( *v_UB )[ o ].set_rhs( U , un_ModBlock( issueAMod ) );
+     for( const auto & [ i , arcs ] : v_arcs[ o ] ) {
+      const std::vector< double > cap( arcs.size() , U );
+      v_flow[ i ]->chg_ucaps( cap , Subset( arcs ) , true , issueMod ,
+			      issueAMod );
+      }
+     }
+   }
+  }
+
+ issue_mod( PlanningBlockMod::eChgCost , std::move( chg ) , rng , issueMod );
+
+ }  // end( PlanningBlock::set_costs )
+
+/*--------------------------------------------------------------------------*/
+
 void PlanningBlock::set_available( Subset && ops , bool avail ,
+				   const Range * rng ,
 				   ModParam issueMod , ModParam issueAMod )
 {
  check_ops( ops , avail ? "PlanningBlock::open_ops: "
@@ -1419,12 +2054,8 @@ void PlanningBlock::set_available( Subset && ops , bool avail ,
    }
   }
 
- const int type = avail ? PlanningBlockMod::eOpenOps
-                        : PlanningBlockMod::eCloseOps;
- if( issue_pmod( issueMod , PlanningBlockMod::changes_of( type ) ) )
-  add_Modification( std::make_shared< PlanningBlockMod >( this , type ,
-							  std::move( chg ) ) ,
-		    Observer::par2chnl( issueMod ) );
+ issue_mod( avail ? PlanningBlockMod::eOpenOps : PlanningBlockMod::eCloseOps ,
+	    std::move( chg ) , rng , issueMod );
 
  }  // end( PlanningBlock::set_available )
 

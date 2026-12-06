@@ -23,8 +23,11 @@ optimal cost partitioning over their projections, and the star topology of
 Gnad and Hoffmann in the shape of `BendersDecompositionSolver`, with the
 center in the master and one subproblem per leaf. The initial
 state, the goal, the costs and the availability of the operators can be
-changed in place, and the change reaches the sub-Blocks as their own
-Modifications.
+changed in place, by methods registered in the methods factory (so that a
+`StochasticBlock` can apply scenarios to it) or by a `PlanningBlockChange`,
+which can be saved in netCDF and undone, and the change reaches the
+sub-Blocks as their own Modifications; the copy of a `PlanningBlock` is its
+R3 Block.
 
 
 ## Getting started

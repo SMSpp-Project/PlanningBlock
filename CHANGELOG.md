@@ -52,6 +52,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not before
 - the unit test checks `kGroups` and `kStar` as the other structures, the
   `Modification`s included
+- the setters of `PlanningBlock` (`chg_init()`, `chg_goal()`, `chg_costs()`,
+  `open_ops()`, `close_ops()`) take the parameter type lists of the methods
+  factory, in a Range and a Subset version, and are registered in it with
+  their getters (`get_init()`, `get_goal()`, `get_costs()`,
+  `get_available()`), so that a `StochasticBlock` can apply a scenario to a
+  `PlanningBlock`; they issue a `PlanningBlockRngdMod` or a
+  `PlanningBlockSbstMod`
+- `PlanningBlockChange`, a `Change` of the initial state, the goal, the
+  costs or the availability of the operators, with its undo and its netCDF
+  format, so that a sequence of related tasks can be saved and read back
+- the copy of a `PlanningBlock` as its R3 Block, with the maps of the
+  solution and of the `Modification`s between the two
+- the groups of rows of the leaves of `kStar` are in the order of the
+  positions of the leaves, which is the same in every copy, rather than in
+  that of their addresses
+- the unit test calls the setters and the getters by their names in the
+  methods factory, applies a `PlanningBlockChange` and its undo and reads
+  it back from netCDF, and maps a solution and some `Modification`s between
+  a `PlanningBlock` and its copy
 - `benchmarks/translate.sh` and the job `translate` of the CI, run by hand
   with `TRANSLATE_SUITE` set to a suite of downward-benchmarks (e.g.,
   `optimal_strips`), translate its PDDL tasks into the `output.sas` of Fast

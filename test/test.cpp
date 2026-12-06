@@ -11,7 +11,11 @@
  * the Objective, and that it no longer does once one of its operators is
  * taken away; the same for kGroups and kStar. Then, on line.sas, it changes
  * the availability and the costs of the operators, the initial state and
- * the goal, and checks which plans are still feasible.
+ * the goal, and checks which plans are still feasible; on gripper.sas, it
+ * calls the setters and the getters by their names in the methods
+ * factory, applies a PlanningBlockChange and its undo and reads it back
+ * from netCDF, and maps a solution and some Modification between the
+ * PlanningBlock and its copy.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -246,40 +250,157 @@ void test_modifications( void )
   // the jump disabled: its Variable fixed to 0 and its arc closed, so that
   // the flow it had is no longer feasible
   check( feasible( { 4 } ) , sn + "the jump" );
-  p.close_ops( { 4 } );
+  p.close_ops( Block::Range( 4 , 5 ) );
   check( ( ! p.get_available( 4 ) ) && p.get_x( 4 ).is_fixed() &&
 	 ( p.get_x( 4 ).get_value() == 0 ) , sn + "the jump disabled" );
   check( ! p.is_feasible( true ) , sn + "the flow of the disabled jump" );
   check( ! p.is_plan( { 4 } ) , sn + "the disabled jump is not a plan" );
   check( feasible( { 0 , 1 , 2 , 3 } ) , sn + "the steps without jump" );
-  p.open_ops( { 4 } );
+  p.open_ops( Block::Subset{ 4 } );
   check( p.get_available( 4 ) && ( ! p.get_x( 4 ).is_fixed() ) &&
 	 feasible( { 4 } ) , sn + "the jump enabled again" );
 
   // the jump costs 5: with no time index the bound 4 makes U = 0, and the
   // jump is cut off, until it costs 3 again
-  p.chg_costs( std::vector< double >{ 5 } , { 4 } );
+  p.chg_costs( std::vector< double >{ 5 } , Block::Subset{ 4 } );
   p.set_plan_solution( { 4 } );
   check( std::abs( operator_cost( p ) - 5 ) < 1e-9 , sn + "the new cost" );
   check( p.is_feasible( true ) != stat , sn + "the jump of cost 5" );
-  p.chg_costs( std::vector< double >{ 3 } , { 4 } );
+  p.chg_costs( std::vector< double >{ 3 } , Block::Range( 4 , 5 ) );
   check( feasible( { 4 } ) && ( std::abs( operator_cost( p ) - 3 ) < 1e-9 ) ,
 	 sn + "the jump of cost 3 again" );
 
   // from cell 1: the step 0 is no longer needed
-  p.chg_init( { 0 } , { 1 } );
+  p.chg_init( std::vector< int >{ 1 } , Block::Subset{ 0 } );
   check( ! p.is_plan( { 0 , 1 , 2 , 3 } ) , sn + "the old plan" );
   check( feasible( { 1 , 2 , 3 } ) , sn + "the plan from cell 1" );
 
   // to cell 2, and then anywhere: the empty plan
-  p.chg_goal( { 0 } , { 2 } );
+  p.chg_goal( std::vector< int >{ 2 } , Block::Range( 0 , 1 ) );
   check( ! p.is_plan( { 1 , 2 , 3 } ) , sn + "the plan to cell 4" );
   check( feasible( { 1 } ) , sn + "the plan to cell 2" );
-  p.chg_goal( { 0 } , { -1 } );
+  p.chg_goal( std::vector< int >{ -1 } , Block::Subset{ 0 } );
   check( p.get_Goal().empty() && feasible( {} ) ,
 	 sn + "the empty plan with no goal" );
   check( feasible( { 1 , 2 } ) , sn + "any plan with no goal" );
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the methods factory, PlanningBlockChange and the copy, on gripper.sas
+
+void test_infrastructure( void )
+{
+ using PBM = PlanningBlockMod;
+ const std::vector< Index > plan = { 2 , 0 , 7 , 1 , 4 , 0 , 9 };
+
+ PlanningBlock p;
+ load( p , "gripper.sas" );
+
+ // the setters and the getters by their names in the methods factory
+ auto chg = Block::get_method< Block::FunctionType< Block::MF_dbl_sp ,
+						    Block::Range > >(
+						  "PlanningBlock::chg_costs" );
+ auto get = Block::get_method< Block::QueryType< Block::MF_dbl_msp ,
+						 Block::Range > >(
+						  "PlanningBlock::get_costs" );
+ auto cls = Block::get_method< Block::FunctionType< Block::Subset && ,
+						    bool > >(
+						  "PlanningBlock::close_ops" );
+ auto avl = Block::get_method< Block::QueryType< Block::MF_int_msp ,
+						 Block::c_Subset & , bool > >(
+					      "PlanningBlock::get_available" );
+ check( chg && get && cls && avl , "the methods factory" );
+ if( chg && get && cls && avl ) {
+  ( *chg )( & p , std::vector< double >{ 2 , 3 } , Block::Range( 0 , 2 ) ,
+	    eNoBlck , eNoBlck );
+  std::vector< double > c( 2 );
+  ( *get )( & p , c , Block::Range( 0 , 2 ) );
+  check( ( c[ 0 ] == 2 ) && ( c[ 1 ] == 3 ) , "chg_costs by its name" );
+  ( *cls )( & p , Block::Subset{ 5 } , false , eNoBlck , eNoBlck );
+  std::vector< int > a( 2 );
+  ( *avl )( & p , a , Block::Subset{ 5 , 6 } , false );
+  check( ( a[ 0 ] == 0 ) && ( a[ 1 ] == 1 ) , "close_ops by its name" );
+  p.chg_costs( std::vector< double >{ 1 , 1 } , Block::Range( 0 , 2 ) );
+  p.open_ops( Block::Range( 5 , 6 ) );
+  }
+
+ // a PlanningBlockChange of the goal, its undo, and its netCDF round trip
+ {
+  const auto g = p.get_Goal().front();
+  const int other = ( g.second + 1 ) % p.get_Domain( g.first );
+  PlanningBlockChange pc( PBM::eChgGoal , { g.first } ,
+			  { double( other ) } );
+  auto undo = pc.apply( & p , true );
+  std::vector< int > now( 1 );
+  p.get_goal( now , Block::Range( g.first , g.first + 1 ) );
+  check( now[ 0 ] == other , "PlanningBlockChange of the goal" );
+  undo->apply( & p );
+  p.get_goal( now , Block::Range( g.first , g.first + 1 ) );
+  check( now[ 0 ] == int( g.second ) , "its undo" );
+  delete undo;
+
+  const auto file = std::filesystem::temp_directory_path() / "pbchg.nc4";
+  {
+   netCDF::NcFile f( file.string() , netCDF::NcFile::replace );
+   auto gr = f.addGroup( "Change_0" );
+   pc.serialize( gr );
+   }
+  {
+   netCDF::NcFile f( file.string() , netCDF::NcFile::read );
+   auto rc = Change::new_Change( "PlanningBlockChange" );
+   rc->deserialize( f.getGroup( "Change_0" ) );
+   auto r = dynamic_cast< PlanningBlockChange * >( rc );
+   check( r && ( r->type() == pc.type() ) && ( r->nms() == pc.nms() ) &&
+	  ( r->values() == pc.values() ) ,
+	  "PlanningBlockChange netCDF round trip" );
+   delete rc;
+   }
+  std::filesystem::remove( file );
+
+  // disabling an operator, undone by enabling it
+  PlanningBlockChange off( PBM::eCloseOps , { 3 } );
+  auto on = off.apply( & p , true );
+  check( ! p.get_available( 3 ) , "PlanningBlockChange of the operators" );
+  on->apply( & p );
+  check( p.get_available( 3 ) , "its undo, enabling the operator" );
+  delete on;
+  }
+
+ // the copy: the same structure, the solution mapped back, and the
+ // Modification of the original mapped forward
+ SimpleConfiguration< std::pair< int , double > > sc(
+				     { PlanningBlock::kTimeExpanded , 8 } );
+ p.set_structure( & sc );
+ p.generate_abstract_variables();
+ p.generate_abstract_constraints();
+ p.generate_objective();
+
+ auto cp = static_cast< PlanningBlock * >( p.get_R3_Block() );
+ cp->generate_abstract_variables();
+ cp->generate_abstract_constraints();
+ cp->generate_objective();
+ check( cp->get_number_nested_Blocks() == p.get_number_nested_Blocks() ,
+	"the copy has the same sub-Block" );
+
+ cp->set_plan_solution( plan );
+ p.map_back_solution( cp );
+ check( ( p.get_plan() == plan ) && p.is_feasible( true ) ,
+	"the solution of the copy mapped back" );
+
+ p.close_ops( Block::Subset{ 9 } , false , eNoMod , eNoMod );
+ const auto close = std::make_shared< PlanningBlockSbstMod >( & p ,
+					PBM::eCloseOps , Block::Subset{ 9 } );
+ p.chg_costs( std::vector< double >{ 4 } , Block::Range( 2 , 3 ) , eNoMod ,
+	      eNoMod );
+ const auto cost = std::make_shared< PlanningBlockRngdMod >( & p ,
+				     PBM::eChgCost , Block::Range( 2 , 3 ) );
+ check( p.map_forward_Modification( cp , close.get() ) &&
+	p.map_forward_Modification( cp , cost.get() ) ,
+	"the Modification mapped forward" );
+ check( ( ! cp->get_available( 9 ) ) && cp->get_x( 9 , 0 ).is_fixed() &&
+	( cp->get_Op( 2 ).f_cost == 4 ) , "the copy changed with them" );
+ delete cp;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -315,6 +436,7 @@ int main( int argc , char ** argv )
 
  try {
   test_modifications();
+  test_infrastructure();
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );
