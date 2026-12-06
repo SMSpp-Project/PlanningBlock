@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - initial module skeleton generated from ModuleTemplate
+- `PlanningBlock` reads a planning task from the file `output.sas` of Fast
+  Downward and from netCDF, writes it to netCDF, tells whether a sequence of
+  operators is a plan, and builds by `set_structure()` one `MCFBlock` per
+  state variable on its domain transition graph, with no time index and the
+  counts of the operators (`kStatic`) or over a horizon and the operators of
+  each step (`kTimeExpanded`), linked by rows of the father that
+  `LagrangianDualSolver` relaxes; `set_plan_solution()` writes a plan into
+  the Variables of the structure, and `is_feasible()` checks the rows of the
+  father as well
+- the unit test checks, with no Solver, a gripper task and a line task: the
+  plans, the netCDF round trip, and the plans written into both structures,
+  which satisfy all the rows until an operator is taken away
 
 ### Changed
 

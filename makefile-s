@@ -37,6 +37,10 @@
 # *H   is the list of all include files
 # *INC is the -I< include directories >
 
+# define input macros for MCFBlock makefile + dependencies, then include it
+MCFBkSDR = $(PBkSDR)/../MCFBlock
+include $(MCFBkSDR)/makefile-s
+
 # include the makefile requiring all external modules in input
 include $(PBkSDR)/makefile
 
@@ -44,10 +48,11 @@ include $(PBkSDR)/makefile
 
 # append external -I directives to PBkINC, PBkOBJ and PBkH as defined
 # by the makefile, thus the := assignment has to be used (use GNU make)
-PBkOBJ := $(PBkOBJ)
-PBkINC := $(PBkINC)
+PBkOBJ := $(PBkOBJ) $(MCFBkOBJ)
+PBkH := $(PBkH) $(MCFBkH)
+PBkINC := $(MCFBkINC) $(PBkINC)
 
 # external libraries for PlanningBlock
-PBkLIB =
+PBkLIB = $(MCFBkLIB)
 
 ############################ End of makefile #################################

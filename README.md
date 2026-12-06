@@ -9,11 +9,15 @@
 [![License: LGPL v3](https://img.shields.io/badge/License-LGPL_v3-blue.svg)](https://www.gnu.org/licenses/lgpl-3.0)
 [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)](https://github.com/SMSpp-Project/smspp-project/actions/workflows/platforms.yml)
 
-<!-- TODO: describe here, in a few paragraphs, what the module provides: the
-     :Block (and/or :Solver) classes it defines and the mathematical
-     structure they encode. -->
-
-`PlanningBlock` is a SMS++ :Block for ...
+`PlanningBlock` is a SMS++ :Block for a classical planning task in the
+finite-domain (SAS+) representation, read from the file `output.sas` that the
+translator of Fast Downward writes out of a PDDL task. It builds the trees of
+sub-Blocks that `LagrangianDualSolver` relaxes, with one `MCFBlock` per state
+variable holding the flow on its domain transition graph: with no time index,
+linked by the counts of the operators (whose continuous relaxation is the
+state equation heuristic), or expanded over a horizon, linked by the
+operators of each step (the formulation of van den Briel, Vossen and
+Kambhampati for sequential plans) [see `set_structure()`].
 
 
 ## Getting started
@@ -29,6 +33,7 @@ follows is about building the module yourself.
 
 - The [SMS++ core library](https://gitlab.com/smspp/smspp) and its
   requirements.
+- [MCFBlock](https://gitlab.com/smspp/mcfblock).
 
 ### Build and install with CMake
 

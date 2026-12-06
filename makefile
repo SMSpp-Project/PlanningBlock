@@ -38,7 +38,7 @@ PBkH   = $(PBkSDR)/include/PlanningBlock.h
 # of SMS++
 
 $(eval $(call SMSppMODrule,PBk,$(PBkSDR),PlanningBlock,\
-	smspp.planningblock,SMS++))
+	smspp.planningblock,MCFBk))
 
 # clean - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -48,8 +48,8 @@ clean::
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 $(PBkSDR)/obj/PlanningBlock.o: $(PBkSDR)/src/PlanningBlock.cpp \
-	$(PBkSDR)/include/PlanningBlock.h $(SMS++H) $(SMS++OBJ)
+	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
 	$(CC) -c $(PBkSDR)/src/PlanningBlock.cpp -o $@ \
-	$(PBkINC) $(SMS++INC) $(SW)
+	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
 
 ########################## End of makefile ###################################
