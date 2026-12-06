@@ -110,15 +110,17 @@ namespace SMSpp_di_unipi_it
  *   also leave \f$ v \f$ as it is). Its continuous relaxation is the
  *   state equation heuristic, which ignores the order of the operators and
  *   their prevail conditions. With the bound \f$ \bar{C} \f$ on the cost of
- *   an optimal plan given to set_structure(), \f$ U_o = \lfloor \bar{C} /
- *   c( o ) \rfloor \f$ if \f$ c( o ) > 0 \f$, and the number of states
- *   otherwise; without it, \f$ U_o \f$ is the number of states for every
- *   operator. Some optimal plan satisfies either bound, since it need not
- *   visit a state twice, and the same \f$ U_o \f$ is the capacity of the
- *   arcs of \f$ o \f$. The bound keeps finite the Lagrangian function of
- *   the father at the multipliers that are not a cost partitioning, where
- *   it would be unbounded otherwise; if the number of states does not fit a
- *   double, there is none.
+ *   an optimal plan given to set_structure(), or, with a soft goal of
+ *   penalty \f$ p \f$ [see set_goal_penalty()], \f$ \bar{C} = p \f$ times
+ *   the number of factors (the cost of the empty plan at most),
+ *   \f$ U_o = \lfloor \bar{C} / c( o ) \rfloor \f$ if \f$ c( o ) > 0 \f$,
+ *   and the number of states otherwise; without either, \f$ U_o \f$ is the
+ *   number of states for every operator. Some optimal plan satisfies
+ *   either bound, since it need not visit a state twice, and the same
+ *   \f$ U_o \f$ is the capacity of the arcs of \f$ o \f$. The bound keeps
+ *   finite the Lagrangian function of the father at the multipliers that
+ *   are not a cost partitioning, where it would be unbounded otherwise; if
+ *   the number of states does not fit a double, there is none.
  *
  * - kTimeExpanded: for the horizon \f$ T \f$ given to set_structure(), one
  *   MCFBlock per variable on its domain transition graph expanded over the
@@ -461,7 +463,10 @@ class PlanningBlock : public Block
   * there are any; with 0, the default, the goal is a constraint. A soft
   * goal gives the stages of SDDP their complete recourse: from any state
   * the last stage has a solution, and the Lagrangian dual of the copy of
-  * the state [see set_state_copy()] is finite. The penalty is saved in
+  * the state [see set_state_copy()] is finite. With no bound on the cost of
+  * an optimal plan given to set_structure(), the penalty gives one, which
+  * makes finite the bounds U_o of kStatic and kGroups, and so the big-M of
+  * their design rows [see the class comments]. The penalty is saved in
   * netCDF, and the structure is built again as in set_design_costs(). */
 
  void set_goal_penalty( double p );
@@ -1024,6 +1029,9 @@ class PlanningBlock : public Block
 
  /// the upper bounds Y_o <= U_o of kStatic and kGroups, one per operator
  std::vector< BoxConstraint > * v_UB = nullptr;
+
+ /// the rows Y_o <= U_o z_o, or x_{o,t} <= z_o, if there are design costs
+ std::vector< FRowConstraint > * v_DRow = nullptr;
 
  /// the rows sum_o x_{o,t} <= 1 of kTimeExpanded
  std::vector< FRowConstraint > * v_step = nullptr;

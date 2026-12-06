@@ -2258,6 +2258,7 @@ void PlanningBlock::clear_structure( void )
  v_scrow = nullptr;
  v_src.clear();
  v_UB = nullptr;
+ v_DRow = nullptr;
  v_step = nullptr;
 
  v_link.clear();
@@ -2369,9 +2370,14 @@ double PlanningBlock::num_states( void ) const
 
 double PlanningBlock::count_bound( Index o ) const
 {
+ // with a soft goal, the empty plan costs at most the penalty of every
+ // factor, and so does an optimal plan
+ const double C = f_bound > 0 ? f_bound
+                              : f_gpen * double( v_fvars.empty() ? get_NVars()
+						        : v_fvars.size() );
  const double c = v_Ops[ o ].f_cost;
- return( ( f_bound > 0 ) && ( c > 0 ) ? std::floor( f_bound / c + 1e-9 )
-	                               : num_states() );
+ return( ( C > 0 ) && ( c > 0 ) ? std::floor( C / c + 1e-9 )
+	                         : num_states() );
 
  }  // end( PlanningBlock::count_bound )
 
@@ -2670,11 +2676,17 @@ void PlanningBlock::set_costs( MF_dbl_sp NCost , Subset && nms ,
     }
 
    // with a bound on the optimal cost, U_o depends on c( o ): the bound
-   // on Y_o and the capacities of the arcs of o change with it
-   if( v_UB && ( f_bound > 0 ) )
+   // on Y_o, the coefficient of z_o in its design row and the capacities
+   // of the arcs of o change with it
+   if( v_UB && ( ( f_bound > 0 ) || ( f_gpen > 0 ) ) )
     for( auto o : chg ) {
      const double U = count_bound( o );
      ( *v_UB )[ o ].set_rhs( U , un_ModBlock( issueAMod ) );
+     if( v_DRow ) {
+      auto lf = static_cast< LinearFunction * >(
+			      ( *v_DRow )[ o ].get_function() );
+      lf->modify_coefficient( 1 , -U , un_ModBlock( issueAMod ) );
+      }
      for( Index k = 0 ; k < v_arcs[ o ].size() ; ++k ) {
       const auto & [ i , arcs ] = v_arcs[ o ][ k ];
       double Ul = 0;  // the capacity of the arcs of the label of o
@@ -2996,6 +3008,7 @@ void PlanningBlock::build_structure( void )
     }
    f_YB->add_static_constraint( rows , "Design" );
    v_rows.push_back( & rows );
+   v_DRow = & rows;
    }
 
   // the Objective: the costs of the operators, with a coefficient for each

@@ -91,7 +91,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source, are binary
 - `set_goal_penalty()` makes the goal soft, each variable that misses it
   costing the penalty on its arc into the sink, which gives the stages of
-  SDDP their complete recourse; it is saved in netCDF
+  SDDP their complete recourse; it is saved in netCDF. With no bound on the
+  optimal cost, the penalty times the number of factors (the cost of the
+  empty plan at most) is one, so that the counts of `kStatic` and `kGroups`
+  are bounded by it and not by the number of states, and so is the big-M
+  of their design rows, which a change of the costs updates with the bound
 - `set_future_cost()` makes a `PlanningBlock` over a horizon the problem of
   a stage of SDDP: a last sub-Block, a `PolyhedralFunctionBlock`, holds the
   future cost on the final state (the flows into the sink from each value
