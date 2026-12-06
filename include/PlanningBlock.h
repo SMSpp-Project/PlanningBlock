@@ -79,8 +79,11 @@ namespace SMSpp_di_unipi_it
  * \f$ v \f$ has the nodes \f$ D_v \f$ and a sink \f$ \tau_v \f$; operator
  * \f$ o \f$ changing \f$ v \f$ from \f$ p \f$ to \f$ q \f$ is the arc
  * \f$ ( p , q ) \f$ (all the arcs \f$ ( d , q ) \f$ with \f$ d \neq q \f$ if
- * \f$ p = -1 \f$), and the arcs into \f$ \tau_v \f$ come from \f$ G( v ) \f$
- * if \f$ v \f$ is in the goal and from every value otherwise. A plan induces
+ * \f$ p = -1 \f$), and the arcs into \f$ \tau_v \f$ come from every value,
+ * those from the values other than \f$ G( v ) \f$ being closed if \f$ v \f$
+ * is in the goal (so that changing the goal opens and closes arcs, and
+ * changing the initial state moves the supply; see chg_goal() and
+ * chg_init()). A plan induces
  * in it a unit flow from \f$ s_0( v ) \f$ to \f$ \tau_v \f$, i.e., an
  * MCFBlock with a unit of supply and one of demand and zero costs.
  *
@@ -123,7 +126,8 @@ namespace SMSpp_di_unipi_it
  *
  * An effect that sets the value it requires changes nothing, and it is
  * dealt with as a prevail condition. An operator that has been disabled
- * [see get_available()] has the upper bound 0, i.e., its arcs are closed.
+ * [see get_available() and close_ops()] has its Variable fixed to 0 and its
+ * arcs closed.
  *
  * The netCDF format of a PlanningBlock has the dimensions NumVars, NumGoals,
  * NumOperators, NumPrevails and NumEffects, and the variables Domain and
@@ -376,6 +380,67 @@ class PlanningBlock : public Block
  void set_plan_solution( const std::vector< Index > & plan );
 
 /*--------------------------------------------------------------------------*/
+/*------------------ METHODS FOR CHANGING THE DATA -------------------------*/
+/*--------------------------------------------------------------------------*/
+/** @name Changing the data of the task
+ *
+ * The methods of this section change the task, and, if the sub-Block of the
+ * structure have been built, the sub-Block with it, by the methods of
+ * MCFBlock (which get \p issueMod and \p issueAMod as they are) and by
+ * changing the Variable, the bounds and the Objective of the AbstractBlock
+ * of the operators (with \p issueAMod) [see the class comments]. If
+ * \p issueMod says so [see Observer::issue_pmod()], a PlanningBlockMod is
+ * issued, whose type says what has changed and whose Subset which
+ * variables or operators; nothing is issued if nothing changes. The Subset
+ * must have no repeated element; it is consumed. Each method throws
+ * std::invalid_argument if an index or a value is not valid.
+ *  @{ */
+
+ /// changes the initial value of the variables in \p vars
+ /** The initial value of variable vars[ i ] becomes vals[ i ]: in the
+  * MCFBlock of that variable, the unit of supply moves to the node of the
+  * new value (at step 0 with kTimeExpanded) [see MCFBlock::chg_dfcts()]. */
+
+ void chg_init( Subset && vars , const std::vector< Index > & vals ,
+		ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+
+ /// changes the goal value of the variables in \p vars
+ /** The goal value of variable vars[ i ] becomes vals[ i ], and if this is
+  * -1 the variable leaves the goal: in the MCFBlock of that variable, the
+  * arc into the sink from the goal value is opened and the others are
+  * closed, or all of them are opened if the variable is not in the goal
+  * [see MCFBlock::close_arcs() and MCFBlock::open_arcs()]. */
+
+ void chg_goal( Subset && vars , const std::vector< int > & vals ,
+		ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+
+ /// changes the costs of the operators in \p ops
+ /** The cost of operator ops[ i ] becomes NCost[ i ], which must be finite
+  * and nonnegative: the coefficients of the Objective of the AbstractBlock
+  * change [see LinearFunction::modify_coefficients()], and with kStatic and
+  * a bound \f$ \bar{C} \f$ on the optimal cost also the bounds
+  * \f$ U_o \f$ of the counts and the capacities of the arcs of the
+  * operators [see the class comments and MCFBlock::chg_ucaps()];
+  * \f$ \bar{C} \f$ is assumed to stay a bound with the new costs. */
+
+ void chg_costs( MF_dbl_sp NCost , Subset && ops ,
+		 ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+
+ /// enables the operators in \p ops
+ /** The operators in \p ops are available again: their Variable are no
+  * longer fixed and their arcs are opened [see MCFBlock::open_arcs()]. */
+
+ void open_ops( Subset && ops ,
+		ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+
+ /// disables the operators in \p ops
+ /** The operators in \p ops are no longer available: their Variable are
+  * fixed to 0 and their arcs are closed [see MCFBlock::close_arcs()]. */
+
+ void close_ops( Subset && ops ,
+		 ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+
+/** @} ---------------------------------------------------------------------*/
 /*-------------------- Methods for checking the Block ----------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -429,7 +494,7 @@ class PlanningBlock : public Block
  /// the Variable of f_YB, owned by it: Y_o, or x_{o,t} at o + t * NOps
  std::vector< ColVariable > * v_Y = nullptr;
 
- /// the upper bounds of the Y of kStatic, owned by f_YB
+ /// the upper bounds Y_o <= U_o of kStatic, one per operator, owned by f_YB
  std::vector< BoxConstraint > * v_UB = nullptr;
 
  /// the rows sum_o x_{o,t} <= 1 of kTimeExpanded, owned by f_YB
@@ -499,6 +564,19 @@ class PlanningBlock : public Block
  /// the number of states, +infinity if it does not fit a double
  [[nodiscard]] double num_states( void ) const;
 
+ /// the bound U_o of kStatic on the count of operator o
+ [[nodiscard]] double count_bound( Index o ) const;
+
+ /// the goal value of variable v, -1 if it is not in the goal
+ [[nodiscard]] int goal_of( Index v ) const;
+
+ /// checks the Subset of operators, throwing starting with \p prfx
+ void check_ops( const Subset & ops , const std::string & prfx ) const;
+
+ /// opens or closes the operators in \p ops [see open_ops()]
+ void set_available( Subset && ops , bool avail , ModParam issueMod ,
+		     ModParam issueAMod );
+
 /*--------------------------------------------------------------------------*/
 
  SMSpp_insert_in_factory_h;  // insert PlanningBlock in the Block factory
@@ -506,6 +584,110 @@ class PlanningBlock : public Block
 /*--------------------------------------------------------------------------*/
 
  };  // end( class( PlanningBlock ) )
+
+/*--------------------------------------------------------------------------*/
+/*------------------------ CLASS PlanningBlockMod --------------------------*/
+/*--------------------------------------------------------------------------*/
+/// derived class from Modification for the changes of a PlanningBlock
+/** Derived class from Modification for the changes of the physical
+ * representation of a PlanningBlock: its type says what has changed, and
+ * its Subset which variables (eChgInit and eChgGoal) or which operators
+ * (the other types). */
+
+class PlanningBlockMod : public Modification
+{
+/*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
+
+ public:
+
+/*------------------------------ PUBLIC TYPES ------------------------------*/
+ /// the types of PlanningBlockMod
+
+ enum PlanningBlock_mod_type {
+  eChgInit = 0 ,  ///< the initial value of some variables has changed
+  eChgGoal ,      ///< the goal value of some variables has changed
+  eChgCost ,      ///< the costs of some operators have changed
+  eOpenOps ,      ///< some operators have been enabled
+  eCloseOps       ///< some operators have been disabled
+  };
+
+ /// what a Modification of the given type changes
+ /** What a Modification of the given type changes of the model [see
+  * Modification::ModConcern]: the costs are the Objective, enabling
+  * operators makes the feasible region grow and disabling them makes it
+  * shrink, and a new initial state or goal may change anything. */
+
+ static ModConcern changes_of( int type ) {
+  switch( type ) {
+   case( eChgCost ):
+    return( ePhysObj );
+   case( eOpenOps ):
+    return( eModPhys | eRegnGrow | eObjDown );
+   case( eCloseOps ):
+    return( eModPhys | eRegnShrink | eObjUp );
+   default:
+    return( eModPhys | eEffAny );
+   }
+  }
+
+/*------------------------ CONSTRUCTOR & DESTRUCTOR ------------------------*/
+ /// constructor: takes the PlanningBlock, the type and the Subset
+
+ PlanningBlockMod( PlanningBlock * const fblock , int type ,
+		   Block::Subset && nms )
+  : Modification( changes_of( type ) ) , f_Block( fblock ) ,
+    f_type( type ) , f_nms( std::move( nms ) ) {}
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ /// destructor, does nothing
+
+ ~PlanningBlockMod() override = default;
+
+/*----------------------- PUBLIC METHODS OF THE CLASS ----------------------*/
+ /// returns the PlanningBlock the PlanningBlockMod refers to
+
+ Block * get_Block( void ) const override { return( f_Block ); }
+
+ /// returns the type of the PlanningBlockMod
+ [[nodiscard]] int type( void ) const { return( f_type ); }
+
+ /// returns the variables or the operators that have changed
+ [[nodiscard]] const Block::Subset & subset( void ) const {
+  return( f_nms );
+  }
+
+/*---------------------- PROTECTED PART OF THE CLASS -----------------------*/
+
+ protected:
+
+/*--------------------------- PROTECTED METHODS ----------------------------*/
+ /// prints the PlanningBlockMod
+
+ void print( std::ostream & output ) const override {
+  output << "PlanningBlockMod[" << this << "]: ";
+  switch( f_type ) {
+   case( eChgInit ):  output << "change initial state of "; break;
+   case( eChgGoal ):  output << "change goal of "; break;
+   case( eChgCost ):  output << "change costs of "; break;
+   case( eOpenOps ):  output << "enable "; break;
+   case( eCloseOps ): output << "disable "; break;
+   default:           output << "type " << f_type << " of ";
+   }
+  output << f_nms.size() << ( f_type <= eChgGoal ? " variables"
+			                        : " operators" );
+  }
+
+/*---------------------------- PROTECTED FIELDS ----------------------------*/
+
+ PlanningBlock * f_Block;  ///< the PlanningBlock it refers to
+
+ int f_type;               ///< the type of the PlanningBlockMod
+
+ Block::Subset f_nms;      ///< the variables or the operators
+
+/*--------------------------------------------------------------------------*/
+
+ };  // end( class( PlanningBlockMod ) )
 
 /** @} end( group( PlanningBlock_CLASSES ) ) */
 

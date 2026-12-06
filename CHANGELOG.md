@@ -27,6 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - the unit test checks, with no Solver, a gripper task and a line task: the
   plans, the netCDF round trip, and the plans written into both structures,
   which satisfy all the rows until an operator is taken away
+- `PlanningBlock` changes the initial state, the goal, the costs and the
+  availability of the operators in place (`chg_init()`, `chg_goal()`,
+  `chg_costs()`, `open_ops()`, `close_ops()`), issuing a `PlanningBlockMod`:
+  in the structure the supply of an `MCFBlock` moves, the arcs into its sink
+  (now one from each value, those other than the goal one closed) and the
+  arcs of the operators are closed and opened, the `Variable` of a disabled
+  operator is fixed to 0, and the coefficients of the `Objective`, and with
+  `kStatic` the bounds on the counts, follow the costs; the unit test
+  checks them on the line task in both structures
 
 ### Changed
 

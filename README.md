@@ -17,7 +17,10 @@ variable holding the flow on its domain transition graph: with no time index,
 linked by the counts of the operators (whose continuous relaxation is the
 state equation heuristic), or expanded over a horizon, linked by the
 operators of each step (the formulation of van den Briel, Vossen and
-Kambhampati for sequential plans) [see `set_structure()`].
+Kambhampati for sequential plans) [see `set_structure()`]. The initial
+state, the goal, the costs and the availability of the operators can be
+changed in place, and the change reaches the sub-Blocks as their own
+Modifications.
 
 
 ## Getting started

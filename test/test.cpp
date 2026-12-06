@@ -9,7 +9,9 @@
  * plan into the Variable of the sub-Block [see set_plan_solution()] and
  * checks that it satisfies all the Constraint, that its cost is the value of
  * the Objective, and that it no longer does once one of its operators is
- * taken away.
+ * taken away. Then, on line.sas, it changes the availability and the costs
+ * of the operators, the initial state and the goal, and checks which plans
+ * are still feasible.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -178,6 +180,74 @@ void test_task( const Task & task )
   }
  }
 
+/*--------------------------------------------------------------------------*/
+/// the Modification of the task, on line.sas: from cell 0 to cell 4 by the
+/// unit steps 0, 1, 2, 3 of cost 1 or by the jump 4 of cost 3
+
+void test_modifications( void )
+{
+ // with kStatic, the bound 4 on the optimal cost gives the jump U = 1
+ const std::vector< std::pair< int , double > > structs = {
+  { PlanningBlock::kStatic , 4 } , { PlanningBlock::kTimeExpanded , 4 } };
+
+ for( const auto & [ st , val ] : structs ) {
+  const bool stat = ( st == PlanningBlock::kStatic );
+  const std::string sn = std::string( "line.sas, " ) +
+                         ( stat ? "kStatic" : "kTimeExpanded" ) + ": ";
+  PlanningBlock p;
+  load( p , "line.sas" );
+  SimpleConfiguration< std::pair< int , double > > sc( { st , val } );
+  p.set_structure( & sc );
+  p.generate_abstract_variables();
+  p.generate_abstract_constraints();
+  p.generate_objective();
+
+  const auto feasible = [ & ]( const std::vector< Index > & plan ) {
+   p.set_plan_solution( plan );
+   return( p.is_feasible( true ) );
+   };
+
+  // the jump disabled: its Variable fixed to 0 and its arc closed, so that
+  // the flow it had is no longer feasible
+  check( feasible( { 4 } ) , sn + "the jump" );
+  p.close_ops( { 4 } );
+  check( ( ! p.get_available( 4 ) ) && p.get_x( 4 ).is_fixed() &&
+	 ( p.get_x( 4 ).get_value() == 0 ) , sn + "the jump disabled" );
+  check( ! p.is_feasible( true ) , sn + "the flow of the disabled jump" );
+  check( ! p.is_plan( { 4 } ) , sn + "the disabled jump is not a plan" );
+  check( feasible( { 0 , 1 , 2 , 3 } ) , sn + "the steps without jump" );
+  p.open_ops( { 4 } );
+  check( p.get_available( 4 ) && ( ! p.get_x( 4 ).is_fixed() ) &&
+	 feasible( { 4 } ) , sn + "the jump enabled again" );
+
+  // the jump costs 5: with kStatic the bound 4 makes U = 0, and the jump is
+  // cut off, until it costs 3 again
+  p.chg_costs( std::vector< double >{ 5 } , { 4 } );
+  p.set_plan_solution( { 4 } );
+  check( std::abs( operator_cost( p ) - 5 ) < 1e-9 , sn + "the new cost" );
+  check( p.is_feasible( true ) != stat , sn + "the jump of cost 5" );
+  p.chg_costs( std::vector< double >{ 3 } , { 4 } );
+  check( feasible( { 4 } ) && ( std::abs( operator_cost( p ) - 3 ) < 1e-9 ) ,
+	 sn + "the jump of cost 3 again" );
+
+  // from cell 1: the step 0 is no longer needed
+  p.chg_init( { 0 } , { 1 } );
+  check( ! p.is_plan( { 0 , 1 , 2 , 3 } ) , sn + "the old plan" );
+  check( feasible( { 1 , 2 , 3 } ) , sn + "the plan from cell 1" );
+
+  // to cell 2, and then anywhere: the empty plan
+  p.chg_goal( { 0 } , { 2 } );
+  check( ! p.is_plan( { 1 , 2 , 3 } ) , sn + "the plan to cell 4" );
+  check( feasible( { 1 } ) , sn + "the plan to cell 2" );
+  p.chg_goal( { 0 } , { -1 } );
+  check( p.get_Goal().empty() && feasible( {} ) ,
+	 sn + "the empty plan with no goal" );
+  check( feasible( { 1 , 2 } ) , sn + "any plan with no goal" );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 }  // end( namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -205,6 +275,13 @@ int main( int argc , char ** argv )
   catch( std::exception & e ) {
    check( false , std::string( t.f_file ) + ": exception " + e.what() );
    }
+  }
+
+ try {
+  test_modifications();
+  }
+ catch( std::exception & e ) {
+  check( false , std::string( "the Modification: exception " ) + e.what() );
   }
 
  // a conditional effect is refused

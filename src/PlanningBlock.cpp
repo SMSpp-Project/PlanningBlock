@@ -20,6 +20,8 @@
 
 #include "LinearFunction.h"
 
+#include <algorithm>
+
 #include <cmath>
 
 #include <sstream>
@@ -665,14 +667,9 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
      f[ v ][ v_keep[ v ][ s[ v ] ] + t * v_step_arcs[ v ] ] = 1;
   }
 
- // the arcs into the sinks
- for( Index v = 0 ; v < nv ; ++v ) {
-  bool ingoal = false;
-  for( const auto & [ w , d ] : v_Goal )
-   if( w == v )
-    ingoal = true;
-  f[ v ][ v_sink[ v ] + ( ingoal ? 0 : s[ v ] ) ] = 1;
-  }
+ // the arcs into the sinks, from the final values
+ for( Index v = 0 ; v < nv ; ++v )
+  f[ v ][ v_sink[ v ] + s[ v ] ] = 1;
 
  for( Index i = 0 ; i < y.size() ; ++i )
   ( *v_Y )[ i ].set_value( y[ i ] );
@@ -682,6 +679,210 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
    mcf->i2p_x( a )->set_value( f[ v ][ a ] );
   }
  }  // end( PlanningBlock::set_plan_solution )
+
+/*--------------------------------------------------------------------------*/
+/*------------------ METHODS FOR CHANGING THE DATA -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_init( Subset && vars ,
+			      const std::vector< Index > & vals ,
+			      ModParam issueMod , ModParam issueAMod )
+{
+ static const std::string _prfx = "PlanningBlock::chg_init: ";
+
+ if( vals.size() < vars.size() )
+  throw( std::invalid_argument( _prfx + "fewer values than variables" ) );
+
+ // the variables whose initial value changes, with the new one
+ Subset chg;
+ std::vector< Index > val;
+ for( Index i = 0 ; i < vars.size() ; ++i ) {
+  const auto v = vars[ i ];
+  if( ( v >= get_NVars() ) || ( vals[ i ] >= v_Domain[ v ] ) )
+   throw( std::invalid_argument( _prfx + "wrong value of variable " +
+				 std::to_string( v ) ) );
+  if( v_Init[ v ] != vals[ i ] ) {
+   chg.push_back( v );
+   val.push_back( vals[ i ] );
+   }
+  }
+ if( chg.empty() )  // nothing changes, avoid issuing the Modification
+  return;
+
+ if( not_dry_run( issueMod ) )
+  for( Index i = 0 ; i < chg.size() ; ++i ) {
+   const auto v = chg[ i ];
+   const auto old = v_Init[ v ];
+   v_Init[ v ] = val[ i ];
+   // the unit of supply moves from the old value to the new one, whose
+   // nodes are the first ones in both structures (those of step 0)
+   if( f_YB ) {
+    const std::vector< double > dfct = { 0 , -1 };
+    get_flow( v )->chg_dfcts( dfct , Subset{ old , val[ i ] } , false ,
+			      issueMod , issueAMod );
+    }
+   }
+
+ if( issue_pmod( issueMod , PlanningBlockMod::changes_of(
+                 PlanningBlockMod::eChgInit ) ) )
+  add_Modification( std::make_shared< PlanningBlockMod >( this ,
+			     PlanningBlockMod::eChgInit , std::move( chg ) ) ,
+		    Observer::par2chnl( issueMod ) );
+
+ }  // end( PlanningBlock::chg_init )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_goal( Subset && vars ,
+			      const std::vector< int > & vals ,
+			      ModParam issueMod , ModParam issueAMod )
+{
+ static const std::string _prfx = "PlanningBlock::chg_goal: ";
+
+ if( vals.size() < vars.size() )
+  throw( std::invalid_argument( _prfx + "fewer values than variables" ) );
+
+ // the variables whose goal value changes, with the new one
+ Subset chg;
+ std::vector< int > val;
+ for( Index i = 0 ; i < vars.size() ; ++i ) {
+  const auto v = vars[ i ];
+  if( ( v >= get_NVars() ) || ( vals[ i ] < -1 ) ||
+      ( vals[ i ] >= int( v_Domain[ v ] ) ) )
+   throw( std::invalid_argument( _prfx + "wrong value of variable " +
+				 std::to_string( v ) ) );
+  if( goal_of( v ) != vals[ i ] ) {
+   chg.push_back( v );
+   val.push_back( vals[ i ] );
+   }
+  }
+ if( chg.empty() )  // nothing changes, avoid issuing the Modification
+  return;
+
+ if( not_dry_run( issueMod ) )
+  for( Index i = 0 ; i < chg.size() ; ++i ) {
+   const auto v = chg[ i ];
+   const int g = val[ i ];
+   const auto it = std::find_if( v_Goal.begin() , v_Goal.end() ,
+				 [ v ]( const auto & p ) {
+				  return( p.first == v ); } );
+   if( g < 0 )
+    v_Goal.erase( it );
+   else
+    if( it == v_Goal.end() )
+     v_Goal.emplace_back( v , Index( g ) );
+    else
+     it->second = Index( g );
+
+   // the arcs into the sink: the one from the goal value open and the
+   // others closed, or all open if v is no longer in the goal
+   if( f_YB ) {
+    Subset opn , cls;
+    for( Index d = 0 ; d < v_Domain[ v ] ; ++d )
+     ( ( g < 0 ) || ( d == Index( g ) ) ? opn : cls ).push_back(
+							   v_sink[ v ] + d );
+    if( ! cls.empty() )
+     get_flow( v )->close_arcs( std::move( cls ) , true , issueMod ,
+				issueAMod );
+    get_flow( v )->open_arcs( std::move( opn ) , true , issueMod ,
+			      issueAMod );
+    }
+   }
+
+ if( issue_pmod( issueMod , PlanningBlockMod::changes_of(
+                 PlanningBlockMod::eChgGoal ) ) )
+  add_Modification( std::make_shared< PlanningBlockMod >( this ,
+			     PlanningBlockMod::eChgGoal , std::move( chg ) ) ,
+		    Observer::par2chnl( issueMod ) );
+
+ }  // end( PlanningBlock::chg_goal )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_costs( MF_dbl_sp NCost , Subset && ops ,
+			       ModParam issueMod , ModParam issueAMod )
+{
+ static const std::string _prfx = "PlanningBlock::chg_costs: ";
+
+ if( NCost.size() < ops.size() )
+  throw( std::invalid_argument( _prfx + "fewer costs than operators" ) );
+ check_ops( ops , _prfx );
+
+ // the operators whose cost changes, with the new one
+ Subset chg;
+ std::vector< double > cst;
+ for( Index i = 0 ; i < ops.size() ; ++i ) {
+  if( ( ! ( NCost[ i ] >= 0 ) ) || ( NCost[ i ] == Inf< double >() ) )
+   throw( std::invalid_argument( _prfx + "wrong cost of operator " +
+				 std::to_string( ops[ i ] ) ) );
+  if( v_Ops[ ops[ i ] ].f_cost != NCost[ i ] ) {
+   chg.push_back( ops[ i ] );
+   cst.push_back( NCost[ i ] );
+   }
+  }
+ if( chg.empty() )  // nothing changes, avoid issuing the Modification
+  return;
+
+ if( not_dry_run( issueMod ) ) {
+  for( Index i = 0 ; i < chg.size() ; ++i )
+   v_Ops[ chg[ i ] ].f_cost = cst[ i ];
+
+  if( f_YB ) {
+   // the coefficients of the Objective, that of x_{o,t} being the
+   // ( o + t * NOps )-th
+   const Index no = get_NOps();
+   const Index T = ( f_structure == kTimeExpanded ) ? f_horizon : 1;
+   Subset idx;
+   LinearFunction::Vec_FunctionValue coef;
+   idx.reserve( chg.size() * T );
+   coef.reserve( chg.size() * T );
+   for( Index t = 0 ; t < T ; ++t )
+    for( Index i = 0 ; i < chg.size() ; ++i ) {
+     idx.push_back( chg[ i ] + t * no );
+     coef.push_back( cst[ i ] );
+     }
+   auto lf = static_cast< LinearFunction * >( f_Yobj.get_function() );
+   lf->modify_coefficients( std::move( coef ) , std::move( idx ) , false ,
+			    un_ModBlock( issueAMod ) );
+
+   // with a bound on the optimal cost, U_o depends on c( o ): the bound
+   // on Y_o and the capacities of the arcs of o change with it
+   if( ( f_structure == kStatic ) && ( f_bound > 0 ) )
+    for( auto o : chg ) {
+     const double U = count_bound( o );
+     ( *v_UB )[ o ].set_rhs( U , un_ModBlock( issueAMod ) );
+     for( const auto & [ v , arcs ] : v_arcs[ o ] ) {
+      const std::vector< double > cap( arcs.size() , U );
+      get_flow( v )->chg_ucaps( cap , Subset( arcs ) , true , issueMod ,
+				issueAMod );
+      }
+     }
+   }
+  }
+
+ if( issue_pmod( issueMod , PlanningBlockMod::changes_of(
+                 PlanningBlockMod::eChgCost ) ) )
+  add_Modification( std::make_shared< PlanningBlockMod >( this ,
+			     PlanningBlockMod::eChgCost , std::move( chg ) ) ,
+		    Observer::par2chnl( issueMod ) );
+
+ }  // end( PlanningBlock::chg_costs )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::open_ops( Subset && ops , ModParam issueMod ,
+			      ModParam issueAMod )
+{
+ set_available( std::move( ops ) , true , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::close_ops( Subset && ops , ModParam issueMod ,
+			       ModParam issueAMod )
+{
+ set_available( std::move( ops ) , false , issueMod , issueAMod );
+ }
 
 /*--------------------------------------------------------------------------*/
 /*-------------------- Methods for checking the Block ----------------------*/
@@ -899,6 +1100,98 @@ double PlanningBlock::num_states( void ) const
 
 /*--------------------------------------------------------------------------*/
 
+double PlanningBlock::count_bound( Index o ) const
+{
+ const double c = v_Ops[ o ].f_cost;
+ return( ( f_bound > 0 ) && ( c > 0 ) ? std::floor( f_bound / c + 1e-9 )
+	                               : num_states() );
+
+ }  // end( PlanningBlock::count_bound )
+
+/*--------------------------------------------------------------------------*/
+
+int PlanningBlock::goal_of( Index v ) const
+{
+ for( const auto & [ w , d ] : v_Goal )
+  if( w == v )
+   return( int( d ) );
+ return( -1 );
+
+ }  // end( PlanningBlock::goal_of )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::check_ops( const Subset & ops ,
+			       const std::string & prfx ) const
+{
+ for( auto o : ops )
+  if( o >= get_NOps() )
+   throw( std::invalid_argument( prfx + "operator " + std::to_string( o ) +
+				 " does not exist" ) );
+
+ }  // end( PlanningBlock::check_ops )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_available( Subset && ops , bool avail ,
+				   ModParam issueMod , ModParam issueAMod )
+{
+ check_ops( ops , avail ? "PlanningBlock::open_ops: "
+	                : "PlanningBlock::close_ops: " );
+
+ // the operators that change
+ Subset chg;
+ for( auto o : ops )
+  if( v_Avail[ o ] != avail )
+   chg.push_back( o );
+ if( chg.empty() )  // nothing changes, avoid issuing the Modification
+  return;
+
+ if( not_dry_run( issueMod ) ) {
+  const Index no = get_NOps();
+  const Index T = ( f_structure == kTimeExpanded ) ? f_horizon : 1;
+  for( auto o : chg ) {
+   v_Avail[ o ] = avail;
+   if( ! f_YB )  // no sub-Block, the data alone
+    continue;
+
+   // the Variable of o fixed to 0, or free again
+   for( Index t = 0 ; t < T ; ++t ) {
+    auto & y = ( *v_Y )[ o + t * no ];
+    if( ! avail )
+     y.set_value( 0 );
+    y.is_fixed( ! avail , un_ModBlock( issueAMod ) );
+    }
+
+   // the arcs of o, at every step with kTimeExpanded, closed or opened
+   for( const auto & [ v , arcs ] : v_arcs[ o ] ) {
+    const Index sa = ( f_structure == kTimeExpanded ) ? v_step_arcs[ v ]
+	                                               : 0;
+    Subset a;
+    a.reserve( arcs.size() * T );
+    for( Index t = 0 ; t < T ; ++t )
+     for( auto i : arcs )
+      a.push_back( i + t * sa );
+    if( avail )
+     get_flow( v )->open_arcs( std::move( a ) , true , issueMod , issueAMod );
+    else
+     get_flow( v )->close_arcs( std::move( a ) , true , issueMod ,
+				issueAMod );
+    }
+   }
+  }
+
+ const int type = avail ? PlanningBlockMod::eOpenOps
+                        : PlanningBlockMod::eCloseOps;
+ if( issue_pmod( issueMod , PlanningBlockMod::changes_of( type ) ) )
+  add_Modification( std::make_shared< PlanningBlockMod >( this , type ,
+							  std::move( chg ) ) ,
+		    Observer::par2chnl( issueMod ) );
+
+ }  // end( PlanningBlock::set_available )
+
+/*--------------------------------------------------------------------------*/
+
 void PlanningBlock::build_structure( void )
 {
  const Index nv = get_NVars();
@@ -925,34 +1218,27 @@ void PlanningBlock::build_structure( void )
 		                     : ColVariable::kBinary , eNoMod );
  f_YB->add_static_variable( *v_Y , "x" );
 
- if( f_structure == kStatic ) {
-  // Y_o <= U_o, if finite [see the class comments]
-  Index cnt = 0;
-  std::vector< double > U( no );
-  for( Index o = 0 ; o < no ; ++o ) {
-   U[ o ] = Inf< double >();
-   if( ! v_Avail[ o ] )
-    U[ o ] = 0;
-   else
-    U[ o ] = ( ( f_bound > 0 ) && ( v_Ops[ o ].f_cost > 0 ) ) ?
-             std::floor( f_bound / v_Ops[ o ].f_cost + 1e-9 ) :
-             num_states();
-   if( U[ o ] < Inf< double >() )
-    ++cnt;
-   }
-  v_UB = new std::vector< BoxConstraint >( cnt );
-  auto ub = v_UB->begin();
+ // the Variable of the disabled operators are fixed to 0
+ for( Index t = 0 ; t < T ; ++t )
   for( Index o = 0 ; o < no ; ++o )
-   if( U[ o ] < Inf< double >() ) {
-    ub->set_variable( & ( *v_Y )[ o ] , eNoMod );
-    ub->set_lhs( 0 , eNoMod );
-    ub->set_rhs( U[ o ] , eNoMod );
-    ++ub;
+   if( ! v_Avail[ o ] ) {
+    ( *v_Y )[ o + t * no ].set_value( 0 );
+    ( *v_Y )[ o + t * no ].is_fixed( true , eNoMod );
     }
+
+ if( f_structure == kStatic ) {
+  // Y_o <= U_o [see the class comments], one per operator so that a new
+  // cost changes its own
+  v_UB = new std::vector< BoxConstraint >( no );
+  for( Index o = 0 ; o < no ; ++o ) {
+   ( *v_UB )[ o ].set_variable( & ( *v_Y )[ o ] , eNoMod );
+   ( *v_UB )[ o ].set_lhs( 0 , eNoMod );
+   ( *v_UB )[ o ].set_rhs( count_bound( o ) , eNoMod );
+   }
   f_YB->add_static_constraint( *v_UB , "UB" );
   }
  else {
-  // sum_o x_{o,t} <= 1 for each step t, and x_{o,t} = 0 if o is disabled
+  // sum_o x_{o,t} <= 1 for each step t
   v_step = new std::vector< FRowConstraint >( T );
   for( Index t = 0 ; t < T ; ++t ) {
    LinearFunction::v_coeff_pair coeffs( no );
@@ -964,32 +1250,14 @@ void PlanningBlock::build_structure( void )
 				  eNoMod );
    }
   f_YB->add_static_constraint( *v_step , "Step" );
-
-  Index cnt = 0;
-  for( Index o = 0 ; o < no ; ++o )
-   if( ! v_Avail[ o ] )
-    cnt += T;
-  if( cnt ) {
-   v_UB = new std::vector< BoxConstraint >( cnt );
-   auto ub = v_UB->begin();
-   for( Index t = 0 ; t < T ; ++t )
-    for( Index o = 0 ; o < no ; ++o )
-     if( ! v_Avail[ o ] ) {
-      ub->set_variable( & ( *v_Y )[ o + t * no ] , eNoMod );
-      ub->set_lhs( 0 , eNoMod );
-      ub->set_rhs( 0 , eNoMod );
-      ++ub;
-      }
-   f_YB->add_static_constraint( *v_UB , "UB" );
-   }
   }
 
- // the Objective: the costs of the operators
- LinearFunction::v_coeff_pair coeffs;
+ // the Objective: the costs of the operators, with a coefficient for each
+ // Variable, the k-th of v_Y, also when it is 0 so that it can be changed
+ LinearFunction::v_coeff_pair coeffs( no * T );
  for( Index t = 0 ; t < T ; ++t )
   for( Index o = 0 ; o < no ; ++o )
-   if( v_Ops[ o ].f_cost != 0 )
-    coeffs.emplace_back( & ( *v_Y )[ o + t * no ] , v_Ops[ o ].f_cost );
+   coeffs[ o + t * no ] = { & ( *v_Y )[ o + t * no ] , v_Ops[ o ].f_cost };
  f_Yobj.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
  f_Yobj.set_sense( Objective::eMin , eNoMod );
  f_YB->set_objective( & f_Yobj , eNoMod );
@@ -1010,8 +1278,7 @@ MCFBlock * PlanningBlock::build_static_flow( Index v )
 
  for( Index o = 0 ; o < get_NOps() ; ++o ) {
   const auto & op = v_Ops[ o ];
-  const double cap = ( ( f_bound > 0 ) && ( op.f_cost > 0 ) ) ?
-                     std::floor( f_bound / op.f_cost + 1e-9 ) : num_states();
+  const double cap = count_bound( o );
   const double cst = v_Avail[ o ] ? 0 : Inf< double >();
 
   for( const auto & e : op.f_effect ) {
@@ -1036,19 +1303,16 @@ MCFBlock * PlanningBlock::build_static_flow( Index v )
    }
   }
 
- // the arcs into the sink
+ // the arcs into the sink, one from each value, those from the values
+ // other than the goal one closed
  v_sink[ v ] = Sn.size();
- int g = -1;
- for( const auto & [ w , d ] : v_Goal )
-  if( w == v )
-   g = d;
- for( Index d = 0 ; d < D ; ++d )
-  if( ( g < 0 ) || ( d == Index( g ) ) ) {
-   Sn.push_back( d + 1 );
-   En.push_back( tau + 1 );
-   U.push_back( Inf< double >() );
-   C.push_back( 0 );
-   }
+ const int g = goal_of( v );
+ for( Index d = 0 ; d < D ; ++d ) {
+  Sn.push_back( d + 1 );
+  En.push_back( tau + 1 );
+  U.push_back( Inf< double >() );
+  C.push_back( ( g < 0 ) || ( d == Index( g ) ) ? 0 : Inf< double >() );
+  }
 
  MCFBlock::Vec_FNumber B( D + 1 , 0 );
  B[ v_Init[ v ] ] = -1;
@@ -1110,19 +1374,16 @@ MCFBlock * PlanningBlock::build_time_flow( Index v )
    C.push_back( cst0[ a ] );
    }
 
- // the arcs into the sink, from step T
+ // the arcs into the sink from step T, one from each value, those from
+ // the values other than the goal one closed
  v_sink[ v ] = Sn.size();
- int g = -1;
- for( const auto & [ w , d ] : v_Goal )
-  if( w == v )
-   g = d;
- for( Index d = 0 ; d < D ; ++d )
-  if( ( g < 0 ) || ( d == Index( g ) ) ) {
-   Sn.push_back( node( d , T ) );
-   En.push_back( tau + 1 );
-   U.push_back( 1 );
-   C.push_back( 0 );
-   }
+ const int g = goal_of( v );
+ for( Index d = 0 ; d < D ; ++d ) {
+  Sn.push_back( node( d , T ) );
+  En.push_back( tau + 1 );
+  U.push_back( 1 );
+  C.push_back( ( g < 0 ) || ( d == Index( g ) ) ? 0 : Inf< double >() );
+  }
 
  MCFBlock::Vec_FNumber B( tau + 1 , 0 );
  B[ node( v_Init[ v ] , 0 ) - 1 ] = -1;
