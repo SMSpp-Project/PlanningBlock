@@ -150,9 +150,9 @@ translate:
     - url="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/$PKG"
     - benchmarks/translate.sh "$shard" "$CI_NODE_TOTAL" out
     - tar -C out -cJf "$SUITE-$shard.tar.xz" .
-    - curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN"
-           --upload-file "$SUITE-$shard.tar.xz"
-           "$url/$SUITE-$shard.tar.xz"
+    - >
+      curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN"
+      --upload-file "$SUITE-$shard.tar.xz" "$url/$SUITE-$shard.tar.xz"
   artifacts:
     paths:
       - out/manifest-*.txt
