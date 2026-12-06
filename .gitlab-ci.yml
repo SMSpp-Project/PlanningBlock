@@ -61,6 +61,9 @@ build:
   artifacts:
     paths:
       - smspp-project/build
+  except:
+    variables:
+      - $TRANSLATE_SUITE
   only:
     refs:
       - develop
@@ -95,6 +98,9 @@ test:
     - git -C "smspp-project/$CI_PROJECT_TITLE" checkout --quiet "$CI_COMMIT_SHA"
   script:
     - ctest -V -C Release -L "$CI_PROJECT_TITLE" --test-dir smspp-project/build --no-tests=error
+  except:
+    variables:
+      - $TRANSLATE_SUITE
   only:
     refs:
       - develop
@@ -122,3 +128,33 @@ deploy:
       - smspp-project/build/*.zip
   only:
     - tags
+
+# The translation of the PDDL tasks of a suite of downward-benchmarks into
+# the output.sas of Fast Downward [see benchmarks/translate.sh], run by hand
+# with TRANSLATE_SUITE set to the suite (e.g., optimal_strips): each of the
+# shards uploads its tasks to the generic package planning-sas of the
+# project, whose version names the pinned releases.
+translate:
+  stage: build
+  image: python:3.12
+  cache: []
+  timeout: 3h
+  parallel: 16
+  rules:
+    - if: $TRANSLATE_SUITE
+  variables:
+    SUITE: $TRANSLATE_SUITE
+    PKG: planning-sas/24.06.1-e21d49c
+  script:
+    - shard=$(( CI_NODE_INDEX - 1 ))
+    - url="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/$PKG"
+    - benchmarks/translate.sh "$shard" "$CI_NODE_TOTAL" out
+    - tar -C out -cJf "$SUITE-$shard.tar.xz" .
+    - curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN"
+           --upload-file "$SUITE-$shard.tar.xz"
+           "$url/$SUITE-$shard.tar.xz"
+  artifacts:
+    paths:
+      - out/manifest-*.txt
+      - out/VERSION-*.txt
+    expire_in: 90 days

@@ -52,6 +52,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not before
 - the unit test checks `kGroups` and `kStar` as the other structures, the
   `Modification`s included
+- `benchmarks/translate.sh` and the job `translate` of the CI, run by hand
+  with `TRANSLATE_SUITE` set to a suite of downward-benchmarks (e.g.,
+  `optimal_strips`), translate its PDDL tasks into the `output.sas` of Fast
+  Downward 24.06.1, in 16 shards, each uploaded to the generic package
+  `planning-sas` of the project with the status of every task
 
 ### Changed
 
