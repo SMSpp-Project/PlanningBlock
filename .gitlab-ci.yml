@@ -1,0 +1,124 @@
+# The CHANGELOG of the module, held to the format and, on a merge request, to
+# the commits of the branch [see ci/changelog.yml of the umbrella], and the
+# code and the configurations that a merge request changes, held to the
+# style of SMS++ [see ci/style.yml of the umbrella].
+include:
+  - project: smspp/smspp-project
+    ref: develop
+    file: /ci/changelog.yml
+  - project: smspp/smspp-project
+    ref: develop
+    file: /ci/style.yml
+
+default:
+  image: ghcr.io/smspp-project/smspp-project:latest
+
+cache:
+  key: ${CI_PROJECT_PATH_SLUG}-${CI_COMMIT_REF_SLUG}
+  paths:
+    - smspp-project
+
+stages:
+  - build
+  - test
+  - deploy
+
+build:
+  stage: build
+  script:
+    - eval $(ssh-agent -s)
+    - ssh-add <(echo "$SMSPP_DEPLOY_KEY")
+    - mkdir -p ~/.ssh && ssh-keyscan -H gitlab.com >> ~/.ssh/known_hosts
+    # the pull does not recurse into the submodules: CMake initializes
+    # the ones the enabled modules need, and a revision the pull walks
+    # through may pin a submodule commit no longer on its remote
+    - if [ -d smspp-project ]; then (cd smspp-project && git pull --no-recurse-submodules && git submodule update --recursive); else git clone --branch develop git@gitlab.com:smspp/smspp-project.git; fi
+    # the cache keeps the submodules an earlier pipeline initialized, and the
+    # umbrella turns on by default every module whose submodule is there, and
+    # it keeps the build directory, whose CMakeCache.txt remembers the modules
+    # turned on then: dropping both leaves exactly the modules this line asks
+    # for, which CMake initializes again, the objects being kept all the same
+    - git -C smspp-project submodule foreach --quiet 'echo $sm_path' | xargs -r git -C smspp-project submodule deinit --quiet --force --
+    - rm -f smspp-project/build/CMakeCache.txt
+    # the module is built at the commit of this pipeline, not at the one the
+    # umbrella pins, which lags behind until the pin is moved: its submodule is
+    # initialized and moved to that commit before CMake, which then leaves it
+    # (checked out also when the umbrella marks it update = none, as it does
+    # with a private module)
+    - git -C smspp-project submodule update --init --checkout --quiet "$CI_PROJECT_TITLE"
+    - git -C "smspp-project/$CI_PROJECT_TITLE" fetch --quiet origin "$CI_COMMIT_SHA"
+    - git -C "smspp-project/$CI_PROJECT_TITLE" checkout --quiet "$CI_COMMIT_SHA"
+    # CMake initializes the nested submodules only of a submodule it
+    # initializes itself, so those of this one are brought here to the
+    # commit of this pipeline
+    - git -C "smspp-project/$CI_PROJECT_TITLE" submodule update --init --recursive --quiet
+    - cmake -S smspp-project -B smspp-project/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DBUILD_PlanningBlock=ON -DBUILD_MCFBlock=ON
+    - cmake --build smspp-project/build --target install
+    # the makefiles too, which have to keep building what CMake builds [see
+    # ci/makefile of the umbrella]
+    - make -C smspp-project -f ci/makefile -j$(nproc)
+           MODULE="$CI_PROJECT_TITLE"
+  artifacts:
+    paths:
+      - smspp-project/build
+  only:
+    refs:
+      - develop
+      - tags
+    changes:
+      - cmake/*
+      - include/*
+      - src/*
+      - test/*
+      - tools/*
+      - CMakeLists.txt
+      - makefile*
+      - lib/makefile*
+      - test/makefile*
+      - .gitlab-ci.yml
+
+test:
+  stage: test
+  before_script:
+    # write the Gurobi WLS license from the masked CI/CD variables, if set
+    - |
+      if [ -n "$GRB_WLSSECRET" ]; then
+        printf 'LICENSEID=%s\nWLSACCESSID=%s\nWLSSECRET=%s\n' \
+          "$GRB_LICENSEID" "$GRB_WLSACCESSID" "$GRB_WLSSECRET" > /tmp/gurobi.lic
+        export GRB_LICENSE_FILE=/tmp/gurobi.lic
+      fi
+    # the umbrella comes from the cache of the branch, which another pipeline
+    # running at the same time may have saved with the module at its own
+    # commit: the module is brought back to the commit of this pipeline from
+    # the clone of the job, for the tests read their files from its sources
+    - git -C "smspp-project/$CI_PROJECT_TITLE" fetch --quiet "$CI_PROJECT_DIR" "$CI_COMMIT_SHA"
+    - git -C "smspp-project/$CI_PROJECT_TITLE" checkout --quiet "$CI_COMMIT_SHA"
+  script:
+    - ctest -V -C Release -L "$CI_PROJECT_TITLE" --test-dir smspp-project/build --no-tests=error
+  only:
+    refs:
+      - develop
+      - tags
+    changes:
+      - cmake/*
+      - include/*
+      - src/*
+      - test/*
+      - tools/*
+      - CMakeLists.txt
+      - makefile*
+      - lib/makefile*
+      - test/makefile*
+      - .gitlab-ci.yml
+
+deploy:
+  stage: deploy
+  script:
+    - cd smspp-project/build && cpack -G "TGZ;ZIP;TBZ2"
+  artifacts:
+    paths:
+      - smspp-project/build/*.tar.gz
+      - smspp-project/build/*.tar.bz2
+      - smspp-project/build/*.zip
+  only:
+    - tags

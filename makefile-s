@@ -1,0 +1,53 @@
+##############################################################################
+################################ makefile-s ##################################
+##############################################################################
+#                                                                            #
+#   makefile of PlanningBlock and its dependencies, excluding SMS++          #
+#                                                                            #
+#   The makefile defines internally all external libraries required by       #
+#   PlanningBlock, excluding the SMS++ core ones whose symbols are           #
+#   assumed to have been defined already (typically by including             #
+#   SMS++/lib/makefile). Accordingly, all necessary OBJ, H, -I directives,   #
+#   external libraries + -L< libdirs > are added to the corresponding        #
+#   PBk* macros.                                                             #
+#                                                                            #
+#   Input:  $(CC)        = compiler command                                  #
+#           $(SW)        = compiler options                                  #
+#           $(SMS++INC)  = the -I$( core SMS++ directory )                   #
+#           $(SMS++OBJ)  = the core SMS++ library                            #
+#          $(PBkSDR)  = the directory where PlanningBlock source is          #
+#        $(PBkODR)  = the directory where the objects have to be put         #
+#                                                                            #
+#   Output: $(PBkOBJ)  = the final object(s) / library                       #
+#              $(PBkLIB)  = external libraries + -L< libdirs >               #
+#           $(PBkH)    = the .h files to include for PlanningBlock           #
+#              $(PBkINC)  = the -I$( PlanningBlock directory )               #
+#                                                                            #
+#                             Antonio Frangioni                              #
+#                         Dipartimento di Informatica                        #
+#                             Universita' di Pisa                            #
+#                                                                            #
+##############################################################################
+
+# define & include the necessary modules- - - - - - - - - - - - - - - - - - -
+# if a module is not used in the current configuration, just comment out the
+# corresponding include line
+# each module outputs some macros to be used here:
+# *OBJ is the final object/library
+# *H   is the list of all include files
+# *INC is the -I< include directories >
+
+# include the makefile requiring all external modules in input
+include $(PBkSDR)/makefile
+
+# macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# append external -I directives to PBkINC, PBkOBJ and PBkH as defined
+# by the makefile, thus the := assignment has to be used (use GNU make)
+PBkOBJ := $(PBkOBJ)
+PBkINC := $(PBkINC)
+
+# external libraries for PlanningBlock
+PBkLIB =
+
+############################ End of makefile #################################

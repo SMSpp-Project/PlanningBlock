@@ -1,0 +1,55 @@
+##############################################################################
+################################ makefile ####################################
+##############################################################################
+#                                                                            #
+#   makefile of PlanningBlock                                                #
+#                                                                            #
+#   Note that $(SMS++INC) is assumed to include any -I directive             #
+#   corresponding to external libraries needed by SMS++, at least to the     #
+#   extent in which they are needed by the parts of SMS++ used by            #
+#   PlanningBlock.                                                           #
+#                                                                            #
+#   Input:  $(CC)        = compiler command                                  #
+#           $(SW)        = compiler options                                  #
+#           $(SMS++INC)  = the -I$( core SMS++ directory )                   #
+#           $(SMS++OBJ)  = the libSMS++ library itself                       #
+#               $(PBkSDR)  = the directory where the source is               #
+#                                                                            #
+#   Output: $(PBkOBJ)  = the final object(s) / library                       #
+#                    $(PBkH)    = the .h files to include                    #
+#                  $(PBkINC)  = the -I$( source directory )                  #
+#                                                                            #
+#                             Antonio Frangioni                              #
+#                         Dipartimento di Informatica                        #
+#                             Universita' di Pisa                            #
+#                                                                            #
+##############################################################################
+
+# macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+PBkOBJ = $(PBkSDR)/obj/PlanningBlock.o
+
+PBkINC = -I$(PBkSDR)/include
+
+PBkH   = $(PBkSDR)/include/PlanningBlock.h
+
+# the C++20 module [see makefile-mod of SMS++] - - - - - - - - - - - - - - -
+# the prefixes of the modules of the dependencies (e.g., UCBck) go in place
+# of SMS++
+
+$(eval $(call SMSppMODrule,PBk,$(PBkSDR),PlanningBlock,\
+	smspp.planningblock,SMS++))
+
+# clean - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+clean::
+	rm -f $(PBkOBJ) $(PBkSDR)/*~
+
+# dependencies: every .o from its .cpp + every recursively included .h- - - -
+
+$(PBkSDR)/obj/PlanningBlock.o: $(PBkSDR)/src/PlanningBlock.cpp \
+	$(PBkSDR)/include/PlanningBlock.h $(SMS++H) $(SMS++OBJ)
+	$(CC) -c $(PBkSDR)/src/PlanningBlock.cpp -o $@ \
+	$(PBkINC) $(SMS++INC) $(SW)
+
+########################## End of makefile ###################################
