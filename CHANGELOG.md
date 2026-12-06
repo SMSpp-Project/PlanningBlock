@@ -71,6 +71,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods factory, applies a `PlanningBlockChange` and its undo and reads
   it back from netCDF, and maps a solution and some `Modification`s between
   a `PlanningBlock` and its copy
+- `set_state_copy()` gives a stage of SDDP the form of SDDiP: the only
+  sub-Block is the `PlanningBlock` of the stage, whose initial state is the
+  flow out of a source to each value at step 0 (`get_source_var()`), and
+  the rows z = x copy the state into these flows, one per value of each
+  variable but the last, which is implied; a `LagrangianDualSolver`
+  relaxing them gives the Lagrangian cuts, the data and its changes go to
+  the stage, and the choice is saved in netCDF. In a stage solved as an
+  integer program the flows of the state, into the sink and out of the
+  source, are binary
+- `set_goal_penalty()` makes the goal soft, each variable that misses it
+  costing the penalty on its arc into the sink, which gives the stages of
+  SDDP their complete recourse; it is saved in netCDF
 - `set_future_cost()` makes a `PlanningBlock` over a horizon the problem of
   a stage of SDDP: a last sub-Block, a `PolyhedralFunctionBlock`, holds the
   future cost on the final state (the flows into the sink from each value

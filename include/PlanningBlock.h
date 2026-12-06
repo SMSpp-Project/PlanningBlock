@@ -370,6 +370,47 @@ class PlanningBlock : public Block
  void set_future_cost( bool fc = true );
 
 /*--------------------------------------------------------------------------*/
+ /// asks for the copy of the state, as a stage of SDDiP
+ /** With \p sc, a PlanningBlock with the future cost [see
+  * set_future_cost()] has the form of a stage of SDDiP: its only sub-Block
+  * is a PlanningBlock of the same task and structure, with the future cost,
+  * whose initial state is no longer the data but the flow on an arc from a
+  * source to the node of each value of each variable at step 0 [see
+  * get_source_var()], and this PlanningBlock holds the rows that copy the
+  * state into these flows, z_{v,d} = 0, one per value of each variable but
+  * the last, in the order of get_end_state_var(), whose sides the
+  * BendersBFunction of the stage writes [see get_state_row()]; that of the
+  * last value is implied, the flows out of the source and the components
+  * of the state of a variable summing to 1, and with it the multipliers of
+  * the rows of a variable could all be shifted by the same constant without
+  * changing the Lagrangian dual, which a bundle method would follow.
+  * Relaxing these rows only, a LagrangianDualSolver on this PlanningBlock
+  * gives the Lagrangian cuts of SDDiP, with the stage solved as it is (say,
+  * as an integer program) by the Solver of the sub-Block; since the state
+  * is binary, the Lagrangian dual is the value of the stage at each state.
+  * The data and its changes go to the sub-Block as well, the choice is saved in netCDF, and the
+  * structure is built again as in set_design_costs(). */
+
+ void set_state_copy( bool sc = true );
+
+/*--------------------------------------------------------------------------*/
+ /// makes the goal soft, a penalty per variable that misses it
+ /** With \p p > 0, the arc into the sink from a value other than that of
+  * the goal costs \p p instead of being closed, i.e., each variable with a
+  * goal that ends at another value costs \p p, and with \p p larger than
+  * the cost of any plan the optimal plans are those of the task whenever
+  * there are any; with 0, the default, the goal is a constraint. A soft
+  * goal gives the stages of SDDP their complete recourse: from any state
+  * the last stage has a solution, and the Lagrangian dual of the copy of
+  * the state [see set_state_copy()] is finite. The penalty is saved in
+  * netCDF, and the structure is built again as in set_design_costs(). */
+
+ void set_goal_penalty( double p );
+
+ /// the penalty of the goal [see set_goal_penalty()], 0 if it is hard
+ [[nodiscard]] double get_goal_penalty( void ) const { return( f_gpen ); }
+
+/*--------------------------------------------------------------------------*/
  /// sets the center of kStar
  /** Sets the variables of the center of kStar, the others being the leaves;
   * an empty vector gives the default one [see the class comments]. If the
@@ -477,25 +518,44 @@ class PlanningBlock : public Block
  /// whether kTimeExpanded has the future cost [see set_future_cost()]
  [[nodiscard]] bool has_future_cost( void ) const { return( f_future ); }
 
+ /// whether the state is copied [see set_state_copy()]
+ [[nodiscard]] bool has_state_copy( void ) const { return( f_scopy ); }
+
+ /// the PlanningBlock of the stage, the sub-Block of a PlanningBlock with
+ /// the copy of the state [see set_state_copy()], nullptr if none
+ [[nodiscard]] PlanningBlock * get_stage_Block( void ) const
+  { return( f_inner ); }
+
  /// the size of the state of a stage, the sum of the sizes of the domains
  [[nodiscard]] Index get_state_size( void ) const;
 
- /// the flow conservation row of the node of value d of variable v at step
- /// 0, whose sides are minus the d-th component of the encoding of v in
- /// the initial state; the abstract constraints must have been generated
- [[nodiscard]] FRowConstraint * get_state_row( Index v , Index d ) const {
-  return( get_flow( v )->i2p_e( d ) );
-  }
+ /// the row of the component ( v , d ) of the initial state: the flow
+ /// conservation row of the node of value d of variable v at step 0, whose
+ /// sides are minus that component, or with the copy of the state the row
+ /// z_{v,d} = 0, whose sides are the component, and nullptr for the last
+ /// value of v [see set_state_copy()]; the abstract constraints must have
+ /// been generated
+ [[nodiscard]] FRowConstraint * get_state_row( Index v , Index d ) const;
 
  /// the flow on the arc into the sink from value d of variable v at the
  /// last step, i.e., the component ( v , d ) of the final state
  [[nodiscard]] ColVariable * get_end_state_var( Index v , Index d ) const {
+  if( f_inner )
+   return( f_inner->get_end_state_var( v , d ) );
   return( get_flow( v )->i2p_x( v_sink.at( v ) + d ) );
+  }
+
+ /// the flow on the arc from the source to value d of variable v at step 0,
+ /// z_{v,d}, in the PlanningBlock of a stage with the copy of the state
+ [[nodiscard]] ColVariable * get_source_var( Index v , Index d ) const {
+  if( f_inner )
+   return( f_inner->get_source_var( v , d ) );
+  return( get_flow( v )->i2p_x( v_src.at( v ) + d ) );
   }
 
  /// the PolyhedralFunctionBlock of the future cost, nullptr if none
  [[nodiscard]] PolyhedralFunctionBlock * get_future_cost_Block( void ) const
-  { return( f_PFB ); }
+  { return( f_inner ? f_inner->get_future_cost_Block() : f_PFB ); }
 
  /// the design costs of the operators, empty if there are none
  [[nodiscard]] const std::vector< double > & get_design_costs( void ) const {
@@ -855,6 +915,9 @@ class PlanningBlock : public Block
  std::vector< bool > v_Avail;    ///< whether each operator is available
  std::vector< double > v_DCost;  ///< the design costs, empty if none
  bool f_future = false;          ///< whether there is a future cost
+ bool f_scopy = false;           ///< whether the state is copied
+ bool f_source = false;          ///< whether the state comes from a source
+ double f_gpen = 0;              ///< the penalty of the goal, 0 if hard
 
  int f_structure;  ///< the structure_type
  Index f_horizon;  ///< the horizon T of kTimeExpanded
@@ -877,6 +940,23 @@ class PlanningBlock : public Block
 
  /// the PolyhedralFunctionBlock of the future cost, if any
  PolyhedralFunctionBlock * f_PFB = nullptr;
+
+ /// the PlanningBlock of the stage, with the copy of the state
+ PlanningBlock * f_inner = nullptr;
+
+ /// the rows z_{v,d} = 0 of the copy of the state
+ std::vector< FRowConstraint > * v_scrow = nullptr;
+
+ /// the index of the first arc out of the source of each factor, if the
+ /// state comes from a source
+ std::vector< Index > v_src;
+
+ /// the cost of the arc into the sink from node n of factor i
+ [[nodiscard]] double goal_cost( Index i , Index n ) const;
+
+ /// whether the structure has been built
+ [[nodiscard]] bool is_built( void ) const
+  { return( ( ! v_flow.empty() ) || f_inner ); }
 
  /// the design Variable z_o of f_YB, if there are design costs
  std::vector< ColVariable > * v_Z = nullptr;

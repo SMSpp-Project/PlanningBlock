@@ -408,6 +408,13 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
   af.getValues( & fc );
   f_future = ( fc != 0 );
   }
+ if( auto ac = group.getAtt( "StateCopy" ) ; ! ac.isNull() ) {
+  int sc = 0;
+  ac.getValues( & sc );
+  f_scopy = ( sc != 0 );
+  }
+ if( auto ag = group.getAtt( "GoalPenalty" ) ; ! ag.isNull() )
+  ag.getValues( & f_gpen );
 
  // the structure, if the PlanningBlock that was saved had one
  if( auto as = group.getAtt( "Structure" ) ; ! as.isNull() ) {
@@ -467,7 +474,7 @@ void PlanningBlock::set_structure( Configuration * strc )
  const double bound = ( ! timed ) && ( val > 0 ) ? val : 0;
 
  if( ( st == f_structure ) && ( T == f_horizon ) && ( bound == f_bound ) &&
-     ( ( st == kNoStructure ) || ( ! v_flow.empty() ) ) )
+     ( ( st == kNoStructure ) || is_built() ) )
   return;  // the structure is the one asked for
 
  if( AR & HasVar )
@@ -505,7 +512,7 @@ void PlanningBlock::set_variable_groups(
 
  rebuild_if( kGroups , _prfx );
  v_groups_set = std::move( groups );
- if( ( f_structure == kGroups ) && v_flow.empty() )
+ if( ( f_structure == kGroups ) && ! is_built() )
   build_structure();
 
  }  // end( PlanningBlock::set_variable_groups )
@@ -526,7 +533,7 @@ void PlanningBlock::set_design_costs( std::vector< double > && costs )
   throw( std::logic_error( _prfx + "the abstract representation has been "
 			   "generated already, hence the structure can no "
 			   "longer be changed" ) );
- const bool built = ! v_flow.empty();
+ const bool built = is_built();
  if( built )
   clear_structure();
  v_DCost = std::move( costs );
@@ -547,7 +554,7 @@ void PlanningBlock::set_future_cost( bool fc )
   throw( std::logic_error( _prfx + "the abstract representation has been "
 			   "generated already, hence the structure can no "
 			   "longer be changed" ) );
- const bool built = ! v_flow.empty();
+ const bool built = is_built();
  if( built )
   clear_structure();
  f_future = fc;
@@ -555,6 +562,73 @@ void PlanningBlock::set_future_cost( bool fc )
   build_structure();
 
  }  // end( PlanningBlock::set_future_cost )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_state_copy( bool sc )
+{
+ static const std::string _prfx = "PlanningBlock::set_state_copy: ";
+
+ if( sc == f_scopy )
+  return;
+ if( ( f_structure != kNoStructure ) && ( AR & HasVar ) )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated already, hence the structure can no "
+			   "longer be changed" ) );
+ const bool built = is_built();
+ if( built )
+  clear_structure();
+ f_scopy = sc;
+ if( built )
+  build_structure();
+
+ }  // end( PlanningBlock::set_state_copy )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_goal_penalty( double p )
+{
+ static const std::string _prfx = "PlanningBlock::set_goal_penalty: ";
+
+ if( ! ( p >= 0 ) || ( p == Inf< double >() ) )
+  throw( std::invalid_argument( _prfx + "the penalty is finite and >= 0" ) );
+ if( p == f_gpen )
+  return;
+ if( ( f_structure != kNoStructure ) && ( AR & HasVar ) )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated already, hence the structure can no "
+			   "longer be changed" ) );
+ const bool built = is_built();
+ if( built )
+  clear_structure();
+ f_gpen = p;
+ if( built )
+  build_structure();
+
+ }  // end( PlanningBlock::set_goal_penalty )
+
+/*--------------------------------------------------------------------------*/
+
+double PlanningBlock::goal_cost( Index i , Index n ) const
+{
+ if( agrees_with_goal( i , n ) )
+  return( 0 );
+ return( f_gpen > 0 ? f_gpen : Inf< double >() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+FRowConstraint * PlanningBlock::get_state_row( Index v , Index d ) const
+{
+ if( ! v_scrow )
+  return( get_flow( v )->i2p_e( d ) );
+ if( d + 1 >= v_Domain.at( v ) )  // the last value: implied
+  return( nullptr );
+ Index k = d;
+ for( Index w = 0 ; w < v ; ++w )
+  k += v_Domain[ w ] - 1;
+ return( & v_scrow->at( k ) );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -582,7 +656,7 @@ void PlanningBlock::set_star_center( std::vector< Index > && center )
 
  rebuild_if( kStar , _prfx );
  v_center_set = std::move( center );
- if( ( f_structure == kStar ) && v_flow.empty() )
+ if( ( f_structure == kStar ) && ! is_built() )
   build_structure();
 
  }  // end( PlanningBlock::set_star_center )
@@ -594,7 +668,7 @@ void PlanningBlock::generate_abstract_variables( Configuration * stvv )
  if( AR & HasVar )  // the Variable are there already
   return;           // nothing to do
 
- if( ( f_structure != kNoStructure ) && v_flow.empty() )
+ if( ( f_structure != kNoStructure ) && ! is_built() )
   build_structure();
 
  // the continuous relaxation, if the Configuration asks for it
@@ -610,6 +684,17 @@ void PlanningBlock::generate_abstract_variables( Configuration * stvv )
    z.set_type( ColVariable::kPosUnitary , eNoMod );
 
  Block::generate_abstract_variables();  // these of the sub-Block
+
+ // in a stage of SDDP solved as an integer program, the state is binary:
+ // the flows into the sink, and those out of the source, which would else
+ // be free to mix states whenever the operators allow it
+ if( f_future && ( ! f_inner ) && ( ! ( c && ( c->value() == 1 ) ) ) )
+  for( Index v = 0 ; v < get_NVars() ; ++v )
+   for( Index d = 0 ; d < v_Domain[ v ] ; ++d ) {
+    get_end_state_var( v , d )->set_type( ColVariable::kBinary , eNoMod );
+    if( f_source )
+     get_source_var( v , d )->set_type( ColVariable::kBinary , eNoMod );
+    }
 
  AR |= HasVar;
 
@@ -628,6 +713,24 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
  Block::generate_abstract_constraints();  // these of the sub-Block
 
  if( f_structure == kNoStructure ) {
+  AR |= HasCns;
+  return;
+  }
+
+ // the copy of the state, z_{v,d} = 0 for all the values of v but the
+ // last, the sides being written by the BendersBFunction of the stage
+ if( f_inner ) {
+  v_scrow = & v_rstore.emplace_back( get_state_size() - get_NVars() );
+  Index k = 0;
+  for( Index v = 0 ; v < get_NVars() ; ++v )
+   for( Index d = 0 ; d + 1 < v_Domain[ v ] ; ++d , ++k ) {
+    LinearFunction::v_coeff_pair rc = { { get_source_var( v , d ) , 1.0 } };
+    ( *v_scrow )[ k ].set_both( 0 , eNoMod );
+    ( *v_scrow )[ k ].set_function( new LinearFunction( std::move( rc ) ) ,
+				    eNoMod );
+    }
+  add_static_constraint( *v_scrow , "Copy" );
+  v_rows.push_back( v_scrow );
   AR |= HasCns;
   return;
   }
@@ -781,6 +884,8 @@ void PlanningBlock::generate_objective( Configuration * objc )
 
 std::vector< double > PlanningBlock::get_counts( void ) const
 {
+ if( f_inner )
+  return( f_inner->get_counts() );
  if( v_x.empty() )
   throw( std::logic_error( "PlanningBlock::get_counts: no structure or no "
 			   "Variable" ) );
@@ -797,6 +902,8 @@ std::vector< double > PlanningBlock::get_counts( void ) const
 
 std::vector< Block::Index > PlanningBlock::get_plan( void ) const
 {
+ if( f_inner )
+  return( f_inner->get_plan() );
  if( ( ! is_timed() ) || v_x.empty() )
   throw( std::logic_error( "PlanningBlock::get_plan: the structure is not "
 			   "over a horizon or there are no Variable" ) );
@@ -849,6 +956,10 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
 {
  static const std::string _prfx = "PlanningBlock::set_plan_solution: ";
 
+ if( f_inner ) {
+  f_inner->set_plan_solution( plan );
+  return;
+  }
  if( v_x.empty() )
   throw( std::logic_error( _prfx + "no structure or no Variable" ) );
  if( ! is_plan( plan ) )
@@ -908,6 +1019,10 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
  // the arcs into the sinks, from the final states
  for( Index i = 0 ; i < nf ; ++i )
   f[ i ][ v_sink[ i ] + node_of( i , s ) ] = 1;
+
+ // the arcs out of the sources, to the initial state
+ for( Index i = 0 ; i < v_src.size() ; ++i )
+  f[ i ][ v_src[ i ] + node_of( i , v_Init ) ] = 1;
 
  for( Index i = 0 ; i < y.size() ; ++i )
   v_x[ i ]->set_value( y[ i ] );
@@ -1084,6 +1199,8 @@ void PlanningBlock::set_dcosts( MF_dbl_sp NDCost , Subset && nms ,
 				const Range * rng ,
 				ModParam issueMod , ModParam issueAMod )
 {
+ if( f_inner )  // the PlanningBlock of the stage changes as well
+  f_inner->set_dcosts( NDCost , Subset( nms ) , rng , issueMod , issueAMod );
  static const std::string _prfx = "PlanningBlock::chg_design_costs: ";
 
  if( v_DCost.empty() )
@@ -1347,6 +1464,9 @@ void PlanningBlock::copy_into( PlanningBlock * pb ) const
  pb->v_Avail = v_Avail;
  pb->v_DCost = v_DCost;
  pb->f_future = f_future;
+ pb->f_scopy = f_scopy;
+ pb->f_source = f_source;
+ pb->f_gpen = f_gpen;
  pb->v_groups_set = v_groups_set;
  pb->v_center_set = v_center_set;
  pb->f_structure = f_structure;
@@ -1848,6 +1968,10 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
  // the future cost, if asked for
  if( f_future )
   group.putAtt( "FutureCost" , netCDF::NcInt() , 1 );
+ if( f_scopy )
+  group.putAtt( "StateCopy" , netCDF::NcInt() , 1 );
+ if( f_gpen > 0 )
+  group.putAtt( "GoalPenalty" , netCDF::NcDouble() , f_gpen );
 
  // the structure, if any: its type and its number (the horizon, or the
  // bound on the optimal cost)
@@ -1948,6 +2072,9 @@ void PlanningBlock::clear_structure( void )
  v_Y = nullptr;
  v_Z = nullptr;
  f_PFB = nullptr;
+ f_inner = nullptr;
+ v_scrow = nullptr;
+ v_src.clear();
  v_UB = nullptr;
  v_step = nullptr;
 
@@ -1988,6 +2115,9 @@ void PlanningBlock::guts_of_destructor( void )
  v_groups_set.clear();
  v_DCost.clear();
  f_future = false;
+ f_scopy = false;
+ f_source = false;
+ f_gpen = 0;
  v_center_set.clear();
 
  }  // end( PlanningBlock::guts_of_destructor )
@@ -2175,6 +2305,8 @@ void PlanningBlock::set_init( MF_int_sp NInit , Subset && nms ,
 			      const Range * rng ,
 			      ModParam issueMod , ModParam issueAMod )
 {
+ if( f_inner )  // the PlanningBlock of the stage changes as well
+  f_inner->set_init( NInit , Subset( nms ) , rng , issueMod , issueAMod );
  static const std::string _prfx = "PlanningBlock::chg_init: ";
 
  if( NInit.size() < nms.size() )
@@ -2204,8 +2336,9 @@ void PlanningBlock::set_init( MF_int_sp NInit , Subset && nms ,
    auto s = v_Init;
    v_Init[ v ] = val[ k ];
    // in the graph of each factor of v, the unit of supply moves from the
-   // node of the old initial state to that of the new one (at step 0)
-   for( Index i = 0 ; i < v_flow.size() ; ++i )
+   // node of the old initial state to that of the new one (at step 0),
+   // unless the state comes from a source
+   for( Index i = 0 ; ( ! f_source ) && ( i < v_flow.size() ) ; ++i )
     if( in_factor( i , v ) ) {
      const std::vector< double > dfct = { 0 , -1 };
      v_flow[ i ]->chg_dfcts( dfct , Subset{ node_of( i , s ) ,
@@ -2224,6 +2357,8 @@ void PlanningBlock::set_goal( MF_int_sp NGoal , Subset && nms ,
 			      const Range * rng ,
 			      ModParam issueMod , ModParam issueAMod )
 {
+ if( f_inner )  // the PlanningBlock of the stage changes as well
+  f_inner->set_goal( NGoal , Subset( nms ) , rng , issueMod , issueAMod );
  static const std::string _prfx = "PlanningBlock::chg_goal: ";
 
  if( NGoal.size() < nms.size() )
@@ -2264,10 +2399,22 @@ void PlanningBlock::set_goal( MF_int_sp NGoal , Subset && nms ,
    }
 
   // in the graph of each factor of a changed variable, the arcs into the
-  // sink from the nodes that agree with the goal are open, the others closed
+  // sink from the nodes that agree with the goal are open, the others closed,
+  // or with a soft goal they cost 0 and the penalty
   for( Index i = 0 ; i < v_flow.size() ; ++i )
    if( std::any_of( chg.begin() , chg.end() , [ & ]( Index v ) {
 	             return( in_factor( i , v ) ); } ) ) {
+    if( f_gpen > 0 ) {
+     Subset arcs( factor_size( i ) );
+     std::vector< double > cst( factor_size( i ) );
+     for( Index n = 0 ; n < factor_size( i ) ; ++n ) {
+      arcs[ n ] = v_sink[ i ] + n;
+      cst[ n ] = goal_cost( i , n );
+      }
+     v_flow[ i ]->chg_costs( cst , std::move( arcs ) , true , issueMod ,
+			     issueAMod );
+     continue;
+     }
     Subset opn , cls;
     for( Index n = 0 ; n < factor_size( i ) ; ++n )
      ( agrees_with_goal( i , n ) ? opn : cls ).push_back( v_sink[ i ] + n );
@@ -2288,6 +2435,8 @@ void PlanningBlock::set_costs( MF_dbl_sp NCost , Subset && nms ,
 			       const Range * rng ,
 			       ModParam issueMod , ModParam issueAMod )
 {
+ if( f_inner )  // the PlanningBlock of the stage changes as well
+  f_inner->set_costs( NCost , Subset( nms ) , rng , issueMod , issueAMod );
  static const std::string _prfx = "PlanningBlock::chg_costs: ";
 
  if( NCost.size() < nms.size() )
@@ -2359,6 +2508,9 @@ void PlanningBlock::set_available( Subset && ops , bool avail ,
 				   const Range * rng ,
 				   ModParam issueMod , ModParam issueAMod )
 {
+ if( f_inner )  // the PlanningBlock of the stage changes as well
+  f_inner->set_available( Subset( ops ) , avail , rng , issueMod ,
+			  issueAMod );
  check_ops( ops , avail ? "PlanningBlock::open_ops: "
 	                : "PlanningBlock::close_ops: " );
 
@@ -2497,6 +2649,41 @@ void PlanningBlock::build_structure( void )
  const bool timed = is_timed();
  const Index T = timed ? f_horizon : 1;
 
+ // what kStar does not have, checked before anything is built
+ if( f_structure == kStar ) {
+  if( ! v_DCost.empty() )
+   throw( std::invalid_argument( _prfx + "kStar has no design Variable" ) );
+  if( f_future )
+   throw( std::invalid_argument( _prfx + "kStar has no future cost" ) );
+  }
+
+ // the copy of the state: the only sub-Block is the PlanningBlock of the
+ // stage, whose state comes from a source, the rows of the copy being
+ // generated with the abstract constraints
+ if( f_scopy ) {
+  if( ( f_structure != kTimeExpanded ) || ( ! f_future ) )
+   throw( std::invalid_argument( _prfx + "the copy of the state needs "
+				 "kTimeExpanded with the future cost" ) );
+  f_inner = new PlanningBlock( this );
+  auto ops = v_Ops;
+  f_inner->load( std::vector< Index >( v_Domain ) ,
+		 std::vector< Index >( v_Init ) ,
+		 std::vector< Prevail >( v_Goal ) , std::move( ops ) );
+  f_inner->v_Avail = v_Avail;
+  f_inner->v_DCost = v_DCost;
+  f_inner->f_future = true;
+  f_inner->f_source = true;
+  f_inner->f_gpen = f_gpen;
+  f_inner->f_structure = f_structure;
+  f_inner->f_horizon = f_horizon;
+  f_inner->build_structure();
+  add_nested_Block( f_inner );
+  f_robj.set_function( new LinearFunction() , eNoMod );
+  f_robj.set_sense( Objective::eMin , eNoMod );
+  set_objective( & f_robj , eNoMod );
+  return;
+  }
+
  // the factors: the groups with kGroups, single variables otherwise
  v_fvars.clear();
  if( f_structure == kGroups )
@@ -2521,6 +2708,8 @@ void PlanningBlock::build_structure( void )
  v_arcs.assign( no , {} );
  v_le.assign( no , {} );
  v_sink.assign( nf , 0 );
+ if( f_source )
+  v_src.assign( nf , 0 );
  if( timed ) {
   v_step_arcs.assign( nf , 0 );
   v_keep.assign( nf , {} );
@@ -2533,10 +2722,6 @@ void PlanningBlock::build_structure( void )
  v_xpos.assign( no , {} );
 
  if( f_structure == kStar ) {
-  if( ! v_DCost.empty() )
-   throw( std::invalid_argument( _prfx + "kStar has no design Variable" ) );
-  if( f_future )
-   throw( std::invalid_argument( _prfx + "kStar has no future cost" ) );
   build_star();
   }
  else {
@@ -2857,7 +3042,7 @@ MCFBlock * PlanningBlock::build_group_flow( Index i )
   Sn.push_back( n + 1 );
   En.push_back( tau + 1 );
   U.push_back( Inf< double >() );
-  C.push_back( agrees_with_goal( i , n ) ? 0 : Inf< double >() );
+  C.push_back( goal_cost( i , n ) );
   }
 
  MCFBlock::Vec_FNumber B( N + 1 , 0 );
@@ -2928,15 +3113,27 @@ MCFBlock * PlanningBlock::build_time_flow( Index i )
   Sn.push_back( node( d , T ) );
   En.push_back( tau + 1 );
   U.push_back( 1 );
-  C.push_back( agrees_with_goal( i , d ) ? 0 : Inf< double >() );
+  C.push_back( goal_cost( i , d ) );
   }
 
- MCFBlock::Vec_FNumber B( tau + 1 , 0 );
- B[ node( v_Init[ v ] , 0 ) - 1 ] = -1;
+ // the state from a source, the node after the sink, by an arc to each
+ // value at step 0
+ if( f_source ) {
+  v_src[ i ] = Sn.size();
+  for( Index d = 0 ; d < D ; ++d ) {
+   Sn.push_back( tau + 2 );
+   En.push_back( node( d , 0 ) );
+   U.push_back( 1 );
+   C.push_back( 0 );
+   }
+  }
+
+ MCFBlock::Vec_FNumber B( f_source ? tau + 2 : tau + 1 , 0 );
+ B[ f_source ? tau + 1 : node( v_Init[ v ] , 0 ) - 1 ] = -1;
  B[ tau ] = 1;
 
  auto mcf = new MCFBlock( this );
- mcf->load( tau + 1 , Sn.size() , En , Sn , U , C , B );
+ mcf->load( B.size() , Sn.size() , En , Sn , U , C , B );
  return( mcf );
 
  }  // end( PlanningBlock::build_time_flow )

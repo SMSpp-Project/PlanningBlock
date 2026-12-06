@@ -617,6 +617,69 @@ void test_future_cost( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the copy of the state of a stage, on gripper.sas over 8 steps
+
+void test_state_copy( void )
+{
+ const std::vector< Index > plan = { 2 , 0 , 7 , 1 , 4 , 0 , 9 };
+ PlanningBlock p;
+ load( p , "gripper.sas" );
+ p.set_future_cost();
+ p.set_state_copy();
+ SimpleConfiguration< std::pair< int , double > > sc(
+				     { PlanningBlock::kTimeExpanded , 8 } );
+ p.set_structure( & sc );
+ p.generate_abstract_variables();
+ p.generate_abstract_constraints();
+ p.generate_objective();
+
+ const std::string sn = "gripper.sas, copy of the state: ";
+ const auto in = p.get_stage_Block();
+ check( ( p.get_number_nested_Blocks() == 1 ) && in &&
+	( in->get_number_nested_Blocks() == p.get_NVars() + 2 ) &&
+	( p.get_future_cost_Block() == in->get_future_cost_Block() ) ,
+	sn + "the PlanningBlock of the stage" );
+
+ // the rows of the copy, whose sides are the initial state, and the plan
+ Index n = 0;
+ bool rows = true;
+ for( Index v = 0 ; v < p.get_NVars() ; ++v )
+  for( Index d = 0 ; d + 1 < p.get_Domain( v ) ; ++d , ++n ) {
+   const auto r = p.get_state_row( v , d );
+   const auto & f = static_cast< LinearFunction & >( *r->get_function() );
+   rows = rows && ( f.get_num_active_var() == 1 ) &&
+	  ( f.get_active_var( 0 ) == p.get_source_var( v , d ) );
+   r->set_both( d == p.get_Init()[ v ] ? 1 : 0 );
+   }
+ check( rows && ( n == p.get_state_size() - p.get_NVars() ) &&
+	( ! p.get_state_row( 0 , p.get_Domain( 0 ) - 1 ) ) &&
+	( p.get_number_static_constraints() == 1 ) , sn + "the rows" );
+ p.set_plan_solution( plan );
+ check( p.is_feasible( true ) , sn + "the plan" );
+
+ // a change of the costs goes to the stage
+ const std::vector< double > c = { 5 };
+ p.chg_costs( c , Block::Range( 3 , 4 ) );
+ check( in->get_Op( 3 ).f_cost == 5 , sn + "a change of the costs" );
+
+ // saved and read back
+ const auto file = std::filesystem::temp_directory_path() / "pbsc.nc4";
+ {
+  netCDF::NcFile f( file.string() , netCDF::NcFile::replace );
+  auto g = f.addGroup( "Block_0" );
+  p.serialize( g );
+  }
+ {
+  netCDF::NcFile f( file.string() , netCDF::NcFile::read );
+  PlanningBlock r;
+  r.deserialize( f.getGroup( "Block_0" ) );
+  check( r.has_state_copy() && r.get_stage_Block() &&
+	 ( r.get_stage_Block()->get_Op( 3 ).f_cost == 5 ) , sn + "in netCDF" );
+  }
+ std::filesystem::remove( file );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 }  // end( namespace )
 
@@ -652,6 +715,7 @@ int main( int argc , char ** argv )
   test_infrastructure();
   test_design();
   test_future_cost();
+  test_state_copy();
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );
