@@ -348,6 +348,17 @@ void test_infrastructure( void )
   std::vector< int > a( 2 );
   ( *avl )( & p , a , Block::Subset{ 5 , 6 } , false );
   check( ( a[ 0 ] == 0 ) && ( a[ 1 ] == 1 ) , "close_ops by its name" );
+  auto chv = Block::get_method< Block::FunctionType< Block::MF_int_sp ,
+						     Block::Range > >(
+					      "PlanningBlock::chg_available" );
+  check( chv , "chg_available in the methods factory" );
+  if( chv ) {
+   ( *chv )( & p , std::vector< int >{ 1 , 0 } , Block::Range( 5 , 7 ) ,
+	     eNoBlck , eNoBlck );
+   ( *avl )( & p , a , Block::Subset{ 5 , 6 } , false );
+   check( ( a[ 0 ] == 1 ) && ( a[ 1 ] == 0 ) , "chg_available by its name" );
+   p.chg_available( std::vector< int >{ 1 } , Block::Subset{ 6 } );
+   }
   p.chg_costs( std::vector< double >{ 1 , 1 } , Block::Range( 0 , 2 ) );
   p.open_ops( Block::Range( 5 , 6 ) );
   }
@@ -414,6 +425,15 @@ void test_infrastructure( void )
  p.map_back_solution( cp );
  check( ( p.get_plan() == plan ) && p.is_feasible( true ) ,
 	"the solution of the copy mapped back" );
+
+ // the Solution of the whole tree, read and written back
+ {
+  auto sol = p.get_Solution( nullptr , false );
+  p.get_x( plan[ 0 ] , 0 ).set_value( 0 );
+  sol->write( & p );
+  check( p.get_plan() == plan , "the Solution written back" );
+  delete sol;
+  }
 
  p.close_ops( Block::Subset{ 9 } , false , eNoMod , eNoMod );
  const auto close = std::make_shared< PlanningBlockSbstMod >( & p ,

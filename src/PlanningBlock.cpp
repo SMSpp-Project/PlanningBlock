@@ -20,6 +20,12 @@
 
 #include "LinearFunction.h"
 
+#include "ColVariableSolution.h"
+
+#include "RowConstraintSolution.h"
+
+#include "ColRowSolution.h"
+
 #include <algorithm>
 
 #include <array>
@@ -836,6 +842,27 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
  }  // end( PlanningBlock::set_plan_solution )
 
 /*--------------------------------------------------------------------------*/
+
+Solution * PlanningBlock::get_Solution( Configuration * solc , bool emptys )
+{
+ auto c = dynamic_cast< SimpleConfiguration< int > * >( solc );
+ if( ( ! c ) && f_BlockConfig )
+  c = dynamic_cast< SimpleConfiguration< int > * >(
+				      f_BlockConfig->f_solution_Configuration );
+
+ Solution * sol;
+ switch( c ? c->value() : 0 ) {
+  case( 1 ): sol = new RowConstraintSolution; break;
+  case( 2 ): sol = new ColRowSolution; break;
+  default:   sol = new ColVariableSolution;
+  }
+ if( ! emptys )
+  sol->read( this );
+ return( sol );
+
+ }  // end( PlanningBlock::get_Solution )
+
+/*--------------------------------------------------------------------------*/
 /*------------------ METHODS FOR CHANGING THE DATA -------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -941,6 +968,47 @@ void PlanningBlock::close_ops( Subset && nms , bool , ModParam issueMod ,
 {
  set_available( std::move( nms ) , false , nullptr , issueMod , issueAMod );
  }
+
+void PlanningBlock::chg_available( MF_int_sp NAvail , Range rng ,
+				   ModParam issueMod , ModParam issueAMod )
+{
+ rng.second = std::min( rng.second , get_NOps() );
+ if( rng.second <= rng.first )
+  return;
+ Subset nms( rng.second - rng.first );
+ std::iota( nms.begin() , nms.end() , rng.first );
+ chg_available( NAvail , std::move( nms ) , true , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_available( MF_int_sp NAvail , Subset && nms , bool ,
+				   ModParam issueMod , ModParam issueAMod )
+{
+ static const std::string _prfx = "PlanningBlock::chg_available: ";
+
+ if( NAvail.size() < nms.size() )
+  throw( std::invalid_argument( _prfx + "the span is shorter than the "
+				"operators" ) );
+ check_ops( nms , _prfx );
+
+ // the operators to enable and those to disable, all checked first
+ Subset opn , cls;
+ for( Index h = 0 ; h < nms.size() ; ++h )
+  if( NAvail[ h ] == 1 )
+   opn.push_back( nms[ h ] );
+  else
+   if( NAvail[ h ] == 0 )
+    cls.push_back( nms[ h ] );
+   else
+    throw( std::invalid_argument( _prfx + "the availability of operator " +
+				  std::to_string( nms[ h ] ) +
+				  " is neither 0 nor 1" ) );
+
+ set_available( std::move( opn ) , true , nullptr , issueMod , issueAMod );
+ set_available( std::move( cls ) , false , nullptr , issueMod , issueAMod );
+
+ }  // end( PlanningBlock::chg_available )
 
 /*--------------------------------------------------------------------------*/
 /*------------------- METHODS FOR READING THE DATA BACK --------------------*/
@@ -1338,6 +1406,11 @@ void PlanningBlock::static_initialization( void )
 				& PB::close_ops );
  register_method< PB , Subset && , bool >( "PlanningBlock::close_ops" ,
 					   & PB::close_ops );
+ register_method< PB , MF_int_sp , Range >( "PlanningBlock::chg_available" ,
+					    & PB::chg_available );
+ register_method< PB , MF_int_sp , Subset && , bool >(
+					   "PlanningBlock::chg_available" ,
+					   & PB::chg_available );
 
  register_method< PB , MF_int_msp , Range >( "PlanningBlock::get_init" ,
 					     & PB::get_init );
@@ -1627,6 +1700,7 @@ void PlanningBlock::clear_structure( void )
   Constraint::clear( *rows );
  f_Yobj.clear();
  f_robj.clear();
+ f_cobj.clear();
  for( auto & obj : v_lobj )
   obj.clear();
  reset_static_constraints();
@@ -1638,6 +1712,7 @@ void PlanningBlock::clear_structure( void )
  f_center = nullptr;
  f_Yobj.set_function( nullptr , eNoMod );
  f_robj.set_function( nullptr , eNoMod );
+ f_cobj.set_function( nullptr , eNoMod );
 
  // what the AbstractBlock were given, which they do not delete
  v_xstore.clear();
@@ -2282,6 +2357,13 @@ void PlanningBlock::build_structure( void )
   f_YB->set_objective( & f_Yobj , eNoMod );
 
   add_nested_Block( f_YB );
+
+  // an empty Objective of this Block, which LagrangianDualSolver accepts in
+  // the father it decomposes, and a LagBFunction wants in its inner Block,
+  // as that of a scenario of a TwoStageStochasticBlock is
+  f_robj.set_function( new LinearFunction() , eNoMod );
+  f_robj.set_sense( Objective::eMin , eNoMod );
+  set_objective( & f_robj , eNoMod );
   }
 
  // the Variable of the disabled operators are fixed to 0
@@ -2332,10 +2414,14 @@ void PlanningBlock::build_star( void )
    v_owner[ o ] = lf;
   }
 
- // the center: its flows in one AbstractBlock, the master with this Block
+ // the center: its flows in one AbstractBlock, the master with this Block,
+ // with an empty Objective, which a LagBFunction wants in every Block
  f_center = new AbstractBlock( this );
  for( auto v : v_center )
   f_center->add_nested_Block( v_flow[ v ] );
+ f_cobj.set_function( new LinearFunction() , eNoMod );
+ f_cobj.set_sense( Objective::eMin , eNoMod );
+ f_center->set_objective( & f_cobj , eNoMod );
  add_nested_Block( f_center );
 
  // the Variable of this Block: the x of the operators of the master, and

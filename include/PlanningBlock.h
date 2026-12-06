@@ -81,7 +81,9 @@ namespace SMSpp_di_unipi_it
  * Which tree of sub-Block the PlanningBlock has, if any, is chosen by
  * set_structure() [see structure_type]. All the trees but that of kStar
  * have the shape that LagrangianDualSolver requires: the father has no
- * Variable and no Objective, and its Constraint, all linear, are the rows
+ * Variable and an empty Objective (which a LagBFunction wants in its inner
+ * Block, e.g., in a scenario of a TwoStageStochasticBlock), and its
+ * Constraint, all linear, are the rows
  * linking the sub-Block; that of kStar has the shape that
  * BendersDecompositionSolver requires. In all of them the domain transition
  * graph of \f$ v \f$ has the nodes \f$ D_v \f$ and a sink \f$ \tau_v \f$;
@@ -346,8 +348,9 @@ class PlanningBlock : public Block
 
 /*--------------------------------------------------------------------------*/
  /// generates the Objective of the sub-Block
- /** The PlanningBlock has no Objective of its own, the costs of the
-  * operators being in the one of the AbstractBlock. */
+ /** The Objective of the PlanningBlock is empty, the costs of the operators
+  * being in that of the AbstractBlock, but with kStar, where it holds the
+  * costs of the operators of the master. */
 
  void generate_objective( Configuration * objc = nullptr ) override;
 
@@ -474,6 +477,18 @@ class PlanningBlock : public Block
 
  void set_plan_solution( const std::vector< Index > & plan );
 
+ /// returns a Solution of the whole tree of sub-Block
+ /** Returns, as AbstractBlock does, a ColVariableSolution of the values of
+  * the Variable of the PlanningBlock and of its sub-Block, or with a
+  * SimpleConfiguration< int > \p solc (or the f_solution_Configuration of
+  * the BlockConfig) of value 1 a RowConstraintSolution of the duals of the
+  * rows, and of value 2 a ColRowSolution of both; it has read() them
+  * unless \p emptys is true. A LagBFunction asks for it of its inner
+  * Block. */
+
+ Solution * get_Solution( Configuration * solc = nullptr ,
+			  bool emptys = true ) override;
+
 /*--------------------------------------------------------------------------*/
 /*------------------ METHODS FOR CHANGING THE DATA -------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -563,6 +578,21 @@ class PlanningBlock : public Block
  /// disables the operators in \p nms
  void close_ops( Subset && nms , bool ordered = false ,
 		 ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
+
+ /// sets the availability of the operators in \p rng
+ /** Operator o is enabled if NAvail[ o - rng.first ] is 1 and disabled if
+  * it is 0 [see open_ops() and close_ops()], any other value throwing: this
+  * is the setter of the availability with data, which a scenario can apply
+  * through the methods factory, the mirror of get_available(). */
+
+ void chg_available( MF_int_sp NAvail , Range rng ,
+		     ModParam issueMod = eNoBlck ,
+		     ModParam issueAMod = eNoBlck );
+
+ /// sets the availability of the operators in \p nms
+ void chg_available( MF_int_sp NAvail , Subset && nms , bool ordered = false ,
+		     ModParam issueMod = eNoBlck ,
+		     ModParam issueAMod = eNoBlck );
 
 /** @} ---------------------------------------------------------------------*/
 /*------------------- METHODS FOR READING THE DATA BACK --------------------*/
@@ -787,7 +817,11 @@ class PlanningBlock : public Block
 
  Index f_nmaster = 0;  ///< the number of operators of the master of kStar
 
- FRealObjective f_robj;  ///< the Objective of kStar
+ /// the Objective of this Block: that of the master with kStar, empty
+ /// otherwise
+ FRealObjective f_robj;
+
+ FRealObjective f_cobj;  ///< the (empty) Objective of the center of kStar
 
  std::list< FRealObjective > v_lobj;  ///< the Objective of the leaves
 

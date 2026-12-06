@@ -71,6 +71,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods factory, applies a `PlanningBlockChange` and its undo and reads
   it back from netCDF, and maps a solution and some `Modification`s between
   a `PlanningBlock` and its copy
+- `chg_available()`, the setter of the availability of the operators with
+  its data (1 enabled, 0 disabled), registered in the methods factory, so
+  that a scenario can make operators fail
+- `PlanningBlock::get_Solution()`, a `ColVariableSolution` (or, by the
+  Configuration, a `RowConstraintSolution` or a `ColRowSolution`) of the
+  whole tree, and an empty `Objective` of the `PlanningBlock` and of the
+  center of `kStar`, which a `LagBFunction` wants of its inner `Block`: a
+  `PlanningBlock` can be the scenario of a `TwoStageStochasticBlock` whose
+  Lagrangian dual is solved
 - the netCDF format of `PlanningBlock` holds the groups of `kGroups` and the
   center of `kStar` when they have been given, so that a copy read back from
   netCDF, as that of each scenario of a `TwoStageStochasticBlock`, builds
