@@ -564,7 +564,7 @@ void PlanningBlock::generate_abstract_variables( Configuration * stvv )
  if( ( ! c ) && f_BlockConfig )
   c = dynamic_cast< SimpleConfiguration< int > * >(
                         f_BlockConfig->f_static_variables_Configuration );
- if( c && ( c->value() == 1 ) )
+ if( c && ( ( c->value() == 1 ) || ( c->value() == 2 ) ) )
   for( auto x : v_x )
    x->set_type( ColVariable::kNonNegative , eNoMod );
  if( c && ( c->value() == 1 ) && v_Z )

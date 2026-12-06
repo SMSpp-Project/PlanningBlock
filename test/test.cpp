@@ -530,6 +530,21 @@ void test_design( void )
   }
  std::filesystem::remove( file );
 
+ // with the static Variable configured to 2, the operators are continuous
+ // and the design Variable binary
+ {
+  PlanningBlock q;
+  load( q , "gripper.sas" );
+  q.set_design_costs( std::vector< double >( q.get_NOps() , 1 ) );
+  SC sc( { PlanningBlock::kStatic , 7 } );
+  q.set_structure( & sc );
+  SimpleConfiguration< int > two( 2 );
+  q.generate_abstract_variables( & two );
+  check( ( q.get_x( 0 ).get_type() == ColVariable::kNonNegative ) &&
+	 ( q.get_z( 0 ).get_type() == ColVariable::kBinary ) ,
+	 "the operators relaxed, the design binary" );
+  }
+
  bool thrown = false;
  try {
   SC sc( { PlanningBlock::kStar , 8 } );

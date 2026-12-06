@@ -71,6 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods factory, applies a `PlanningBlockChange` and its undo and reads
   it back from netCDF, and maps a solution and some `Modification`s between
   a `PlanningBlock` and its copy
+- with its static `Variable` configured to 2, the `Variable` of the
+  operators of a `PlanningBlock` are continuous and the design ones stay
+  binary, as in a network design problem with continuous flows
 - the netCDF format of `PlanningBlock` holds its structure (the attributes
   `Structure` and `StructureValue`), which a `PlanningBlock` read back
   builds unless its `BlockConfig` chooses another: the copies that a

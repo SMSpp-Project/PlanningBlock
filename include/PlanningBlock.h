@@ -366,8 +366,13 @@ class PlanningBlock : public Block
   * nullptr, the f_static_variables_Configuration of the BlockConfig) a
   * SimpleConfiguration< int > of value 1, the Variable of the operators are
   * continuous, the \f$ Y_o \f$ nonnegative and the \f$ x_{o,t} \f$ in
-  * \f$ [ 0 , 1 ] \f$, i.e., the problem is the continuous relaxation;
-  * otherwise they are integer and binary, respectively. */
+  * \f$ [ 0 , 1 ] \f$, and so are the design Variable \f$ z_o \f$, in
+  * \f$ [ 0 , 1 ] \f$, i.e., the problem is the continuous relaxation; of
+  * value 2, the Variable of the operators alone are continuous and the
+  * design ones stay binary, as in a network design problem whose flows are
+  * continuous (e.g., for the Benders decomposition of a stochastic design
+  * whose scenarios are linear programs); otherwise they are all integer or
+  * binary. */
 
  void generate_abstract_variables( Configuration * stvv = nullptr ) override;
 
