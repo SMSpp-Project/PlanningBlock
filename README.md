@@ -39,7 +39,9 @@ partitioning), with the states reached by a costlier prefix pruned.
 `FastDownwardSolver` runs the planner Fast Downward (or one built on it,
 such as Scorpion) as an external program on the task as it is, written by
 `write_sas()`, and reads back its plan; the planner is a dependency of run
-time only, which `tools/install_fast_downward.sh` builds under a prefix.
+time only, which `tools/install_fast_downward.sh` builds under a prefix
+(and `tools/install_fast_downward.ps1` on Windows), called by the
+installation scripts of the umbrella.
 
 
 ## Getting started

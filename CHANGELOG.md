@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intPRSTransp` 1, when a cheaper prefix has reached the same state; the
   unit test finds the optimal plans of both tasks by a depth-first
   branch-and-bound over it
+- `tools/install_fast_downward.sh` follows the contract of the installers of
+  the modules of SMS++: it accepts `--prefix`, `--version`, `--jobs`,
+  `--system` (which links `fast-downward.py` into `/usr/local/bin`),
+  `--env-file` and `--backend`, keeps the version of each planner in
+  `.smspp-version` (an installation marked by the former
+  `.installed-<ref>` is taken as it is) and sets the old one aside until
+  the new one is built, in place of removing it first; Fast Downward builds
+  its LP heuristics when `cplex_DIR` is in the environment; the new
+  `tools/install_fast_downward.ps1` builds Fast Downward on Windows, in
+  place of the code of `INSTALL.ps1` of the umbrella
 - `write_sas()` writes the task as it is (initial state, goal, costs times a
   scale, the enabled operators named by their indices) in the output.sas
   format of Fast Downward, and `FastDownwardSolver` runs on it the driver of
