@@ -183,7 +183,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `apply_op()` and `is_goal()` give the successors and the goals of a
   state, which `is_plan()` and `PlanningRelaxationSolver` now use too; the
   unit test finds the optimal plans of both tasks by A* and by HDA* on two
-  workers
+  workers; `cmake/PBeFS.cmake` fetches the headers of PBeFS (at
+  `PB_PBEFS_COMMIT`) and of ADS, as that of `BranchAndXSolver` does
 
 ### Changed
 

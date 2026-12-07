@@ -65,9 +65,8 @@ follows is about building the module yourself.
 - The headers of [PBeFS](https://github.com/dmeoli/PBeFS) and of
   [ADS](https://github.com/dmeoli/ADS), on which the searches of
   `PlanningSearchSolver` run: CMake downloads their sources, without
-  building them, at the commit of PBeFS that `SMSpp_PBEFS_COMMIT` of the
-  core gives [see `cmake/PBeFS.cmake` of SMS++] and at the commit of ADS
-  that PBeFS pins, unless `FETCHCONTENT_SOURCE_DIR_PBEFS` and
+  building them, at the commit of PBeFS that `PB_PBEFS_COMMIT` gives [see
+  `cmake/PBeFS.cmake`] and at the commit of ADS that PBeFS pins, unless `FETCHCONTENT_SOURCE_DIR_PBEFS` and
   `FETCHCONTENT_SOURCE_DIR_ADS` give their sources or installations; the
   makefiles find them at `PBeFS_ROOT` and `ADS_ROOT`.
 

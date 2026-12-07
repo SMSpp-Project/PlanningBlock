@@ -53,6 +53,12 @@ if (NOT hasParent)
     find_package(MCFBlock REQUIRED)
 endif ()
 
+# PBeFS, whose A* and HDA* PlanningSearchSolver runs, and ADS, on which its
+# parallel searches run: only their headers are used, so nothing of them is
+# linked, nor needed by whoever finds the module [see cmake/PBeFS.cmake]
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/PBeFS.cmake)
+pb_fetch_pbefs()
+
 # ----- Configuration header ------------------------------------------------ #
 # This will generate a *Config.h header in the build directory.
 configure_file(cmake/${modName}Config.h.in ${modName}Config.h)
@@ -110,14 +116,6 @@ target_sources(${modName} PRIVATE
 # This means that if a target finds this library in its build directory
 # will look into the BUILD_INTERFACE path for its headers, if it finds it
 # installed in the system will look into the INSTALL_INTERFACE path.
-# PBeFS, whose searches PlanningSearchSolver runs, and ADS, on which its
-# parallel searches run: only their headers are used, by the sources alone,
-# so nothing of them is linked, nor needed by whoever finds the module [see
-# cmake/PBeFS.cmake of SMS++]
-smspp_fetch_pbefs()
-target_include_directories(${modName} PRIVATE
-        ${pbefs_SOURCE_DIR}/include ${ads_SOURCE_DIR}/include)
-
 target_include_directories(
         ${modName} PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -131,6 +129,8 @@ target_include_directories(
 # on this library.
 target_link_libraries(${modName} PUBLIC ${modNamespace}::SMS++
                                          ${modNamespace}::MCFBlock)
+target_include_directories(${modName} SYSTEM PRIVATE
+        ${pbefs_SOURCE_DIR}/include ${ads_SOURCE_DIR}/include)
 
 # This alias is defined so that executables in this same project can use
 # the library with this notation.
