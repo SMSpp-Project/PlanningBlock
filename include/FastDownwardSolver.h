@@ -46,24 +46,28 @@ namespace SMSpp_di_unipi_it
  * compute() is called, in the output.sas format [see
  * PlanningBlock::write_sas()], runs on it the driver of Fast Downward
  *
- *     <strFDPython> <strFDDriver> --overall-time-limit <dblMaxTime>s
- *                   <strFDOptions> output.sas --search "<strFDSearch>"
+ *     <strFDPython> <strFDDriver> --plan-file <dir>/sas_plan
+ *                   --overall-time-limit <dblMaxTime>s <strFDOptions>
+ *                   <dir>/output.sas --search "<strFDSearch>"
  *
- * in a directory of its own, strFDDriver being fast-downward.py, found on
- * the PATH, by default (tools/install_fast_downward.sh installs it there),
- * and strFDPython, the interpreter, empty by default, the driver being run
- * by its first line (on Windows, say, it is python). It reads back the plan
- * that the planner writes (sas_plan), whose operators are named o<o> by the
- * index o of the PlanningBlock. The driver can be that of any planner
- * built on Fast Downward (e.g., Scorpion), and the search any of its
- * configurations: A* with LM-cut, astar(lmcut()), by default. Nothing is
- * linked to the planner, which only has to be installed.
+ * with the files in a directory <dir> of its own, given by their absolute
+ * paths (so that the command is the same on POSIX shells and on cmd.exe,
+ * which does not change drive by cd), strFDDriver being fast-downward.py,
+ * found on the PATH, by default (tools/install_fast_downward.sh installs
+ * it there), and strFDPython, the interpreter, empty by default, the driver
+ * being run by its first line (on Windows, say, it is python). It reads
+ * back the plan that the planner writes (sas_plan), whose operators are
+ * named o<o> by the index o of the PlanningBlock. The driver can be that
+ * of any planner built on Fast Downward (e.g., Scorpion), and the search
+ * any of its configurations: A* with LM-cut, astar(lmcut()), by default.
+ * Nothing is linked to the planner, which only has to be installed.
  *
- * The status comes from the exit code of the driver: kOK if a plan has been
- * found, with get_ub() its cost and, with intFDOptimal 1 (the default,
- * right for an admissible heuristic in A*), get_lb() the same; kInfeasible
- * if the search has proven that there is no plan; kStopTime if it has run
- * out of time; kError otherwise (memory, a wrong configuration, the driver
+ * The status comes from the messages that the search writes in its log,
+ * the same on any system: kOK if a plan has been found, with get_ub() its
+ * cost and, with intFDOptimal 1 (the default, right for an admissible
+ * heuristic in A*), get_lb() the same; kInfeasible if the search has
+ * proven that there is no plan; kStopTime if it has run out of time;
+ * kError otherwise (memory, a wrong configuration, the driver
  * not found). The costs written are those of the operators times
  * dblFDScale, which must give integers, and the values returned are divided
  * by it. get_var_solution() writes the plan into the Variable of the

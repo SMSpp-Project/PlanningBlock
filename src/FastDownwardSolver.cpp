@@ -47,16 +47,18 @@ SMSpp_insert_in_factory_cpp_0( FastDownwardSolver );
 
 namespace {
 
-/// a string between double quotes for the shell, the quotes inside escaped
+/// a string between double quotes for the shell (that of POSIX, and
+/// cmd.exe on Windows); the paths are given with / [see path_arg()], so
+/// that no \ needs escaping, which cmd.exe would not undo
 std::string quoted( const std::string & s )
 {
- std::string q = "\"";
- for( char c : s ) {
-  if( ( c == '"' ) || ( c == '\\' ) )
-   q += '\\';
-  q += c;
-  }
- return( q + "\"" );
+ return( "\"" + s + "\"" );
+ }
+
+/// a path between double quotes for the shell, with / as separator
+std::string path_arg( const fs::path & p )
+{
+ return( quoted( p.generic_string() ) );
  }
 
 /// true if the file holds the line
@@ -294,17 +296,20 @@ int FastDownwardSolver::compute( bool changedvars )
    f_pb->write_sas( out , f_scale );
    }
 
+  // no cd into the directory (cmd.exe does not change the drive by it):
+  // the task, the plan and the log are given by their absolute paths
   std::ostringstream cmd;
-  cmd << "cd " << quoted( dir.string() ) << " && ";
   if( ! f_python.empty() )
    cmd << f_python << " ";
-  cmd << quoted( f_driver );
+  cmd << path_arg( f_driver ) << " --plan-file "
+      << path_arg( dir / "sas_plan" );
   if( f_maxtime < Inf< double >() )
    cmd << " --overall-time-limit "
        << std::max( 1L , std::lround( std::ceil( f_maxtime ) ) ) << "s";
   if( ! f_options.empty() )
    cmd << " " << f_options;
-  cmd << " output.sas --search " << quoted( f_search ) << " > log.txt 2>&1";
+  cmd << " " << path_arg( dir / "output.sas" ) << " --search "
+      << quoted( f_search ) << " > " << path_arg( dir / "log.txt" ) << " 2>&1";
 
   std::system( cmd.str().c_str() );
   const auto log = dir / "log.txt";

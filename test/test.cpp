@@ -20,8 +20,9 @@
  * tasks, with and without the table of the states, and finds the optimal
  * plans, the PlanningBlock back at its initial state at the end. The task
  * written by write_sas() is read back the same; given the driver of Fast
- * Downward as its argument, the test also runs FastDownwardSolver on both
- * tasks, also after a change of the initial state, and checks its plans.
+ * Downward as its first argument (and, as the second, the interpreter
+ * that runs it), the test also runs FastDownwardSolver on both tasks, also
+ * after a change of the initial state, and checks its plans.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -831,11 +832,13 @@ void test_relaxation( const char * file , double opt , bool transp )
  std::filesystem::remove( f );
  }
 
-/// write_sas() read back by load(), and, with the driver of Fast Downward,
-/// the plans of FastDownwardSolver
+/// write_sas() read back by load(), and, with the driver of Fast Downward
+/// (and the interpreter that runs it, if given), the plans of
+/// FastDownwardSolver
 
 void test_fast_downward( const char * file , double opt ,
-			 const std::string & driver )
+			 const std::string & driver ,
+			 const std::string & python )
 {
  const std::string sn = std::string( file ) + ", FastDownwardSolver: ";
  PlanningBlock p;
@@ -870,6 +873,8 @@ void test_fast_downward( const char * file , double opt ,
  check( s , sn + "the Solver factory" );
  p.register_Solver( s );
  s->set_par( FastDownwardSolver::strFDDriver , std::string( driver ) );
+ if( ! python.empty() )
+  s->set_par( FastDownwardSolver::strFDPython , std::string( python ) );
  s->set_par( Solver::dblMaxTime , 60.0 );
  double cost;
  check( ( s->compute() == Solver::kOK ) &&
@@ -899,8 +904,10 @@ void test_fast_downward( const char * file , double opt ,
 
 int main( int argc , char ** argv )
 {
- // the driver of Fast Downward, if given, for the test of FastDownwardSolver
+ // the driver of Fast Downward, if given, for the test of FastDownwardSolver,
+ // and the interpreter that runs it
  const std::string driver = ( argc > 1 ) ? argv[ 1 ] : "";
+ const std::string python = ( argc > 2 ) ? argv[ 2 ] : "";
 
  // the Block factory has the class, i.e., the library is linked in whole
  auto block = Block::new_Block( "PlanningBlock" );
@@ -934,8 +941,8 @@ int main( int argc , char ** argv )
    test_relaxation( "gripper.sas" , 7 , transp );
    test_relaxation( "line.sas" , 3 , transp );
    }
-  test_fast_downward( "gripper.sas" , 7 , driver );
-  test_fast_downward( "line.sas" , 3 , driver );
+  test_fast_downward( "gripper.sas" , 7 , driver , python );
+  test_fast_downward( "line.sas" , 3 , driver , python );
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

@@ -182,3 +182,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - the unit test closes the netCDF file of the structure of a
   `PlanningBlock` before removing it, which Windows refuses while the file
   is open
+- `FastDownwardSolver` runs the driver with the absolute paths of the
+  task, of the plan (`--plan-file`) and of the log instead of changing
+  directory, which `cmd.exe` does not do across drives, and without
+  escaping the `\` of the paths of Windows; the unit test passes the
+  driver the Python interpreter that CMake finds
