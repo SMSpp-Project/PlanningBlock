@@ -75,12 +75,14 @@ namespace SMSpp_di_unipi_it
  * solution P of the relaxation in a state s, of value v_P, is feasible in
  * any other state s' and gives the bound
  *
- *     h_P( s' ) = v_P + \sum_i ( \pi_i( s' ) - \pi_i( s ) )
+ *     h_P( s' ) = v_P + \sum_i ( \pi_i( s ) - \pi_i( s' ) )
  *
  * where \pi_i( s ) is the potential of the node of s in the i-th MCFBlock
- * [see MCFBlock::get_pi()], i.e., a potential heuristic, computed by a
- * look-up per MCFBlock; the maximum of h_P over the dual solutions kept is
- * a bound as well. intPSSHeur chooses how the heuristic is computed: 0 (the
+ * [see MCFBlock::get_pi()], i.e., minus the dual of its flow conservation
+ * row, whose right-hand side is the deficit of the node [see
+ * RowConstraint for the sign of the duals]: this is a potential
+ * heuristic, computed by a look-up per MCFBlock, and the maximum of h_P
+ * over the dual solutions kept is a bound as well. intPSSHeur chooses how the heuristic is computed: 0 (the
  * default) by the inner Solver in every state; 1 by the inner Solver in the
  * states the search selects, ordering the others by the maximum of h_P
  * until then (the lazy A* of PBeFS), each solve adding its dual solution;

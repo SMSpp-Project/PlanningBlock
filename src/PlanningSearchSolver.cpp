@@ -73,7 +73,7 @@ struct Worker {
  };
 
 /// the dual solutions of the relaxation kept, shared by the workers: each
-/// gives the bound h_P( s ) = c_P + \sum_i \pi_i( s ) in every state s
+/// gives the bound h_P( s ) = c_P - \sum_i \pi_i( s ) in every state s
 /// [see the comments of PlanningSearchSolver]
 class Potentials {
  public:
@@ -109,7 +109,7 @@ class Potentials {
     p.pi[ i ].resize( pb.get_state_nodes( i ) );
     for( Index n = 0 ; n < p.pi[ i ].size() ; ++n )
      p.pi[ i ][ n ] = pb.get_flow( i )->get_pi( n );
-    p.c -= p.pi[ i ][ pb.get_state_node( i , s ) ];
+    p.c += p.pi[ i ][ pb.get_state_node( i , s ) ];
     }
    }
   catch( const std::logic_error & ) {
@@ -139,7 +139,7 @@ class Potentials {
  [[nodiscard]] double value( const Pot & p , const TaskState & s ) const {
   double h = p.c;
   for( Index i = 0 ; i < p.pi.size() ; ++i )
-   h += p.pi[ i ][ f_map->get_state_node( i , s ) ];
+   h -= p.pi[ i ][ f_map->get_state_node( i , s ) ];
   return( h );
   }
 
