@@ -962,6 +962,18 @@ class PlanningBlock : public Block
 
  void print( std::ostream & output , char vlvl = 0 ) const override;
 
+ /// writes the task as it is now in the output.sas format of Fast Downward
+ /** Writes the task, with its current initial state, goal and costs, in
+  * the format that load() reads (version 3, with the costs of the
+  * operators): the variables are named var<v> and their values v<v>=<d>,
+  * the operators o<o>, o being the index of the operator in this
+  * PlanningBlock, so that a plan found on the file is read back by the
+  * names; the disabled operators are left out. The costs are those of the
+  * operators times \p scale, which must give integers (the format has
+  * no others); throws std::invalid_argument otherwise. */
+
+ void write_sas( std::ostream & output , double scale = 1 ) const;
+
 /*--------------------------------------------------------------------------*/
 /*-------------------- PROTECTED PART OF THE CLASS -------------------------*/
 /*--------------------------------------------------------------------------*/

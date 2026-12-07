@@ -36,6 +36,10 @@ initial state of the `PlanningBlock`), and its bound is its cost plus that
 of an inner Solver of the `PlanningBlock` from that state, reoptimized from
 one state to the next (e.g., the linear program of the optimal cost
 partitioning), with the states reached by a costlier prefix pruned.
+`FastDownwardSolver` runs the planner Fast Downward (or one built on it,
+such as Scorpion) as an external program on the task as it is, written by
+`write_sas()`, and reads back its plan; the planner is a dependency of run
+time only, which `tools/install_fast_downward.sh` builds under a prefix.
 
 
 ## Getting started

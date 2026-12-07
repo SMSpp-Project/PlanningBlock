@@ -2218,6 +2218,56 @@ void PlanningBlock::print( std::ostream & output , char vlvl ) const
  }  // end( PlanningBlock::print )
 
 /*--------------------------------------------------------------------------*/
+
+void PlanningBlock::write_sas( std::ostream & output , double scale ) const
+{
+ static const std::string _prfx = "PlanningBlock::write_sas: ";
+
+ // the costs first, so that nothing is written if one is not integer
+ std::vector< long > cost( get_NOps() );
+ for( Index o = 0 ; o < get_NOps() ; ++o ) {
+  const double c = v_Ops[ o ].f_cost * scale;
+  if( std::abs( c - std::round( c ) ) >
+      1e-9 * std::max( 1.0 , std::abs( c ) ) )
+   throw( std::invalid_argument( _prfx + "the cost of operator " +
+				 std::to_string( o ) + " times the scale "
+				 "is not integer" ) );
+  cost[ o ] = std::lround( c );
+  }
+
+ output << "begin_version\n3\nend_version\nbegin_metric\n1\nend_metric\n"
+	<< get_NVars() << "\n";
+ for( Index v = 0 ; v < get_NVars() ; ++v ) {
+  output << "begin_variable\nvar" << v << "\n-1\n" << v_Domain[ v ] << "\n";
+  for( Index d = 0 ; d < v_Domain[ v ] ; ++d )
+   output << "Atom v" << v << "=" << d << "()\n";
+  output << "end_variable\n";
+  }
+ output << "0\nbegin_state\n";
+ for( auto s : v_Init )
+  output << s << "\n";
+ output << "end_state\nbegin_goal\n" << v_Goal.size() << "\n";
+ for( const auto & [ v , d ] : v_Goal )
+  output << v << " " << d << "\n";
+ output << "end_goal\n"
+	<< std::count( v_Avail.begin() , v_Avail.end() , true ) << "\n";
+ for( Index o = 0 ; o < get_NOps() ; ++o ) {
+  if( ! v_Avail[ o ] )
+   continue;
+  const auto & op = v_Ops[ o ];
+  output << "begin_operator\no" << o << "\n" << op.f_prevail.size() << "\n";
+  for( const auto & [ w , d ] : op.f_prevail )
+   output << w << " " << d << "\n";
+  output << op.f_effect.size() << "\n";
+  for( const auto & e : op.f_effect )
+   output << "0 " << e.f_var << " " << e.f_pre << " " << e.f_post << "\n";
+  output << cost[ o ] << "\nend_operator\n";
+  }
+ output << "0\n";
+
+ }  // end( PlanningBlock::write_sas )
+
+/*--------------------------------------------------------------------------*/
 /*-------------------------- PRIVATE METHODS -------------------------------*/
 /*--------------------------------------------------------------------------*/
 

@@ -27,6 +27,7 @@
 
 module;
 
+#include "FastDownwardSolver.h"
 #include "PlanningRelaxationSolver.h"
 
 /*--------------------------------------------------------------------------*/
@@ -38,6 +39,9 @@ export module smspp.planningblock;
 export import smspp.mcfblock;
 
 export namespace SMSpp_di_unipi_it {
+
+ // FastDownwardSolver.h
+ using SMSpp_di_unipi_it::FastDownwardSolver;
 
  // PlanningBlock.h
  using SMSpp_di_unipi_it::PlanningBlock;

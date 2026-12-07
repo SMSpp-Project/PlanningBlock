@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intPRSTransp` 1, when a cheaper prefix has reached the same state; the
   unit test finds the optimal plans of both tasks by a depth-first
   branch-and-bound over it
+- `write_sas()` writes the task as it is (initial state, goal, costs times a
+  scale, the enabled operators named by their indices) in the output.sas
+  format of Fast Downward, and `FastDownwardSolver` runs on it the driver of
+  Fast Downward or of a planner built on it (`strFDDriver`, `strFDPython`,
+  `strFDSearch`, `strFDOptions`, `dblMaxTime`), as an external program in a
+  directory of its own, and reads back the plan, the status coming from the
+  messages of the search; `tools/install_fast_downward.sh` builds Fast
+  Downward (and Scorpion with `--with-scorpion`) under a prefix, and the
+  unit test reads `write_sas()` back and, given the driver, which CMake
+  passes when it finds it, checks the plans of `FastDownwardSolver`
 - `PlanningBlock` reads a planning task from the file `output.sas` of Fast
   Downward and from netCDF, writes it to netCDF, tells whether a sequence of
   operators is a plan, and builds by `set_structure()` one `MCFBlock` per

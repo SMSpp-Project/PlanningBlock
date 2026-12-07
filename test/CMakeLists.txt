@@ -23,8 +23,13 @@ target_link_libraries(${modName}_unit_test PRIVATE ${modNamespace}::${modName})
 
 smspp_copy_runtime(${modName}_unit_test)
 
+# the driver of Fast Downward, if it is installed, for FastDownwardSolver
+find_program(FAST_DOWNWARD_DRIVER NAMES fast-downward.py fast-downward)
+if (NOT FAST_DOWNWARD_DRIVER)
+    set(FAST_DOWNWARD_DRIVER "")
+endif ()
 add_test(NAME ${modName}_unit_test
-         COMMAND ${modName}_unit_test
+         COMMAND ${modName}_unit_test ${FAST_DOWNWARD_DRIVER}
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # The label lets the module CI select exactly the tests exercising this

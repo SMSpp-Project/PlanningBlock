@@ -18,7 +18,10 @@
  * PlanningBlock and its copy. Last, a depth-first branch-and-bound written
  * here drives a PlanningRelaxationSolver with no inner Solver on both
  * tasks, with and without the table of the states, and finds the optimal
- * plans, the PlanningBlock back at its initial state at the end.
+ * plans, the PlanningBlock back at its initial state at the end. The task
+ * written by write_sas() is read back the same; given the driver of Fast
+ * Downward as its argument, the test also runs FastDownwardSolver on both
+ * tasks, also after a change of the initial state, and checks its plans.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -49,6 +52,8 @@
 #include <sstream>
 
 #include "PlanningBlock.h"
+
+#include "FastDownwardSolver.h"
 
 #include "PlanningRelaxationSolver.h"
 
@@ -824,10 +829,77 @@ void test_relaxation( const char * file , double opt , bool transp )
  std::filesystem::remove( f );
  }
 
+/// write_sas() read back by load(), and, with the driver of Fast Downward,
+/// the plans of FastDownwardSolver
+
+void test_fast_downward( const char * file , double opt ,
+			 const std::string & driver )
+{
+ const std::string sn = std::string( file ) + ", FastDownwardSolver: ";
+ PlanningBlock p;
+ load( p , file );
+
+ std::ostringstream os;
+ p.write_sas( os );
+ PlanningBlock q;
+ std::istringstream is( os.str() );
+ q.load( is );
+ bool same = ( p.get_NVars() == q.get_NVars() ) &&
+             ( p.get_NOps() == q.get_NOps() ) &&
+             ( p.get_Init() == q.get_Init() ) &&
+             ( p.get_Goal() == q.get_Goal() );
+ for( Block::Index o = 0 ; same && ( o < p.get_NOps() ) ; ++o ) {
+  const auto & a = p.get_Op( o );
+  const auto & b = q.get_Op( o );
+  same = ( a.f_cost == b.f_cost ) && ( a.f_prevail == b.f_prevail ) &&
+         ( b.f_name == "o" + std::to_string( o ) );
+  for( Block::Index k = 0 ; same && ( k < a.f_effect.size() ) ; ++k )
+   same = ( a.f_effect[ k ].f_var == b.f_effect[ k ].f_var ) &&
+          ( a.f_effect[ k ].f_pre == b.f_effect[ k ].f_pre ) &&
+          ( a.f_effect[ k ].f_post == b.f_effect[ k ].f_post );
+  }
+ check( same , sn + "write_sas() read back" );
+
+ if( driver.empty() )
+  return;
+
+ auto s = dynamic_cast< FastDownwardSolver * >(
+		    Solver::new_Solver( "FastDownwardSolver" ) );
+ check( s , sn + "the Solver factory" );
+ p.register_Solver( s );
+ s->set_par( FastDownwardSolver::strFDDriver , std::string( driver ) );
+ s->set_par( Solver::dblMaxTime , 60.0 );
+ double cost;
+ check( ( s->compute() == Solver::kOK ) &&
+	( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+	( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
+	p.is_plan( s->get_plan() , & cost ) &&
+	( std::abs( cost - opt ) < 1e-9 ) , sn + "the optimal plan" );
+
+ // from the state the first operator of the plan reaches, the rest of it
+ // costs the rest
+ const auto plan = s->get_plan();
+ if( ! plan.empty() ) {
+  auto x = p.get_Init();
+  for( const auto & e : p.get_Op( plan[ 0 ] ).f_effect )
+   x[ e.f_var ] = e.f_post;
+  const std::vector< int > xi( x.begin() , x.end() );
+  p.chg_init( xi , Block::Range( 0 , xi.size() ) );
+  const double rest = opt - p.get_Op( plan[ 0 ] ).f_cost;
+  check( ( s->compute() == Solver::kOK ) &&
+	 ( std::abs( s->get_ub() - rest ) < 1e-9 ) ,
+	 sn + "the plan after a change of the initial state" );
+  }
+ p.unregister_Solvers( true );
+ }
+
 /*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
+ // the driver of Fast Downward, if given, for the test of FastDownwardSolver
+ const std::string driver = ( argc > 1 ) ? argv[ 1 ] : "";
+
  // the Block factory has the class, i.e., the library is linked in whole
  auto block = Block::new_Block( "PlanningBlock" );
  check( dynamic_cast< PlanningBlock * >( block ) , "the Block factory" );
@@ -860,6 +932,8 @@ int main( int argc , char ** argv )
    test_relaxation( "gripper.sas" , 7 , transp );
    test_relaxation( "line.sas" , 3 , transp );
    }
+  test_fast_downward( "gripper.sas" , 7 , driver );
+  test_fast_downward( "line.sas" , 3 , driver );
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

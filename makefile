@@ -28,12 +28,14 @@
 # macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
 PBkOBJ = $(PBkSDR)/obj/PlanningBlock.o \
-	$(PBkSDR)/obj/PlanningRelaxationSolver.o
+	$(PBkSDR)/obj/PlanningRelaxationSolver.o \
+	$(PBkSDR)/obj/FastDownwardSolver.o
 
 PBkINC = -I$(PBkSDR)/include
 
 PBkH   = $(PBkSDR)/include/PlanningBlock.h \
-	$(PBkSDR)/include/PlanningRelaxationSolver.h
+	$(PBkSDR)/include/PlanningRelaxationSolver.h \
+	$(PBkSDR)/include/FastDownwardSolver.h
 
 # the C++20 module [see makefile-mod of SMS++] - - - - - - - - - - - - - - -
 # the prefixes of the modules of the dependencies (e.g., UCBck) go in place
@@ -59,6 +61,12 @@ $(PBkSDR)/obj/PlanningRelaxationSolver.o: \
 	$(PBkSDR)/include/PlanningRelaxationSolver.h \
 	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
 	$(CC) -c $(PBkSDR)/src/PlanningRelaxationSolver.cpp -o $@ \
+	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
+
+$(PBkSDR)/obj/FastDownwardSolver.o: $(PBkSDR)/src/FastDownwardSolver.cpp \
+	$(PBkSDR)/include/FastDownwardSolver.h \
+	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
+	$(CC) -c $(PBkSDR)/src/FastDownwardSolver.cpp -o $@ \
 	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
 
 ########################## End of makefile ###################################
