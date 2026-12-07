@@ -70,32 +70,30 @@ namespace SMSpp_di_unipi_it
  * str_PSS_BSCfg (the default) the heuristic is 0, and the search is a
  * uniform-cost one.
  *
- * The initial state enters the relaxation only by the deficits of the nodes
- * of the states [see PlanningBlock::get_state_node()], so that a dual
- * solution P of the relaxation in a state s, of value v_P, is feasible in
- * any other state s' and gives the bound
+ * The initial state enters the relaxation only by the deficits of the nodes of
+ * the states [see PlanningBlock::get_state_node()], so that a dual solution P
+ * of the relaxation in a state s, of value v_P, is feasible in any other state
+ * s' and gives the bound
  *
  *     h_P( s' ) = v_P + \sum_i ( \pi_i( s ) - \pi_i( s' ) )
  *
- * where \pi_i( s ) is the potential of the node of s in the i-th MCFBlock
- * [see MCFBlock::get_pi()], i.e., minus the dual of its flow conservation
- * row, whose right-hand side is the deficit of the node [see
- * RowConstraint for the sign of the duals]: this is a potential
- * heuristic, computed by a look-up per MCFBlock, and the maximum of h_P
- * over the dual solutions kept is a bound as well. intPSSHeur chooses how the heuristic is computed: 0 (the
- * default) by the inner Solver in every state; 1 by the inner Solver in the
- * states the search selects, ordering the others by the maximum of h_P
- * until then (the lazy A* of PBeFS), each solve adding its dual solution;
- * 2 by the maximum of h_P alone, the dual solutions being those of the
- * initial state and of intPSSSample states (16 by default) at the end of
- * random walks from it. At most intPSSMaxPot dual solutions are kept (32
- * by default), the first ones; the inner Solver must be a CDASolver that
- * writes the potentials of the nodes [see CDASolver::get_dual_solution()],
- * and a dual solution whose
- * bound is greater than the value of the relaxation in a state where it
- * has been computed is an error (the dual solution and the bound of the
- * inner Solver do not agree), so that h_P is never used when it is not a
- * bound.
+ * where \pi_i( s ) is the potential of the node of s in the i-th MCFBlock [see
+ * MCFBlock::get_pi()], i.e., minus the dual of its flow conservation row,
+ * whose right-hand side is the deficit of the node [see RowConstraint for the
+ * sign of the duals]: this is a potential heuristic, computed by a look-up per
+ * MCFBlock, and the maximum of h_P over the dual solutions kept is a bound as
+ * well. intPSSHeur chooses how the heuristic is computed: 0 (the default) by
+ * the inner Solver in every state; 1 by the inner Solver in the states the
+ * search selects, ordering the others by the maximum of h_P until then (the
+ * lazy A* of PBeFS), each solve adding its dual solution; 2 by the maximum of
+ * h_P alone, the dual solutions being those of the initial state and of
+ * intPSSSample states (16 by default) at the end of random walks from it. At
+ * most intPSSMaxPot dual solutions are kept (32 by default), the first ones;
+ * the inner Solver must be a CDASolver that writes the potentials of the nodes
+ * [see CDASolver::get_dual_solution()], and a dual solution whose bound is
+ * greater than the value of the relaxation in a state where it has been
+ * computed is an error (the dual solution and the bound of the inner Solver do
+ * not agree), so that h_P is never used when it is not a bound.
  *
  * With dblMaxTime, after that many seconds every new state is a dead end,
  * the search ends, and compute() returns kStopTime; intMaxIter bounds the
