@@ -13,6 +13,8 @@
 #           $(SW)        = compiler options                                  #
 #           $(SMS++INC)  = the -I$( core SMS++ directory )                   #
 #           $(SMS++OBJ)  = the libSMS++ library itself                       #
+#           $(libPBeFSINC) = the -I$( include directory of PBeFS )           #
+#           $(libADSINC) = the -I$( include directory of ADS )               #
 #               $(PBkSDR)  = the directory where the source is               #
 #                                                                            #
 #   Output: $(PBkOBJ)  = the final object(s) / library                       #
@@ -29,13 +31,15 @@
 
 PBkOBJ = $(PBkSDR)/obj/PlanningBlock.o \
 	$(PBkSDR)/obj/PlanningRelaxationSolver.o \
-	$(PBkSDR)/obj/FastDownwardSolver.o
+	$(PBkSDR)/obj/FastDownwardSolver.o \
+	$(PBkSDR)/obj/PlanningSearchSolver.o
 
 PBkINC = -I$(PBkSDR)/include
 
 PBkH   = $(PBkSDR)/include/PlanningBlock.h \
 	$(PBkSDR)/include/PlanningRelaxationSolver.h \
-	$(PBkSDR)/include/FastDownwardSolver.h
+	$(PBkSDR)/include/FastDownwardSolver.h \
+	$(PBkSDR)/include/PlanningSearchSolver.h
 
 # the C++20 module [see makefile-mod of SMS++] - - - - - - - - - - - - - - -
 # the prefixes of the modules of the dependencies (e.g., UCBck) go in place
@@ -68,5 +72,12 @@ $(PBkSDR)/obj/FastDownwardSolver.o: $(PBkSDR)/src/FastDownwardSolver.cpp \
 	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
 	$(CC) -c $(PBkSDR)/src/FastDownwardSolver.cpp -o $@ \
 	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
+
+$(PBkSDR)/obj/PlanningSearchSolver.o: \
+	$(PBkSDR)/src/PlanningSearchSolver.cpp \
+	$(PBkSDR)/include/PlanningSearchSolver.h \
+	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
+	$(CC) -c $(PBkSDR)/src/PlanningSearchSolver.cpp -o $@ \
+	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(libPBeFSINC) $(libADSINC) $(SW)
 
 ########################## End of makefile ###################################

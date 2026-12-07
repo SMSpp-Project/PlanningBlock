@@ -23,6 +23,8 @@
  * Downward as its first argument (and, as the second, the interpreter
  * that runs it), the test also runs FastDownwardSolver on both tasks, also
  * after a change of the initial state, and checks its plans.
+ * PlanningSearchSolver, with no inner Solver (a uniform-cost search), finds
+ * the optimal plans of both tasks by A* and by HDA* on two workers.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -57,6 +59,8 @@
 #include "FastDownwardSolver.h"
 
 #include "PlanningRelaxationSolver.h"
+
+#include "PlanningSearchSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -908,6 +912,28 @@ void test_fast_downward( const char * file , double opt ,
  p.unregister_Solvers( true );
  }
 
+/// the optimal plan of PlanningSearchSolver with h = 0, on threads workers
+
+void test_search( const char * file , double opt , int threads )
+{
+ const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
+                        std::to_string( threads ) + " workers: ";
+ PlanningBlock p;
+ load( p , file );
+ auto s = dynamic_cast< PlanningSearchSolver * >(
+		    Solver::new_Solver( "PlanningSearchSolver" ) );
+ check( s , sn + "the Solver factory" );
+ p.register_Solver( s );
+ s->set_par( Solver::intMaxThread , threads );
+ double cost;
+ check( ( s->compute() == Solver::kOK ) &&
+	( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+	( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
+	p.is_plan( s->get_plan() , & cost ) &&
+	( std::abs( cost - opt ) < 1e-9 ) , sn + "the optimal plan" );
+ p.unregister_Solvers( true );
+ }
+
 /*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
@@ -951,6 +977,10 @@ int main( int argc , char ** argv )
    }
   test_fast_downward( "gripper.sas" , 7 , driver , python );
   test_fast_downward( "line.sas" , 3 , driver , python );
+  for( int threads : { 1 , 2 } ) {
+   test_search( "gripper.sas" , 7 , threads );
+   test_search( "line.sas" , 3 , threads );
+   }
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

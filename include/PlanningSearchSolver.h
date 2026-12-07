@@ -1,0 +1,201 @@
+/*--------------------------------------------------------------------------*/
+/*---------------------- File PlanningSearchSolver.h -----------------------*/
+/*--------------------------------------------------------------------------*/
+/** @file
+ * Header file for the class PlanningSearchSolver, the :Solver of a
+ * PlanningBlock that finds an optimal plan by the best-first search A*
+ * over the states of the task (or its parallel form HDA*), run by the
+ * library PBeFS, with the bound of an inner Solver of the PlanningBlock as
+ * the heuristic.
+ *
+ * \author Donato Meoli \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Donato Meoli
+ */
+/*--------------------------------------------------------------------------*/
+/*----------------------------- DEFINITIONS --------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+#ifndef __PlanningSearchSolver
+ #define __PlanningSearchSolver
+                      /* self-identification: #endif at the end of the file */
+
+/*--------------------------------------------------------------------------*/
+/*------------------------------ INCLUDES ----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+#include "PlanningBlock.h"
+#include "Solver.h"
+
+/*--------------------------------------------------------------------------*/
+/*-------------------------- NAMESPACE & USING -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+/// namespace for the Structured Modeling System++ (SMS++)
+namespace SMSpp_di_unipi_it
+{
+
+/** @defgroup PlanningSearchSolver_CLASSES Classes in PlanningSearchSolver.h
+ *  @{ */
+
+/*--------------------------------------------------------------------------*/
+/*----------------------- CLASS PlanningSearchSolver -----------------------*/
+/*--------------------------------------------------------------------------*/
+/// A* over the states of a planning task, with the bound of an inner Solver
+/** A PlanningSearchSolver finds an optimal plan of the task of its
+ * PlanningBlock, as it is when compute() is called, by A* over its states:
+ * a state is the value of each variable, its successors those that the
+ * available operators applicable to it lead to [see
+ * PlanningBlock::applicable() and PlanningBlock::apply_op()], at their
+ * costs, and a goal a state that agrees with the goal of the task. The
+ * search is that of the library PBeFS: A* with intMaxThread 1 (the
+ * default), HDA* on intMaxThread workers with intMaxThread > 1, and on as
+ * many as there are cores with 0.
+ *
+ * The heuristic of a state s is the lower bound, rounded up if the costs of
+ * the operators are integer, of the inner Solver of a copy of the
+ * PlanningBlock [see PlanningBlock::get_R3_Block()] with s as its initial
+ * state [see PlanningBlock::chg_init()]: the copy has the BlockConfig of
+ * the PlanningBlock, hence its structure, and the inner Solver is the
+ * Solver of the BlockSolverConfig of the file str_PSS_BSCfg, e.g., the
+ * linear program of the optimal cost partitioning over the groups of
+ * variables, which goes from a state to the next by the change of the
+ * initial state, i.e., it reoptimizes. Each worker of the search has a copy
+ * and an inner Solver of its own, and the PlanningBlock itself is never
+ * changed. A state whose inner Solver finds no plan is a dead end; the
+ * heuristic is computed only for the states the search keeps, where the
+ * search can tell them [see the DeferredDomain of PBeFS]. With no
+ * str_PSS_BSCfg (the default) the heuristic is 0, and the search is a
+ * uniform-cost one.
+ *
+ * With dblMaxTime, after that many seconds every new state is a dead end,
+ * the search ends, and compute() returns kStopTime; intMaxIter bounds the
+ * number of states stored (in each worker for HDA*), and compute() returns
+ * kStopIter when it is reached. compute() returns kOK with an optimal plan
+ * [see get_plan()], get_lb() and get_ub() its cost, and kInfeasible if
+ * there is none; get_var_solution() writes the plan into the Variable of
+ * the structure of the PlanningBlock, if it has one [see
+ * PlanningBlock::set_plan_solution()]. */
+
+class PlanningSearchSolver : public Solver
+{
+/*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
+ public:
+/*---------------------------- PUBLIC TYPES --------------------------------*/
+
+ /// the string parameters of the PlanningSearchSolver
+ enum str_par_type_PSS {
+  str_PSS_BSCfg = strLastAlgPar ,  ///< BlockSolverConfig of the heuristic
+  strLastAlgParPSS                 ///< first new string parameter of
+                                   ///< derived classes
+  };
+
+/*------------------------ CONSTRUCTOR & DESTRUCTOR ------------------------*/
+ /// constructor, does nothing
+ PlanningSearchSolver( void ) = default;
+
+ /// destructor, does nothing
+ ~PlanningSearchSolver() override = default;
+
+/*-------------------------- MANAGING THE Block ----------------------------*/
+ /// sets the PlanningBlock, which must be one
+ void set_Block( Block * block ) override;
+
+/*-------------------- MANAGING THE PARAMETERS OF THE Solver ---------------*/
+
+ void set_par( idx_type par , int value ) override;
+
+ void set_par( idx_type par , double value ) override;
+
+ void set_par( idx_type par , std::string && value ) override;
+
+ [[nodiscard]] idx_type get_num_str_par( void ) const override {
+  return( idx_type( strLastAlgParPSS ) );
+  }
+
+ [[nodiscard]] const std::string & get_dflt_str_par( idx_type par )
+  const override;
+
+ [[nodiscard]] int get_int_par( idx_type par ) const override;
+
+ [[nodiscard]] double get_dbl_par( idx_type par ) const override;
+
+ [[nodiscard]] const std::string & get_str_par( idx_type par )
+  const override;
+
+ [[nodiscard]] idx_type str_par_str2idx( const std::string & name )
+  const override;
+
+ [[nodiscard]] const std::string & str_par_idx2str( idx_type idx )
+  const override;
+
+/*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
+ /// searches an optimal plan [see the class comments]
+ int compute( bool changedvars = true ) override;
+
+/*---------------------- METHODS FOR READING RESULTS -----------------------*/
+
+ [[nodiscard]] OFValue get_lb( void ) override { return( f_lb ); }
+
+ [[nodiscard]] OFValue get_ub( void ) override { return( f_ub ); }
+
+ [[nodiscard]] bool has_var_solution( void ) override {
+  return( f_ub < Inf< OFValue >() );
+  }
+
+ /// writes the plan into the Variable of the structure, if any
+ void get_var_solution( Configuration * solc = nullptr ) override;
+
+ /// the plan found by the last compute(), the indices of the operators
+ [[nodiscard]] const std::vector< Block::Index > & get_plan( void ) const {
+  return( v_plan );
+  }
+
+ /// the states expanded by the last compute()
+ [[nodiscard]] long get_elapsed_iterations( void ) const override {
+  return( long( f_expanded ) );
+  }
+
+ /// the evaluations of the heuristic by the last compute()
+ [[nodiscard]] std::uint64_t get_evaluations( void ) const {
+  return( f_evaluated );
+  }
+
+/*---------------------- PROTECTED PART OF THE CLASS -----------------------*/
+ protected:
+
+ PlanningBlock * f_pb = nullptr;         ///< the PlanningBlock
+
+ std::string f_bscfg;                    ///< str_PSS_BSCfg
+ double f_maxtime = Inf< double >();     ///< dblMaxTime
+ int f_maxiter = 0;                      ///< intMaxIter, 0 = no limit
+ int f_maxthread = 1;                    ///< intMaxThread
+
+ std::vector< Block::Index > v_plan;     ///< the plan found
+ OFValue f_lb = -Inf< OFValue >();       ///< the lower bound
+ OFValue f_ub = Inf< OFValue >();        ///< the cost of the plan
+ std::uint64_t f_expanded = 0;           ///< the states expanded
+ std::uint64_t f_evaluated = 0;          ///< the evaluations of h
+
+/*------------------------ PRIVATE PART OF THE CLASS -----------------------*/
+ private:
+
+ SMSpp_insert_in_factory_h;
+
+ };  // end( class( PlanningSearchSolver ) )
+
+/** @} end( group( PlanningSearchSolver_CLASSES ) ) */
+
+/*--------------------------------------------------------------------------*/
+
+ }  // end( namespace SMSpp_di_unipi_it )
+
+/*--------------------------------------------------------------------------*/
+
+#endif  /* PlanningSearchSolver.h included */
+
+/*--------------------------------------------------------------------------*/
+/*-------------------- End File PlanningSearchSolver.h ---------------------*/
+/*--------------------------------------------------------------------------*/

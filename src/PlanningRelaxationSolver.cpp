@@ -260,10 +260,7 @@ int PlanningRelaxationSolver::compute( bool changedvars )
   }
 
  // the prefix is a plan: the costs being nonnegative, the node is solved
- bool goal = true;
- for( const auto & [ v , d ] : f_pb->get_Goal() )
-  goal = goal && ( s[ v ] == d );
- if( goal ) {
+ if( f_pb->is_goal( s ) ) {
   f_lb = f_ub = f_g;
   return( kOK );
   }
@@ -271,7 +268,7 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  // no operator applies: no plan goes on from here
  bool any = false;
  for( Index o = 0 ; ( o < f_pb->get_NOps() ) && ( ! any ) ; ++o )
-  any = f_pb->get_available( o ) && applies( o );
+  any = applies( o );
  if( ! any )
   return( kInfeasible );
 
@@ -342,7 +339,7 @@ std::vector< Change * > PlanningRelaxationSolver::branch( void )
  std::vector< Change * > children;
  const auto & s = f_pb->get_Init();
  for( Index o = 0 ; o < f_pb->get_NOps() ; ++o ) {
-  if( ( ! f_pb->get_available( o ) ) || ( ! applies( o ) ) )
+  if( ! applies( o ) )
    continue;
   Block::Subset nms;
   std::vector< double > val;
@@ -404,15 +401,7 @@ void PlanningRelaxationSolver::detach_inner( void )
 
 bool PlanningRelaxationSolver::applies( Index o ) const
 {
- const auto & s = f_pb->get_Init();
- const auto & op = f_pb->get_Op( o );
- for( const auto & [ v , d ] : op.f_prevail )
-  if( s[ v ] != d )
-   return( false );
- for( const auto & e : op.f_effect )
-  if( ( e.f_pre >= 0 ) && ( s[ e.f_var ] != Index( e.f_pre ) ) )
-   return( false );
- return( true );
+ return( f_pb->applicable( o , f_pb->get_Init() ) );
  }
 
 /*--------------------------------------------------------------------------*/

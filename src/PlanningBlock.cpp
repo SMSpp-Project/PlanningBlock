@@ -1102,23 +1102,14 @@ bool PlanningBlock::is_plan( const std::vector< Index > & plan ,
  auto s = v_Init;
  double c = 0;
  for( auto o : plan ) {
-  if( ( o >= get_NOps() ) || ( ! v_Avail[ o ] ) )
+  if( ! applicable( o , s ) )
    return( false );
-  const auto & op = v_Ops[ o ];
-  for( const auto & [ w , d ] : op.f_prevail )
-   if( s[ w ] != d )
-    return( false );
-  for( const auto & e : op.f_effect )
-   if( ( e.f_pre >= 0 ) && ( s[ e.f_var ] != Index( e.f_pre ) ) )
-    return( false );
-  for( const auto & e : op.f_effect )
-   s[ e.f_var ] = e.f_post;
-  c += op.f_cost;
+  apply_op( o , s );
+  c += v_Ops[ o ].f_cost;
   }
 
- for( const auto & [ v , d ] : v_Goal )
-  if( s[ v ] != d )
-   return( false );
+ if( ! is_goal( s ) )
+  return( false );
 
  if( cost )
   *cost = c;

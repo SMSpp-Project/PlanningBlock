@@ -673,6 +673,41 @@ class PlanningBlock : public Block
 
  [[nodiscard]] std::vector< Index > get_plan( void ) const;
 
+ /// tells whether operator \p o applies to the state \p s
+ /** True if \p o is available, its prevail conditions hold in \p s
+  * (one value per variable) and so do the values its effects require. */
+
+ [[nodiscard]] bool applicable( Index o , const std::vector< Index > & s )
+  const {
+  if( ( o >= get_NOps() ) || ( ! v_Avail[ o ] ) )
+   return( false );
+  const auto & op = v_Ops[ o ];
+  for( const auto & [ w , d ] : op.f_prevail )
+   if( s[ w ] != d )
+    return( false );
+  for( const auto & e : op.f_effect )
+   if( ( e.f_pre >= 0 ) && ( s[ e.f_var ] != Index( e.f_pre ) ) )
+    return( false );
+  return( true );
+  }
+
+ /// applies operator \p o to the state \p s, in place
+ /** Sets the variables of the effects of \p o to their new values, with no
+  * check [see applicable()]. */
+
+ void apply_op( Index o , std::vector< Index > & s ) const {
+  for( const auto & e : v_Ops[ o ].f_effect )
+   s[ e.f_var ] = e.f_post;
+  }
+
+ /// tells whether the state \p s agrees with the goal
+ [[nodiscard]] bool is_goal( const std::vector< Index > & s ) const {
+  for( const auto & [ v , d ] : v_Goal )
+   if( s[ v ] != d )
+    return( false );
+  return( true );
+  }
+
  /// tells whether \p plan is a plan of the task, and gives its cost
  /** Applies the operators of \p plan from the initial state, checking that
   * each is available and that its prevail conditions and the values its

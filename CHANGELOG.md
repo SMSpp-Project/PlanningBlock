@@ -170,6 +170,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `optimal_strips`), translate its PDDL tasks into the `output.sas` of Fast
   Downward 24.06.1, in 16 shards, each uploaded to the generic package
   `planning-sas` of the project with the status of every task
+- `PlanningSearchSolver`, which finds an optimal plan by A* over the states
+  of the task, with the search of PBeFS (HDA* on `intMaxThread` workers
+  when it is greater than 1, on as many as the cores with 0): the
+  heuristic of a state is the lower bound, rounded up when the costs are
+  integer, of an inner Solver (the BlockSolverConfig of the file
+  `str_PSS_BSCfg`; none, i.e., a uniform-cost search, by default) of a
+  copy of the `PlanningBlock` with that state as its initial state,
+  reoptimized from one state to the next, one copy per worker; a state
+  whose inner Solver finds no plan is a dead end, and `dblMaxTime` and
+  `intMaxIter` stop the search. `PlanningBlock::applicable()`,
+  `apply_op()` and `is_goal()` give the successors and the goals of a
+  state, which `is_plan()` and `PlanningRelaxationSolver` now use too; the
+  unit test finds the optimal plans of both tasks by A* and by HDA* on two
+  workers
 
 ### Changed
 

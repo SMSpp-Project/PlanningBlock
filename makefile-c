@@ -41,6 +41,11 @@ include $(SMS++SDR)/lib/makefile-c
 MCFBkSDR = $(PBkSDR)/../MCFBlock
 include $(MCFBkSDR)/makefile-s
 
+# the headers of PBeFS, whose searches PlanningSearchSolver runs, and of ADS,
+# on which its parallel searches run: only their headers are used
+include $(PBkSDR)/../extlib/makefile-libPBeFS
+include $(PBkSDR)/../extlib/makefile-libADS
+
 # include the makefile requiring all external modules in input
 include $(PBkSDR)/makefile
 

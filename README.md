@@ -41,7 +41,11 @@ such as Scorpion) as an external program on the task as it is, written by
 `write_sas()`, and reads back its plan; the planner is a dependency of run
 time only, which `tools/install_fast_downward.sh` builds under a prefix
 (and `tools/install_fast_downward.ps1` on Windows), called by the
-installation scripts of the umbrella.
+installation scripts of the umbrella. `PlanningSearchSolver` finds an
+optimal plan by A* over the states of the task (HDA* on several workers),
+with the search of the library PBeFS and, as the heuristic of a state, the
+bound of an inner Solver of a copy of the `PlanningBlock` from that state,
+reoptimized from one state to the next as in `PlanningRelaxationSolver`.
 
 
 ## Getting started
@@ -58,6 +62,14 @@ follows is about building the module yourself.
 - The [SMS++ core library](https://gitlab.com/smspp/smspp) and its
   requirements.
 - [MCFBlock](https://gitlab.com/smspp/mcfblock).
+- The headers of [PBeFS](https://github.com/dmeoli/PBeFS) and of
+  [ADS](https://github.com/dmeoli/ADS), on which the searches of
+  `PlanningSearchSolver` run: CMake downloads their sources, without
+  building them, at the commit of PBeFS that `SMSpp_PBEFS_COMMIT` of the
+  core gives [see `cmake/PBeFS.cmake` of SMS++] and at the commit of ADS
+  that PBeFS pins, unless `FETCHCONTENT_SOURCE_DIR_PBEFS` and
+  `FETCHCONTENT_SOURCE_DIR_ADS` give their sources or installations; the
+  makefiles find them at `PBeFS_ROOT` and `ADS_ROOT`.
 
 ### Build and install with CMake
 

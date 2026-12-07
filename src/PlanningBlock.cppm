@@ -29,6 +29,7 @@ module;
 
 #include "FastDownwardSolver.h"
 #include "PlanningRelaxationSolver.h"
+#include "PlanningSearchSolver.h"
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- MODULE PURVIEW -----------------------------*/
@@ -53,6 +54,9 @@ export namespace SMSpp_di_unipi_it {
  // PlanningRelaxationSolver.h
  using SMSpp_di_unipi_it::PlanningRelaxationSolver;
  using SMSpp_di_unipi_it::PlanningStepChange;
+
+ // PlanningSearchSolver.h
+ using SMSpp_di_unipi_it::PlanningSearchSolver;
 }
 
 /*--------------------------------------------------------------------------*/
