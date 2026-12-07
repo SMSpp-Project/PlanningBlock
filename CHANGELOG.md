@@ -167,3 +167,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]
 
+### Fixed
+
+- the unit test closes the netCDF file of the structure of a
+  `PlanningBlock` before removing it, which Windows refuses while the file
+  is open

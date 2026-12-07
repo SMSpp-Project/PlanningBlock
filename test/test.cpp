@@ -243,12 +243,14 @@ void test_task( const Task & task )
     auto g = f.addGroup( "Block_0" );
     p.serialize( g );
     }
-   netCDF::NcFile f( sf.string() , netCDF::NcFile::read );
-   PlanningBlock back;
-   back.deserialize( f.getGroup( "Block_0" ) );
-   check( ( back.get_structure_type() == st ) &&
-	  ( back.get_number_nested_Blocks() == nsub ) ,
-	  sn + ": the structure in netCDF" );
+   {
+    netCDF::NcFile f( sf.string() , netCDF::NcFile::read );
+    PlanningBlock back;
+    back.deserialize( f.getGroup( "Block_0" ) );
+    check( ( back.get_structure_type() == st ) &&
+	   ( back.get_number_nested_Blocks() == nsub ) ,
+	   sn + ": the structure in netCDF" );
+    }
    std::filesystem::remove( sf );
    }
   if( ( st == PlanningBlock::kGroups ) && ( p.get_NVars() > 1 ) ) {
