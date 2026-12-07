@@ -186,4 +186,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   task, of the plan (`--plan-file`) and of the log instead of changing
   directory, which `cmd.exe` does not do across drives, and without
   escaping the `\` of the paths of Windows; the unit test passes the
-  driver the Python interpreter that CMake finds
+  driver the Python interpreter that CMake finds, and when the plan is not
+  the optimal one it prints the command and the output of the planner,
+  which `FastDownwardSolver` writes in the log with `intLogVerb` > 0
+- `FastDownwardSolver` runs the driver again with no time limit when the
+  driver cannot set one, as on Windows, where it refuses to run with
+  `--overall-time-limit`; `dblMaxTime` is then not enforced

@@ -50,9 +50,11 @@ namespace SMSpp_di_unipi_it
  *                   --overall-time-limit <dblMaxTime>s <strFDOptions>
  *                   <dir>/output.sas --search "<strFDSearch>"
  *
- * with the files in a directory <dir> of its own, given by their absolute
- * paths (so that the command is the same on POSIX shells and on cmd.exe,
- * which does not change drive by cd), strFDDriver being fast-downward.py,
+ * (with no time limit where the driver cannot set one, i.e., on Windows,
+ * where dblMaxTime is then not enforced) with the files in a directory
+ * <dir> of its own, given by their absolute paths (so that the command is
+ * the same on POSIX shells and on cmd.exe, which does not change drive by
+ * cd), strFDDriver being fast-downward.py,
  * found on the PATH, by default (tools/install_fast_downward.sh installs
  * it there), and strFDPython, the interpreter, empty by default, the driver
  * being run by its first line (on Windows, say, it is python). It reads
@@ -73,7 +75,7 @@ namespace SMSpp_di_unipi_it
  * by it. get_var_solution() writes the plan into the Variable of the
  * structure of the PlanningBlock, if there is one [see
  * PlanningBlock::set_plan_solution()], and get_plan() returns it. With
- * intLogVerb > 0 the output of the driver goes to the log. */
+ * intLogVerb > 0 the command and the output of the driver go to the log. */
 
 class FastDownwardSolver : public Solver
 {

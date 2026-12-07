@@ -298,26 +298,34 @@ int FastDownwardSolver::compute( bool changedvars )
 
   // no cd into the directory (cmd.exe does not change the drive by it):
   // the task, the plan and the log are given by their absolute paths
-  std::ostringstream cmd;
-  if( ! f_python.empty() )
-   cmd << f_python << " ";
-  cmd << path_arg( f_driver ) << " --plan-file "
-      << path_arg( dir / "sas_plan" );
-  if( f_maxtime < Inf< double >() )
-   cmd << " --overall-time-limit "
-       << std::max( 1L , std::lround( std::ceil( f_maxtime ) ) ) << "s";
-  if( ! f_options.empty() )
-   cmd << " " << f_options;
-  cmd << " " << path_arg( dir / "output.sas" ) << " --search "
-      << quoted( f_search ) << " > " << path_arg( dir / "log.txt" ) << " 2>&1";
-
-  std::system( cmd.str().c_str() );
   const auto log = dir / "log.txt";
+  const auto run = [ & ]( bool limit ) {
+   std::ostringstream cmd;
+   if( ! f_python.empty() )
+    cmd << f_python << " ";
+   cmd << path_arg( f_driver ) << " --plan-file "
+       << path_arg( dir / "sas_plan" );
+   if( limit )
+    cmd << " --overall-time-limit "
+	<< std::max( 1L , std::lround( std::ceil( f_maxtime ) ) ) << "s";
+   if( ! f_options.empty() )
+    cmd << " " << f_options;
+   cmd << " " << path_arg( dir / "output.sas" ) << " --search "
+       << quoted( f_search ) << " > " << path_arg( log ) << " 2>&1";
 
-  if( f_log && ( f_logverb > 0 ) ) {
-   std::ifstream lg( log );
-   *f_log << lg.rdbuf() << std::endl;
-   }
+   std::system( cmd.str().c_str() );
+
+   if( f_log && ( f_logverb > 0 ) ) {
+    std::ifstream lg( log );
+    *f_log << cmd.str() << std::endl << lg.rdbuf() << std::endl;
+    }
+   };
+
+  // where the driver cannot limit the time (on Windows), it is run again
+  // with no limit
+  run( f_maxtime < Inf< double >() );
+  if( has_line( log , "Setting time limits is not supported" ) )
+   run( false );
 
   // the outcome from the messages of the search, the same on any system
   if( has_line( log , "Solution found." ) ) {

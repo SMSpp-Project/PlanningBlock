@@ -877,11 +877,19 @@ void test_fast_downward( const char * file , double opt ,
   s->set_par( FastDownwardSolver::strFDPython , std::string( python ) );
  s->set_par( Solver::dblMaxTime , 60.0 );
  double cost;
- check( ( s->compute() == Solver::kOK ) &&
-	( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
-	( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
-	p.is_plan( s->get_plan() , & cost ) &&
-	( std::abs( cost - opt ) < 1e-9 ) , sn + "the optimal plan" );
+ const bool optimal = ( s->compute() == Solver::kOK ) &&
+		      ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+		      ( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
+		      p.is_plan( s->get_plan() , & cost ) &&
+		      ( std::abs( cost - opt ) < 1e-9 );
+ check( optimal , sn + "the optimal plan" );
+ if( ! optimal ) {  // the command and the output of the planner, to see why
+  s->set_par( Solver::intLogVerb , 1 );
+  s->set_log( & std::cout );
+  s->compute();
+  s->set_log( nullptr );
+  s->set_par( Solver::intLogVerb , 0 );
+  }
 
  // from the state the first operator of the plan reaches, the rest of it
  // costs the rest
