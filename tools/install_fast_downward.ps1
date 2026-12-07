@@ -110,6 +110,15 @@ if (Test-VersionDiffers -Root $Prefix -Version $Version) {
     try {
         git clone --quiet --branch $Version https://github.com/aibasel/downward.git $Prefix
         if ($LASTEXITCODE -ne 0) { throw "the clone of Fast Downward failed" }
+        # build.py builds with NMake, which needs the environment of the
+        # compiler of Visual Studio: entered here, if cl is not there yet
+        if (-not (Get-Command cl -ErrorAction SilentlyContinue)) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+            $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (-not $vs) { throw "no Visual Studio with the C++ tools" }
+            Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+            Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
+        }
         Push-Location $Prefix
         python build.py release
         $built = $LASTEXITCODE
