@@ -185,6 +185,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unit test finds the optimal plans of both tasks by A* and by HDA* on two
   workers; `cmake/PBeFS.cmake` fetches the headers of PBeFS (at
   `PB_PBEFS_COMMIT`) and of ADS, as that of `BranchAndXSolver` does
+- the potential heuristic of `PlanningSearchSolver`: since the initial
+  state enters the relaxation only by the deficits of the nodes of the
+  states (`PlanningBlock::get_state_node()`, `get_state_nodes()`), a dual
+  solution of the relaxation in one state, whose inner Solver is a
+  `CDASolver`, bounds the cost from any other by a look-up per `MCFBlock`;
+  `intPSSHeur` 1 orders the states by the maximum of these bounds until
+  the lazy A* of PBeFS selects them, 2 uses them alone, from the initial
+  state and `intPSSSample` states at the end of random walks, keeping at
+  most `intPSSMaxPot` dual solutions, and a dual solution that does not
+  bound the value of the relaxation where another was computed is an error
 
 ### Changed
 

@@ -70,6 +70,31 @@ namespace SMSpp_di_unipi_it
  * str_PSS_BSCfg (the default) the heuristic is 0, and the search is a
  * uniform-cost one.
  *
+ * The initial state enters the relaxation only by the deficits of the nodes
+ * of the states [see PlanningBlock::get_state_node()], so that a dual
+ * solution P of the relaxation in a state s, of value v_P, is feasible in
+ * any other state s' and gives the bound
+ *
+ *     h_P( s' ) = v_P + \sum_i ( \pi_i( s' ) - \pi_i( s ) )
+ *
+ * where \pi_i( s ) is the potential of the node of s in the i-th MCFBlock
+ * [see MCFBlock::get_pi()], i.e., a potential heuristic, computed by a
+ * look-up per MCFBlock; the maximum of h_P over the dual solutions kept is
+ * a bound as well. intPSSHeur chooses how the heuristic is computed: 0 (the
+ * default) by the inner Solver in every state; 1 by the inner Solver in the
+ * states the search selects, ordering the others by the maximum of h_P
+ * until then (the lazy A* of PBeFS), each solve adding its dual solution;
+ * 2 by the maximum of h_P alone, the dual solutions being those of the
+ * initial state and of intPSSSample states (16 by default) at the end of
+ * random walks from it. At most intPSSMaxPot dual solutions are kept (32
+ * by default), the first ones; the inner Solver must be a CDASolver that
+ * writes the potentials of the nodes [see CDASolver::get_dual_solution()],
+ * and a dual solution whose
+ * bound is greater than the value of the relaxation in a state where it
+ * has been computed is an error (the dual solution and the bound of the
+ * inner Solver do not agree), so that h_P is never used when it is not a
+ * bound.
+ *
  * With dblMaxTime, after that many seconds every new state is a dead end,
  * the search ends, and compute() returns kStopTime; intMaxIter bounds the
  * number of states stored (in each worker for HDA*), and compute() returns
@@ -84,6 +109,15 @@ class PlanningSearchSolver : public Solver
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
  public:
 /*---------------------------- PUBLIC TYPES --------------------------------*/
+
+ /// the int parameters of the PlanningSearchSolver
+ enum int_par_type_PSS {
+  intPSSHeur = intLastAlgPar ,  ///< how the heuristic is computed
+  intPSSMaxPot ,                ///< the most dual solutions kept
+  intPSSSample ,                ///< the states sampled with intPSSHeur 2
+  intLastAlgParPSS              ///< first new int parameter of derived
+                                ///< classes
+  };
 
  /// the string parameters of the PlanningSearchSolver
  enum str_par_type_PSS {
@@ -111,6 +145,12 @@ class PlanningSearchSolver : public Solver
 
  void set_par( idx_type par , std::string && value ) override;
 
+ [[nodiscard]] idx_type get_num_int_par( void ) const override {
+  return( idx_type( intLastAlgParPSS ) );
+  }
+
+ [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;
+
  [[nodiscard]] idx_type get_num_str_par( void ) const override {
   return( idx_type( strLastAlgParPSS ) );
   }
@@ -123,6 +163,12 @@ class PlanningSearchSolver : public Solver
  [[nodiscard]] double get_dbl_par( idx_type par ) const override;
 
  [[nodiscard]] const std::string & get_str_par( idx_type par )
+  const override;
+
+ [[nodiscard]] idx_type int_par_str2idx( const std::string & name )
+  const override;
+
+ [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override;
 
  [[nodiscard]] idx_type str_par_str2idx( const std::string & name )
@@ -172,6 +218,9 @@ class PlanningSearchSolver : public Solver
  double f_maxtime = Inf< double >();     ///< dblMaxTime
  int f_maxiter = 0;                      ///< intMaxIter, 0 = no limit
  int f_maxthread = 1;                    ///< intMaxThread
+ int f_heur = 0;                         ///< intPSSHeur
+ int f_maxpot = 32;                      ///< intPSSMaxPot
+ int f_sample = 16;                      ///< intPSSSample
 
  std::vector< Block::Index > v_plan;     ///< the plan found
  OFValue f_lb = -Inf< OFValue >();       ///< the lower bound

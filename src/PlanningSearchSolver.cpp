@@ -15,15 +15,19 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <random>
+#include <shared_mutex>
 #include <thread>
 
 #include "BlockSolverConfig.h"
+#include "CDASolver.h"
 #include "PlanningSearchSolver.h"
 
 #include "PBeFS/astar/AStar.h"
@@ -68,6 +72,86 @@ struct Worker {
   }
  };
 
+/// the dual solutions of the relaxation kept, shared by the workers: each
+/// gives the bound h_P( s ) = c_P + \sum_i \pi_i( s ) in every state s
+/// [see the comments of PlanningSearchSolver]
+class Potentials {
+ public:
+
+ explicit Potentials( int maxpot ) : f_max( std::size_t( std::max( maxpot ,
+								  0 ) ) ) {}
+
+ /// the maximum of the bounds of the dual solutions kept in s, 0 if none
+ [[nodiscard]] double bound( const TaskState & s ) const {
+  std::shared_lock lock( f_mutex );
+  double h = 0;
+  for( const auto & p : v_pot )
+   h = std::max( h , value( p , s ) );
+  return( h );
+  }
+
+ /// adds the dual solution of the relaxation of pb, of value v, whose
+ /// initial state is s, unless intPSSMaxPot are kept; throws if it and
+ /// those kept do not bound each other's values
+ void add( const PlanningBlock & pb , const TaskState & s , double v ) {
+  std::unique_lock lock( f_mutex );
+  if( v_pot.size() >= f_max )
+   return;
+  if( ! f_map )
+   f_map = & pb;  // the nodes of the states are the same in every copy
+  Pot p;
+  p.s = s;
+  p.v = v;
+  p.c = v;
+  p.pi.resize( pb.get_number_flows() );
+  try {
+   for( Index i = 0 ; i < p.pi.size() ; ++i ) {
+    p.pi[ i ].resize( pb.get_state_nodes( i ) );
+    for( Index n = 0 ; n < p.pi[ i ].size() ; ++n )
+     p.pi[ i ][ n ] = pb.get_flow( i )->get_pi( n );
+    p.c -= p.pi[ i ][ pb.get_state_node( i , s ) ];
+    }
+   }
+  catch( const std::logic_error & ) {
+   throw( std::logic_error( "PlanningSearchSolver: the inner Solver gives "
+			    "no potentials of the nodes" ) );
+   }
+  for( const auto & q : v_pot )
+   if( ( value( q , s ) > v + tol( v ) ) || ( value( p , q.s ) > q.v +
+					      tol( q.v ) ) )
+    throw( std::logic_error( "PlanningSearchSolver: the dual solution of "
+			     "the inner Solver does not agree with its "
+			     "bound" ) );
+  v_pot.push_back( std::move( p ) );
+  }
+
+ private:
+
+ /// a dual solution: the constant c_P, the potentials \pi_i of the nodes
+ /// of the states, and the state and the value where it was computed
+ struct Pot {
+  double c;
+  std::vector< std::vector< double > > pi;
+  TaskState s;
+  double v;
+  };
+
+ [[nodiscard]] double value( const Pot & p , const TaskState & s ) const {
+  double h = p.c;
+  for( Index i = 0 ; i < p.pi.size() ; ++i )
+   h += p.pi[ i ][ f_map->get_state_node( i , s ) ];
+  return( h );
+  }
+
+ static double tol( double v ) { return( 1e-6 * std::max( 1.0 ,
+							std::abs( v ) ) ); }
+
+ std::size_t f_max;
+ const PlanningBlock * f_map = nullptr;
+ std::vector< Pot > v_pot;
+ mutable std::shared_mutex f_mutex;
+ };
+
 /// the domain of the searches of PBeFS over the states of the task of a
 /// PlanningBlock, whose heuristic is the bound of the inner Solver of a
 /// copy of it per worker
@@ -77,9 +161,10 @@ class TaskDomain {
  using state_type = TaskState;
  using cost_type = double;
 
- TaskDomain( PlanningBlock * pb , const std::string & bscfg , double maxtime )
-  : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) ,
-    f_start( std::chrono::steady_clock::now() ) {
+ TaskDomain( PlanningBlock * pb , const std::string & bscfg , double maxtime ,
+	     int heur , int maxpot )
+  : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) , f_heur( heur ) ,
+    f_pots( maxpot ) , f_start( std::chrono::steady_clock::now() ) {
   f_integer = true;
   for( Index o = 0 ; o < pb->get_NOps() ; ++o ) {
    const double c = pb->get_Op( o ).f_cost;
@@ -104,25 +189,51 @@ class TaskDomain {
    f_stopped = true;
    return( pbefs::infinite_cost< double >() );
    }
+  if( f_heur == 2 )
+   return( cheap_heuristic( s ) );
   if( f_bscfg.empty() )
    return( 0 );
+  return( relaxation( s , f_heur == 1 ) );
+  }
 
-  auto & w = worker();
-  const std::vector< int > x( s.begin() , s.end() );
-  w.pb->chg_init( x , Block::Range( 0 , x.size() ) );
-  ++f_evaluated;
-  const int st = w.solver->compute();
-  if( ( st == Solver::kInfeasible ) || ( st == Solver::kUnbounded ) )
-   return( pbefs::infinite_cost< double >() );
-  if( ( st < Solver::kOK ) || ( st >= Solver::kError ) )
-   throw( std::logic_error( "PlanningSearchSolver: the inner Solver has "
-			    "returned " + std::to_string( st ) ) );
-  double h = w.solver->get_lb();
-  if( ! ( h > -Inf< double >() ) )
-   h = 0;
-  if( f_integer )
-   h = std::ceil( h - 1e-6 );
-  return( std::max( h , 0.0 ) );
+ /// the maximum of the bounds of the dual solutions kept
+ [[nodiscard]] double cheap_heuristic( const TaskState & s ) const {
+  return( rounded( f_pots.bound( s ) ) );
+  }
+
+ /// with intPSSHeur 2, the dual solutions of the initial state and of n
+ /// states at the end of random walks from it, of a length drawn between 1
+ /// and twice the bound of the initial state over the mean cost
+ void sample( int n ) const {
+  if( f_bscfg.empty() )
+   return;
+  const TaskState s0 = initial_state();
+  const double h0 = relaxation( s0 , true );
+  if( h0 == pbefs::infinite_cost< double >() )
+   return;
+  double mean = 0;
+  for( Index o = 0 ; o < f_pb->get_NOps() ; ++o )
+   mean += f_pb->get_Op( o ).f_cost;
+  mean = f_pb->get_NOps() ? mean / f_pb->get_NOps() : 1;
+  const int len = std::max( 1 , int( std::ceil( 2 * h0 / std::max( mean ,
+								 1e-9 ) ) ) );
+  std::mt19937 gen( 0 );
+  std::vector< Index > ops;
+  for( int k = 0 ; k < n ; ++k ) {
+   TaskState s = s0;
+   const int l = std::uniform_int_distribution< int >( 1 , len )( gen );
+   for( int t = 0 ; t < l ; ++t ) {
+    ops.clear();
+    for( Index o = 0 ; o < f_pb->get_NOps() ; ++o )
+     if( f_pb->applicable( o , s ) )
+      ops.push_back( o );
+    if( ops.empty() )
+     break;
+    f_pb->apply_op( ops[ std::uniform_int_distribution< std::size_t >(
+			  0 , ops.size() - 1 )( gen ) ] , s );
+    }
+   ( void ) relaxation( s , true );
+   }
   }
 
  [[nodiscard]] double heuristic( const TaskState & s ) const {
@@ -166,6 +277,41 @@ class TaskDomain {
 
  private:
 
+ /// the bound of the inner Solver from s, infinite_cost() if it finds no
+ /// plan, its dual solution kept if keep
+ double relaxation( const TaskState & s , bool keep ) const {
+  auto & w = worker();
+  const std::vector< int > x( s.begin() , s.end() );
+  w.pb->chg_init( x , Block::Range( 0 , x.size() ) );
+  ++f_evaluated;
+  const int st = w.solver->compute();
+  if( ( st == Solver::kInfeasible ) || ( st == Solver::kUnbounded ) )
+   return( pbefs::infinite_cost< double >() );
+  if( ( st < Solver::kOK ) || ( st >= Solver::kError ) )
+   throw( std::logic_error( "PlanningSearchSolver: the inner Solver has "
+			    "returned " + std::to_string( st ) ) );
+  const double lb = w.solver->get_lb();
+  if( ! ( lb > -Inf< double >() ) )
+   return( 0 );
+  if( keep ) {
+   auto cda = dynamic_cast< CDASolver * >( w.solver );
+   if( ! cda )
+    throw( std::invalid_argument( "PlanningSearchSolver: the inner Solver "
+				  "gives no dual solution, it is not a "
+				  "CDASolver" ) );
+   cda->get_dual_solution();
+   f_pots.add( *w.pb , s , lb );
+   }
+  return( rounded( lb ) );
+  }
+
+ /// a bound rounded up if the costs are integer, and not negative
+ [[nodiscard]] double rounded( double h ) const {
+  if( f_integer )
+   h = std::ceil( h - 1e-6 );
+  return( std::max( h , 0.0 ) );
+  }
+
  /// the copy and the inner Solver of the calling thread, made at its first
  /// call: the copy has the BlockConfig of the PlanningBlock
  Worker & worker( void ) const {
@@ -202,6 +348,8 @@ class TaskDomain {
  PlanningBlock * f_pb;
  std::string f_bscfg;
  double f_maxtime;
+ int f_heur;
+ mutable Potentials f_pots;
  std::chrono::steady_clock::time_point f_start;
  bool f_integer;
  mutable std::mutex f_mutex;
@@ -239,6 +387,9 @@ void PlanningSearchSolver::set_par( idx_type par , int value )
  switch( par ) {
   case( intMaxIter ):   f_maxiter = value; return;
   case( intMaxThread ): f_maxthread = value; return;
+  case( intPSSHeur ):   f_heur = value; return;
+  case( intPSSMaxPot ): f_maxpot = value; return;
+  case( intPSSSample ): f_sample = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -283,8 +434,49 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
  switch( par ) {
   case( intMaxIter ):   return( f_maxiter );
   case( intMaxThread ): return( f_maxthread );
+  case( intPSSHeur ):   return( f_heur );
+  case( intPSSMaxPot ): return( f_maxpot );
+  case( intPSSSample ): return( f_sample );
   default: return( Solver::get_int_par( par ) );
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
+{
+ switch( par ) {
+  case( intPSSHeur ):   return( 0 );
+  case( intPSSMaxPot ): return( 32 );
+  case( intPSSSample ): return( 16 );
+  default: return( Solver::get_dflt_int_par( par ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Solver::idx_type PlanningSearchSolver::int_par_str2idx(
+					    const std::string & name ) const
+{
+ if( name == "intPSSHeur" )
+  return( intPSSHeur );
+ if( name == "intPSSMaxPot" )
+  return( intPSSMaxPot );
+ if( name == "intPSSSample" )
+  return( intPSSSample );
+ return( Solver::int_par_str2idx( name ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
+ const
+{
+ static const std::array< std::string , 3 > names = {
+  "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" };
+ if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
+  return( names[ idx - intPSSHeur ] );
+ return( Solver::int_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -343,11 +535,14 @@ int PlanningSearchSolver::compute( bool changedvars )
 
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
- const TaskDomain d( f_pb , f_bscfg , f_maxtime );
+ const TaskDomain d( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot );
+ if( f_heur == 2 )
+  d.sample( f_sample );
  pbefs::Solution< TaskState , double > sol;
  if( threads > 1 ) {
   pbefs::HDAOptions o;
   o.threads = threads;
+  o.lazy_heuristic = ( f_heur == 1 );
   o.node_limit = std::size_t( std::max( f_maxiter , 0 ) );
   const pbefs::StateHashDistribution< TaskDomain > dist( d );
   pbefs::HDAStar< TaskDomain > s( d , dist , o );
@@ -356,6 +551,7 @@ int PlanningSearchSolver::compute( bool changedvars )
  else {
   pbefs::SearchOptions o;
   o.node_limit = std::size_t( std::max( f_maxiter , 0 ) );
+  o.lazy_heuristic = ( f_heur == 1 );
   sol = pbefs::astar( d , pbefs::OpenKind::automatic , o );
   }
  f_expanded = sol.stats.expanded;

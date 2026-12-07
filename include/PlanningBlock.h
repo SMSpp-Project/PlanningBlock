@@ -579,6 +579,21 @@ class PlanningBlock : public Block
  [[nodiscard]] const std::vector< Index > & get_flow_variables( Index i )
   const { return( v_fvars.at( i ) ); }
 
+ /// the number of nodes of the i-th MCFBlock of the current structure that
+ /// are states (at step 0 over a horizon), i.e., the number of assignments
+ /// to its variables
+ [[nodiscard]] Index get_state_nodes( Index i ) const {
+  return( factor_size( i ) );
+  }
+
+ /// the node of the i-th MCFBlock of the current structure that is the
+ /// state s (at step 0 over a horizon), one value per variable: that whose
+ /// deficit chg_init() sets to -1 when s is the initial state, so that the
+ /// value of the dual of the relaxation in another state changes by the
+ /// potentials of these nodes alone [see MCFBlock::get_pi()]
+ [[nodiscard]] Index get_state_node( Index i , const std::vector< Index > & s )
+  const { return( node_of( i , s ) ); }
+
  /// whether kTimeExpanded has the future cost [see set_future_cost()]
  [[nodiscard]] bool has_future_cost( void ) const { return( f_future ); }
 
