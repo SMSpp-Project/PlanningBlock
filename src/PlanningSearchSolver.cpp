@@ -66,9 +66,16 @@ struct Worker {
  std::unique_ptr< BlockSolverConfig > bsc;
  Solver * solver = nullptr;
 
+ // the clear()-ed BlockSolverConfig detaches the inner Solver; a destructor
+ // that throws ends the program, and it runs also while an exception of the
+ // search (e.g., the memory exhausted) is going up, which then has to reach
+ // the caller, hence what the detaching throws is dropped
  ~Worker() {
   if( bsc && pb )
-   bsc->apply( pb.get() );  // the clear()-ed BlockSolverConfig detaches
+   try {
+    bsc->apply( pb.get() );
+    }
+   catch( ... ) {}
   }
  };
 
