@@ -24,7 +24,8 @@
  * that runs it), the test also runs FastDownwardSolver on both tasks, also
  * after a change of the initial state, and checks its plans.
  * PlanningSearchSolver, with no inner Solver (a uniform-cost search), finds
- * the optimal plans of both tasks by A* and by HDA* on two workers.
+ * the optimal plans of both tasks by A* and by HDA* on two workers, with
+ * the strong stubborn sets and without.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -912,12 +913,16 @@ void test_fast_downward( const char * file , double opt ,
  p.unregister_Solvers( true );
  }
 
-/// the optimal plan of PlanningSearchSolver with h = 0, on threads workers
+/// the optimal plan of PlanningSearchSolver with h = 0, on threads workers,
+/// with the strong stubborn sets or without
 
-void test_search( const char * file , double opt , int threads )
+void test_search( const char * file , double opt , int threads ,
+		  int stubborn )
 {
  const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
-                        std::to_string( threads ) + " workers: ";
+                        std::to_string( threads ) + " workers, " +
+                        "intPSSStubborn " + std::to_string( stubborn ) +
+                        ": ";
  PlanningBlock p;
  load( p , file );
  auto s = dynamic_cast< PlanningSearchSolver * >(
@@ -925,6 +930,7 @@ void test_search( const char * file , double opt , int threads )
  check( s , sn + "the Solver factory" );
  p.register_Solver( s );
  s->set_par( Solver::intMaxThread , threads );
+ s->set_par( PlanningSearchSolver::intPSSStubborn , stubborn );
  double cost;
  check( ( s->compute() == Solver::kOK ) &&
 	( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
@@ -977,10 +983,11 @@ int main( int argc , char ** argv )
    }
   test_fast_downward( "gripper.sas" , 7 , driver , python );
   test_fast_downward( "line.sas" , 3 , driver , python );
-  for( int threads : { 1 , 2 } ) {
-   test_search( "gripper.sas" , 7 , threads );
-   test_search( "line.sas" , 3 , threads );
-   }
+  for( int threads : { 1 , 2 } )
+   for( int stubborn : { 0 , 1 } ) {
+    test_search( "gripper.sas" , 7 , threads , stubborn );
+    test_search( "line.sas" , 3 , threads , stubborn );
+    }
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

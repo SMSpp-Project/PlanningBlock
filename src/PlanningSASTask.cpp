@@ -1,0 +1,495 @@
+/*--------------------------------------------------------------------------*/
+/*------------------------ File PlanningSASTask.cpp ------------------------*/
+/*--------------------------------------------------------------------------*/
+/** @file
+ * Implementation of the class PlanningSASTask, the compact form of the task
+ * of a PlanningBlock that a search over its states reads.
+ *
+ * \author Donato Meoli \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Donato Meoli
+ */
+/*--------------------------------------------------------------------------*/
+/*------------------------------ INCLUDES ----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <numeric>
+#include <stdexcept>
+
+#include "PlanningSASTask.h"
+
+/*--------------------------------------------------------------------------*/
+/*-------------------------------- USING -----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+using namespace SMSpp_di_unipi_it;
+
+/*--------------------------------------------------------------------------*/
+/*------------------------------ FUNCTIONS ---------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// the marks of a strong stubborn set, one array per thread: an entry is
+/// set in the current state if it equals stamp, so that a new state clears
+/// them all by a new stamp
+struct StubbornMarks {
+ std::vector< std::uint32_t > appl;     ///< the applicable operators
+ std::vector< std::uint32_t > in;       ///< the operators of the set
+ std::vector< std::uint32_t > achall;   ///< the facts whose achievers are in
+ std::vector< std::uint32_t > achapp;   ///< ... whose applicable ones are in
+ std::vector< std::uint32_t > con;      ///< ... whose applicable consumers
+ std::vector< std::uint32_t > queue;    ///< the operators to process
+ std::uint32_t stamp = 0;               ///< the stamp of the current state
+
+ /// a new stamp, the arrays sized for nops operators and natoms facts
+ void start( std::size_t nops , std::size_t natoms ) {
+  if( ( appl.size() < nops ) || ( achall.size() < natoms ) ||
+      ( stamp == 0xFFFFFFFF ) ) {
+   const auto n = std::max( appl.size() , nops );
+   const auto a = std::max( achall.size() , natoms );
+   appl.assign( n , 0 );
+   in.assign( n , 0 );
+   achall.assign( a , 0 );
+   achapp.assign( a , 0 );
+   con.assign( a , 0 );
+   stamp = 0;
+   }
+  ++stamp;
+  queue.clear();
+  }
+ };
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+/*------------------------ METHODS OF PlanningSASTask ----------------------*/
+/*--------------------------------------------------------------------------*/
+
+PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
+{
+ // the variables and their fields: by decreasing width, each in the first
+ // word with room for it
+ const auto n = pb.get_NVars();
+ v_range.resize( n );
+ v_field.resize( n );
+ std::vector< std::uint32_t > width( n );
+ for( Block::Index v = 0 ; v < n ; ++v ) {
+  v_range[ v ] = std::uint32_t( pb.get_Domain( v ) );
+  if( v_range[ v ] == 0 )
+   throw( std::invalid_argument( "PlanningSASTask::PlanningSASTask: a "
+				 "variable has no value" ) );
+  width[ v ] = std::uint32_t( std::bit_width( v_range[ v ] - 1 ) );
+  if( width[ v ] > 32 )
+   throw( std::invalid_argument( "PlanningSASTask::PlanningSASTask: a "
+				 "variable has too many values" ) );
+  }
+ std::vector< std::uint32_t > order( n );
+ std::iota( order.begin() , order.end() , 0 );
+ std::stable_sort( order.begin() , order.end() ,
+		   [ & ]( auto a , auto b ) { return( width[ a ] >
+						      width[ b ] ); } );
+ std::vector< std::uint32_t > used;  // the bits used in each word
+ for( auto v : order ) {
+  auto & f = v_field[ v ];
+  f.mask = width[ v ] ? ( Word( 1 ) << width[ v ] ) - 1 : 0;
+  f.word = f.shift = 0;
+  if( ! width[ v ] )
+   continue;
+  std::size_t w = 0;
+  while( ( w < used.size() ) && ( used[ w ] + width[ v ] > 64 ) )
+   ++w;
+  if( w == used.size() )
+   used.push_back( 0 );
+  f.word = std::uint32_t( w );
+  f.shift = used[ w ];
+  used[ w ] += width[ v ];
+  }
+ f_words = used.size();
+
+ // the facts: those of variable v from v_atombeg[ v ]
+ v_atombeg.resize( n + 1 );
+ v_atombeg[ 0 ] = 0;
+ for( Block::Index v = 0 ; v < n ; ++v )
+  v_atombeg[ v + 1 ] = v_atombeg[ v ] + v_range[ v ];
+
+ // the available operators, with their preconditions and effects by
+ // increasing variable, those that ask two values of a variable left out
+ const auto value_of = [ & ]( Block::Index v , Block::Index d ) {
+  if( ( v >= n ) || ( d >= v_range[ v ] ) )
+   throw( std::invalid_argument( "PlanningSASTask::PlanningSASTask: a "
+				 "condition out of the ranges" ) );
+  return( Fact{ std::uint32_t( v ) , std::uint32_t( d ) } );
+  };
+ const auto by_var = []( const Fact & a , const Fact & b ) {
+  return( ( a.var < b.var ) || ( ( a.var == b.var ) &&
+				 ( a.value < b.value ) ) );
+  };
+ v_prebeg.push_back( 0 );
+ v_effbeg.push_back( 0 );
+ v_effwbeg.push_back( 0 );
+ std::vector< Fact > pre , eff;
+ for( Block::Index o = 0 ; o < pb.get_NOps() ; ++o ) {
+  if( ! pb.get_available( o ) )
+   continue;
+  const auto & op = pb.get_Op( o );
+  pre.clear();
+  eff.clear();
+  for( const auto & [ v , d ] : op.f_prevail )
+   pre.push_back( value_of( v , d ) );
+  for( const auto & e : op.f_effect ) {
+   if( e.f_pre >= 0 )
+    pre.push_back( value_of( e.f_var , Block::Index( e.f_pre ) ) );
+   eff.push_back( value_of( e.f_var , e.f_post ) );
+   }
+  std::sort( pre.begin() , pre.end() , by_var );
+  pre.erase( std::unique( pre.begin() , pre.end() ,
+			  []( const Fact & a , const Fact & b ) {
+			   return( ( a.var == b.var ) &&
+				   ( a.value == b.value ) ); } ) ,
+	     pre.end() );
+  if( std::adjacent_find( pre.begin() , pre.end() ,
+			  []( const Fact & a , const Fact & b ) {
+			   return( a.var == b.var ); } ) != pre.end() )
+   continue;  // two values of a variable: it never applies
+  std::sort( eff.begin() , eff.end() , by_var );
+  eff.erase( std::unique( eff.begin() , eff.end() ,
+			  []( const Fact & a , const Fact & b ) {
+			   return( ( a.var == b.var ) &&
+				   ( a.value == b.value ) ); } ) ,
+	     eff.end() );
+  if( std::adjacent_find( eff.begin() , eff.end() ,
+			  []( const Fact & a , const Fact & b ) {
+			   return( a.var == b.var ); } ) != eff.end() )
+   throw( std::invalid_argument( "PlanningSASTask::PlanningSASTask: the "
+				 "operator " + op.f_name + " gives two "
+				 "values to a variable" ) );
+  v_pbop.push_back( o );
+  v_cost.push_back( op.f_cost );
+  f_integer = f_integer && ( op.f_cost == std::floor( op.f_cost ) );
+  f_maxcost = std::max( f_maxcost , op.f_cost );
+  v_pre.insert( v_pre.end() , pre.begin() , pre.end() );
+  v_prebeg.push_back( std::uint32_t( v_pre.size() ) );
+  v_eff.insert( v_eff.end() , eff.begin() , eff.end() );
+  v_effbeg.push_back( std::uint32_t( v_eff.size() ) );
+  const auto first = v_effw.size();
+  for( const auto & e : eff ) {
+   const auto & f = v_field[ e.var ];
+   if( ! f.mask )
+    continue;
+   auto it = std::find_if( v_effw.begin() + first , v_effw.end() ,
+			   [ & ]( const WordBits & b ) {
+			    return( b.word == f.word ); } );
+   if( it == v_effw.end() ) {
+    v_effw.push_back( { f.word , 0 , 0 } );
+    it = v_effw.end() - 1;
+    }
+   it->mask |= f.mask << f.shift;
+   it->bits |= Word( e.value ) << f.shift;
+   }
+  v_effwbeg.push_back( std::uint32_t( v_effw.size() ) );
+  }
+
+ // the goal, also by word
+ for( const auto & [ v , d ] : pb.get_Goal() )
+  v_goal.push_back( value_of( v , d ) );
+ std::sort( v_goal.begin() , v_goal.end() , by_var );
+ for( const auto & g : v_goal ) {
+  const auto & f = v_field[ g.var ];
+  if( ! f.mask )
+   continue;
+  auto it = std::find_if( v_goalw.begin() , v_goalw.end() ,
+			  [ & ]( const WordBits & b ) {
+			   return( b.word == f.word ); } );
+  if( it == v_goalw.end() ) {
+   v_goalw.push_back( { f.word , 0 , 0 } );
+   it = v_goalw.end() - 1;
+   }
+  it->mask |= f.mask << f.shift;
+  it->bits |= Word( g.value ) << f.shift;
+  }
+
+ // the successor generator
+ const auto nops = v_cost.size();
+ v_genpos.assign( nops , 0 );
+ std::vector< std::uint32_t > ops( nops );
+ std::iota( ops.begin() , ops.end() , 0 );
+ build_node( ops );
+ v_genpos.clear();
+ v_genpos.shrink_to_fit();
+
+ // the achievers and the consumers of the facts: an operator that asks
+ // v = d and gives it does not achieve it
+ const auto natoms = v_atombeg[ n ];
+ v_achbeg.assign( natoms + 1 , 0 );
+ v_conbeg.assign( natoms + 1 , 0 );
+ const auto achieves = [ & ]( std::uint32_t o , const Fact & e ) {
+  for( const auto & p : preconditions( o ) )
+   if( p.var == e.var )
+    return( p.value != e.value );
+  return( true );
+  };
+ for( std::uint32_t o = 0 ; o < nops ; ++o ) {
+  for( const auto & p : preconditions( o ) )
+   ++v_conbeg[ atom( p.var , p.value ) + 1 ];
+  for( const auto & e : effects( o ) )
+   if( achieves( o , e ) )
+    ++v_achbeg[ atom( e.var , e.value ) + 1 ];
+  }
+ std::partial_sum( v_achbeg.begin() , v_achbeg.end() , v_achbeg.begin() );
+ std::partial_sum( v_conbeg.begin() , v_conbeg.end() , v_conbeg.begin() );
+ v_ach.resize( v_achbeg[ natoms ] );
+ v_con.resize( v_conbeg[ natoms ] );
+ std::vector< std::uint32_t > fa( v_achbeg.begin() , v_achbeg.end() - 1 );
+ std::vector< std::uint32_t > fc( v_conbeg.begin() , v_conbeg.end() - 1 );
+ for( std::uint32_t o = 0 ; o < nops ; ++o ) {
+  for( const auto & p : preconditions( o ) )
+   v_con[ fc[ atom( p.var , p.value ) ]++ ] = o;
+  for( const auto & e : effects( o ) )
+   if( achieves( o , e ) )
+    v_ach[ fa[ atom( e.var , e.value ) ]++ ] = o;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningSASTask::pack( const std::vector< Block::Index > & x ,
+			    Word * s ) const
+{
+ std::fill( s , s + f_words , Word( 0 ) );
+ for( std::size_t v = 0 ; v < v_field.size() ; ++v ) {
+  const auto & f = v_field[ v ];
+  s[ f.word ] |= ( Word( x[ v ] ) & f.mask ) << f.shift;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningSASTask::unpack( const Word * s ,
+			      std::vector< Block::Index > & x ) const
+{
+ x.resize( v_field.size() );
+ for( std::uint32_t v = 0 ; v < x.size() ; ++v )
+  x[ v ] = Block::Index( value( s , v ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningSASTask::values( const Word * s ,
+			      std::span< std::uint32_t > x ) const
+{
+ for( std::uint32_t v = 0 ; v < x.size() ; ++v )
+  x[ v ] = value( s , v );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::uint32_t PlanningSASTask::build_node( std::vector< std::uint32_t > & ops )
+{
+ const auto node = std::uint32_t( v_gen.size() );
+ v_gen.push_back( { kNone , 0 , kNone , 0 , 0 } );
+
+ // the operators whose preconditions have all been tested stay here, the
+ // others go down by the least variable of their first precondition not
+ // yet tested
+ std::vector< std::uint32_t > rest;
+ const auto beg = std::uint32_t( v_genop.size() );
+ std::uint32_t var = kNone;
+ for( auto o : ops ) {
+  const auto k = v_prebeg[ o ] + v_genpos[ o ];
+  if( k == v_prebeg[ o + 1 ] )
+   v_genop.push_back( o );
+  else {
+   rest.push_back( o );
+   var = std::min( var , v_pre[ k ].var );
+   }
+  }
+ v_gen[ node ].f_opbeg = beg;
+ v_gen[ node ].f_opend = std::uint32_t( v_genop.size() );
+ ops.clear();
+ ops.shrink_to_fit();
+ if( rest.empty() )
+  return( node );
+
+ std::vector< std::vector< std::uint32_t > > byval( v_range[ var ] );
+ std::vector< std::uint32_t > dontcare;
+ for( auto o : rest ) {
+  const auto & f = v_pre[ v_prebeg[ o ] + v_genpos[ o ] ];
+  if( f.var == var ) {
+   ++v_genpos[ o ];
+   byval[ f.value ].push_back( o );
+   }
+  else
+   dontcare.push_back( o );
+  }
+ rest.clear();
+ rest.shrink_to_fit();
+
+ const auto child = std::uint32_t( v_genchild.size() );
+ v_genchild.resize( child + v_range[ var ] , kNone );
+ v_gen[ node ].f_var = var;
+ v_gen[ node ].f_child = child;
+ for( std::uint32_t d = 0 ; d < byval.size() ; ++d )
+  if( ! byval[ d ].empty() ) {
+   const auto c = build_node( byval[ d ] );
+   v_genchild[ child + d ] = c;
+   }
+ if( ! dontcare.empty() ) {
+  const auto c = build_node( dontcare );
+  v_gen[ node ].f_dontcare = c;
+  }
+ return( node );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningSASTask::visit( std::uint32_t n , const Word * s ,
+			     std::vector< std::uint32_t > & ops ) const
+{
+ for( ; ; ) {
+  const auto & g = v_gen[ n ];
+  ops.insert( ops.end() , v_genop.begin() + g.f_opbeg ,
+	      v_genop.begin() + g.f_opend );
+  if( g.f_var == kNone )
+   return;
+  const auto c = v_genchild[ g.f_child + value( s , g.f_var ) ];
+  if( g.f_dontcare == kNone ) {
+   if( c == kNone )
+    return;
+   n = c;
+   }
+  else {
+   if( c != kNone )
+    visit( c , s , ops );
+   n = g.f_dontcare;
+   }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningSASTask::applicable( const Word * s ,
+				  std::vector< std::uint32_t > & ops ) const
+{
+ ops.clear();
+ if( ! v_gen.empty() )
+  visit( 0 , s , ops );
+ std::sort( ops.begin() , ops.end() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningSASTask::strong_stubborn_set( const Word * s ,
+				  std::vector< std::uint32_t > & ops ) const
+{
+ thread_local StubbornMarks m;
+ m.start( v_cost.size() , v_atombeg.back() );
+ const auto st = m.stamp;
+ for( auto o : ops )
+  m.appl[ o ] = st;
+
+ const auto add = [ & ]( std::uint32_t o ) {
+  if( m.in[ o ] != st ) {
+   m.in[ o ] = st;
+   m.queue.push_back( o );
+   }
+  };
+ // all the achievers of the fact a, the necessary enabling set of a
+ const auto achievers = [ & ]( std::uint32_t a ) {
+  if( m.achall[ a ] == st )
+   return;
+  m.achall[ a ] = m.achapp[ a ] = st;
+  for( auto k = v_achbeg[ a ] ; k < v_achbeg[ a + 1 ] ; ++k )
+   add( v_ach[ k ] );
+  };
+ // the applicable achievers of the fact a
+ const auto app_achievers = [ & ]( std::uint32_t a ) {
+  if( m.achapp[ a ] == st )
+   return;
+  m.achapp[ a ] = st;
+  for( auto k = v_achbeg[ a ] ; k < v_achbeg[ a + 1 ] ; ++k )
+   if( m.appl[ v_ach[ k ] ] == st )
+    add( v_ach[ k ] );
+  };
+ // the applicable consumers of the fact a
+ const auto app_consumers = [ & ]( std::uint32_t a ) {
+  if( m.con[ a ] == st )
+   return;
+  m.con[ a ] = st;
+  for( auto k = v_conbeg[ a ] ; k < v_conbeg[ a + 1 ] ; ++k )
+   if( m.appl[ v_con[ k ] ] == st )
+    add( v_con[ k ] );
+  };
+
+ // the first unsatisfied fact of the goal
+ bool goal = true;
+ for( const auto & g : v_goal )
+  if( value( s , g.var ) != g.value ) {
+   achievers( atom( g.var , g.value ) );
+   goal = false;
+   break;
+   }
+ if( goal )
+  return;
+
+ for( std::size_t i = 0 ; i < m.queue.size() ; ++i ) {
+  const auto o = m.queue[ i ];
+  const auto pre = preconditions( o );
+  if( m.appl[ o ] == st ) {
+   // the applicable operators that interfere with o
+   auto p = pre.begin();
+   for( const auto & e : effects( o ) ) {
+    while( ( p != pre.end() ) && ( p->var < e.var ) ) {
+     for( std::uint32_t d = 0 ; d < v_range[ p->var ] ; ++d )
+      if( d != p->value )
+       app_achievers( atom( p->var , d ) );
+     ++p;
+     }
+    const bool asked = ( p != pre.end() ) && ( p->var == e.var );
+    if( asked )
+     ++p;
+    const auto cur = value( s , e.var );
+    if( e.value != cur )
+     app_consumers( atom( e.var , cur ) );
+    for( std::uint32_t d = 0 ; d < v_range[ e.var ] ; ++d )
+     if( asked || ( d != e.value ) )
+      app_achievers( atom( e.var , d ) );
+    }
+   for( ; p != pre.end() ; ++p )
+    for( std::uint32_t d = 0 ; d < v_range[ p->var ] ; ++d )
+     if( d != p->value )
+      app_achievers( atom( p->var , d ) );
+   }
+  else {
+   // a necessary enabling set of o: the achievers of an unsatisfied
+   // precondition, one already in the set if there is one
+   std::uint32_t first = kNone;
+   bool done = false;
+   for( const auto & p : pre )
+    if( value( s , p.var ) != p.value ) {
+     const auto a = atom( p.var , p.value );
+     if( m.achall[ a ] == st ) {
+      done = true;
+      break;
+      }
+     if( first == kNone )
+      first = a;
+     }
+   if( ( ! done ) && ( first != kNone ) )
+    achievers( first );
+   }
+  }
+
+ ops.erase( std::remove_if( ops.begin() , ops.end() ,
+			    [ & ]( std::uint32_t o ) {
+			     return( m.in[ o ] != st ); } ) , ops.end() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*----------------------- End File PlanningSASTask.cpp ---------------------*/
+/*--------------------------------------------------------------------------*/

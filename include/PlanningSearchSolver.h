@@ -95,6 +95,21 @@ namespace SMSpp_di_unipi_it
  * computed is an error (the dual solution and the bound of the inner Solver do
  * not agree), so that h_P is never used when it is not a bound.
  *
+ * The search runs on the PlanningSASTask of the PlanningBlock [see
+ * PlanningSASTask.h]: a state is stored packed in words of bits, the
+ * operators applicable to it are found by the successor generator, the costs
+ * are integer (and the OPEN list a bucket queue) if those of the operators
+ * are integer and at most 2^20, real otherwise, and the sequential A* also
+ * keeps the cheapest goal generated and stops as soon as no state in OPEN
+ * has a smaller f [see SearchOptions::goal_at_generation of PBeFS], which
+ * spares the states of the last f layer. With intPSSStubborn 1 (the
+ * default) the successors of a state are only those of the applicable
+ * operators of a strong stubborn set of it [see
+ * PlanningSASTask::strong_stubborn_set()], which keeps an optimal plan; the
+ * pruning is given up for the rest of the search if after the first 1000
+ * states it has removed less than 20% of their applicable operators. With
+ * intPSSStubborn 0 every applicable operator gives a successor.
+ *
  * With dblMaxTime, after that many seconds every new state is a dead end,
  * the search ends, and compute() returns kStopTime; intMaxIter bounds the
  * number of states stored (in each worker for HDA*), and compute() returns
@@ -115,6 +130,7 @@ class PlanningSearchSolver : public Solver
   intPSSHeur = intLastAlgPar ,  ///< how the heuristic is computed
   intPSSMaxPot ,                ///< the most dual solutions kept
   intPSSSample ,                ///< the states sampled with intPSSHeur 2
+  intPSSStubborn ,              ///< whether the strong stubborn sets prune
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -221,6 +237,7 @@ class PlanningSearchSolver : public Solver
  int f_heur = 0;                         ///< intPSSHeur
  int f_maxpot = 32;                      ///< intPSSMaxPot
  int f_sample = 16;                      ///< intPSSSample
+ int f_stubborn = 1;                     ///< intPSSStubborn
 
  std::vector< Block::Index > v_plan;     ///< the plan found
  OFValue f_lb = -Inf< OFValue >();       ///< the lower bound

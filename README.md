@@ -45,7 +45,10 @@ installation scripts of the umbrella. `PlanningSearchSolver` finds an
 optimal plan by A* over the states of the task (HDA* on several workers),
 with the search of the library PBeFS and, as the heuristic of a state, the
 bound of an inner Solver of a copy of the `PlanningBlock` from that state,
-reoptimized from one state to the next as in `PlanningRelaxationSolver`.
+reoptimized from one state to the next as in `PlanningRelaxationSolver`;
+it stores the states packed in bits, finds the applicable operators by a
+successor generator and prunes the successors by strong stubborn sets
+(`intPSSStubborn`), all held by `PlanningSASTask`.
 
 
 ## Getting started

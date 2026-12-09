@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `PlanningSASTask`, the task of a `PlanningBlock` in the compact form of a
+  search: its states packed in words of bits, the operators applicable to
+  a state found by the successor generator (a decision tree on the
+  preconditions), the goal test on the packed words, and the strong
+  stubborn set of a state computed from the facts (the achievers of an
+  unsatisfied goal, the applicable operators that interfere with an
+  applicable one, the achievers of an unsatisfied precondition of one that
+  does not apply); it also reads as a factored description of the task
+  (variables, ranges, operators with their costs, preconditions and
+  effects, goal facts)
+- `intPSSStubborn` of `PlanningSearchSolver` (1 by default): the successors
+  of a state are only those of the applicable operators of a strong
+  stubborn set of it, the pruning being given up if after 1000 states it
+  has removed less than 20% of their applicable operators
 - initial module skeleton generated from ModuleTemplate
 - `PlanningRelaxationSolver`, the RelaxationSolver of an enumeration over
   the prefixes of the plans of a `PlanningBlock` (e.g., by
@@ -198,6 +212,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `PlanningSearchSolver` searches the packed states of the
+  `PlanningSASTask` of its `PlanningBlock` instead of the vectors of the
+  values of the variables, and finds the successors of a state by the
+  successor generator instead of a scan of all the operators; its costs are
+  integer, with the bucket queue as the OPEN list, when those of the
+  operators are integer and at most 2^20, and its sequential A* stops as
+  soon as no state in OPEN has an f below the cheapest goal generated; the
+  heuristics of `intPSSHeur` are those as before
 - PBeFS at the commit `fffa2f3` of its main (`PB_PBEFS_COMMIT`)
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
