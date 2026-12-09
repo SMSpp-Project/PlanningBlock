@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of a state are only those of the applicable operators of a strong
   stubborn set of it, the pruning being given up if after 1000 states it
   has removed less than 20% of their applicable operators
+
+- `intPSSHeur` 3 of `PlanningSearchSolver`: the heuristic is the saturated
+  cost partitioning over the projections of the task on its interesting
+  patterns of at most `intPSSSCPSize` variables (2 by default), the maximum
+  over one greedy order for the initial state and, with `intPSSSCPOrders`
+  greater than 1, the orders of states at the end of random walks that
+  raise the heuristic of some of 1000 sampled states, greedy or random by
+  `intPSSSCPGreedy`; the projections and the orders are those of PBeFS, on
+  the factored description of the `PlanningSASTask`
+
 - initial module skeleton generated from ModuleTemplate
 - `PlanningRelaxationSolver`, the RelaxationSolver of an enumeration over
   the prefixes of the plans of a `PlanningBlock` (e.g., by
@@ -221,7 +231,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   integer and at most 2^10 (the heap otherwise), and its sequential A*
   stops as soon as no state in OPEN has an f below the cheapest goal
   generated; the heuristics of `intPSSHeur` are those as before
-- PBeFS at the commit `fffa2f3` of its main (`PB_PBEFS_COMMIT`)
+- PBeFS at the commit `5d0a258`, which has the cost partitionings over
+  abstractions (`PB_PBEFS_COMMIT`)
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]

@@ -22,11 +22,15 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <random>
+#include <set>
 #include <shared_mutex>
+#include <span>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -37,6 +41,7 @@
 #include "PlanningSearchSolver.h"
 
 #include "PBeFS/astar/AStar.h"
+#include "PBeFS/astar/CostPartitioning.h"
 #include "PBeFS/astar/HDAStar.h"
 
 /*--------------------------------------------------------------------------*/
@@ -175,9 +180,410 @@ class Potentials {
  mutable std::shared_mutex f_mutex;
  };
 
+/*--------------------------------------------------------------------------*/
+
+/// the PlanningSASTask as a FactoredDomain of PBeFS [see FactoredDomain.h]
+/// over the unpacked states, the cost of an operator being its cost in the
+/// task times scale, rounded down
+class SASFactoredView {
+ public:
+
+ using state_type = TaskState;
+ using cost_type = std::int64_t;
+
+ SASFactoredView( const PlanningSASTask & task , double scale )
+  : f_task( task ) , v_cost( task.num_operators() ) {
+  for( std::uint32_t o = 0 ; o < v_cost.size() ; ++o )
+   v_cost[ o ] = cost_type( std::floor( task.operator_cost( o ) * scale ) );
+  std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
+  task.initial_state( w.data() );
+  task.unpack( w.data() , v_init );
+  }
+
+ [[nodiscard]] std::size_t num_variables( void ) const {
+  return( f_task.num_variables() );
+  }
+
+ [[nodiscard]] std::size_t range( std::uint32_t v ) const {
+  return( f_task.range( v ) );
+  }
+
+ [[nodiscard]] TaskState initial_state( void ) const { return( v_init ); }
+
+ [[nodiscard]] std::uint32_t value( const TaskState & s , std::uint32_t v )
+  const { return( std::uint32_t( s[ v ] ) ); }
+
+ void values( const TaskState & s , std::span< std::uint32_t > x ) const {
+  for( std::size_t v = 0 ; v < x.size() ; ++v )
+   x[ v ] = std::uint32_t( s[ v ] );
+  }
+
+ [[nodiscard]] std::size_t num_operators( void ) const {
+  return( v_cost.size() );
+  }
+
+ [[nodiscard]] cost_type operator_cost( std::uint32_t o ) const {
+  return( v_cost[ o ] );
+  }
+
+ template< class F >
+ void for_each_precondition( std::uint32_t o , F && f ) const {
+  f_task.for_each_precondition( o , f );
+  }
+
+ template< class F >
+ void for_each_effect( std::uint32_t o , F && f ) const {
+  f_task.for_each_effect( o , f );
+  }
+
+ template< class F >
+ void for_each_goal_fact( F && f ) const { f_task.for_each_goal_fact( f ); }
+
+ [[nodiscard]] std::string_view operator_name( std::uint32_t o ) const {
+  return( f_task.operator_name( o ) );
+  }
+
+ private:
+
+ const PlanningSASTask & f_task;
+ std::vector< cost_type > v_cost;
+ TaskState v_init;
+ };
+
+static_assert( pbefs::BulkFactoredDomain< SASFactoredView > );
+static_assert( pbefs::NamedFactoredDomain< SASFactoredView > );
+
+/*--------------------------------------------------------------------------*/
+
+/// the largest cost of an operator in the saturated cost partitioning
+constexpr double kMaxSCPOpCost = double( 1 << 20 );
+
+/// the most abstract states of a projection, and of all of them
+constexpr std::uint64_t kMaxSCPStates = std::uint64_t( 1 ) << 20;
+constexpr std::uint64_t kMaxSCPTotal = std::uint64_t( 1 ) << 24;
+
+/// the states sampled to choose the orders of the cost partitioning
+constexpr std::size_t kSCPSamples = 1000;
+
+/// the interesting patterns of at most k variables of the task of d
+/// (Pommerening, Röger and Helmert, IJCAI 2013), of at most kMaxSCPStates
+/// abstract states each and kMaxSCPTotal in all: the goal variables, and
+/// each pattern plus a variable that the causal graph links to it, if the
+/// causal graph restricted to the result is weakly connected and each of
+/// its variables reaches a goal variable of it by precondition arcs
+std::vector< std::vector< std::uint32_t > > interesting_patterns(
+				       const SASFactoredView & d , int k )
+{
+ const std::size_t nv = d.num_variables();
+ // the causal graph: the precondition arcs u -> v into each v, and the
+ // variables linked to each by an arc of any kind
+ std::vector< std::vector< std::uint32_t > > pred( nv ) , adj( nv );
+ std::vector< std::uint32_t > pre , eff;
+ for( std::uint32_t o = 0 ; o < d.num_operators() ; ++o ) {
+  pre.clear();
+  eff.clear();
+  d.for_each_precondition( o , [ & ]( std::uint32_t v , std::uint32_t ) {
+   pre.push_back( v );
+   } );
+  d.for_each_effect( o , [ & ]( std::uint32_t v , std::uint32_t ) {
+   eff.push_back( v );
+   } );
+  for( auto v : eff ) {
+   for( auto u : pre )
+    if( u != v ) {
+     pred[ v ].push_back( u );
+     adj[ v ].push_back( u );
+     adj[ u ].push_back( v );
+     }
+   for( auto w : eff )
+    if( w != v )
+     adj[ v ].push_back( w );
+   }
+  }
+ for( auto * g : { & pred , & adj } )
+  for( auto & l : *g ) {
+   std::sort( l.begin() , l.end() );
+   l.erase( std::unique( l.begin() , l.end() ) , l.end() );
+   }
+ std::vector< char > goal( nv , 0 );
+ d.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t ) {
+  goal[ v ] = 1;
+  } );
+
+ const auto in = []( const std::vector< std::uint32_t > & p ,
+		     std::uint32_t v ) {
+  return( std::binary_search( p.begin() , p.end() , v ) );
+  };
+ const auto interesting = [ & ]( const std::vector< std::uint32_t > & p ) {
+  std::vector< std::uint32_t > seen = { p[ 0 ] };
+  for( std::size_t i = 0 ; i < seen.size() ; ++i )
+   for( auto u : adj[ seen[ i ] ] )
+    if( in( p , u ) && ( std::find( seen.begin() , seen.end() , u ) ==
+			 seen.end() ) )
+     seen.push_back( u );
+  if( seen.size() < p.size() )
+   return( false );
+  seen.clear();
+  for( auto v : p )
+   if( goal[ v ] )
+    seen.push_back( v );
+  for( std::size_t i = 0 ; i < seen.size() ; ++i )
+   for( auto u : pred[ seen[ i ] ] )
+    if( in( p , u ) && ( std::find( seen.begin() , seen.end() , u ) ==
+			 seen.end() ) )
+     seen.push_back( u );
+  return( seen.size() == p.size() );
+  };
+ const auto states = [ & ]( const std::vector< std::uint32_t > & p ) {
+  std::uint64_t n = 1;
+  for( auto v : p ) {
+   n *= d.range( v );
+   if( n > kMaxSCPStates )
+    break;
+   }
+  return( n );
+  };
+
+ std::vector< std::vector< std::uint32_t > > all , level;
+ std::set< std::vector< std::uint32_t > > known;
+ std::uint64_t total = 0;
+ const auto add = [ & ]( std::vector< std::uint32_t > && p ,
+			 std::vector< std::vector< std::uint32_t > > & to ) {
+  const auto n = states( p );
+  if( ( n > kMaxSCPStates ) || ( total + n > kMaxSCPTotal ) ||
+      ( ! known.insert( p ).second ) || ( ! interesting( p ) ) )
+   return;
+  total += n;
+  to.push_back( std::move( p ) );
+  };
+ for( std::uint32_t v = 0 ; v < nv ; ++v )
+  if( goal[ v ] )
+   add( { v } , level );
+ for( int size = 1 ; ( size <= k ) && ( ! level.empty() ) ; ++size ) {
+  all.insert( all.end() , level.begin() , level.end() );
+  if( size == k )
+   break;
+  std::vector< std::vector< std::uint32_t > > next;
+  for( const auto & p : level )
+   for( auto u : p )
+    for( auto v : adj[ u ] )
+     if( ! in( p , v ) ) {
+      auto q = p;
+      q.insert( std::upper_bound( q.begin() , q.end() , v ) , v );
+      add( std::move( q ) , next );
+      }
+  level = std::move( next );
+  }
+ return( all );
+ }
+
+/// the saturated cost partitionings over the projections of a
+/// PlanningSASTask on its interesting patterns [see the comments of
+/// PlanningSearchSolver]: the projections are built, the orders computed
+/// and their tables put in a CostPartitionStore, whose maps compute the
+/// abstract states as the projections do, so that these are freed
+class SCPBuilder {
+ public:
+
+ using Store = pbefs::CostPartitionStore< TaskState >;
+ using Projection = pbefs::ExplicitAbstraction< TaskState >;
+
+ /// the store of the task, with at most orders orders (greedy or random)
+ /// of the projections on the interesting patterns of at most size
+ /// variables, none added once stop() is true; nullptr if there is no
+ /// projection
+ template< class Stop >
+ static std::unique_ptr< Store > build( const PlanningSASTask & task ,
+					int size , int orders , bool greedy ,
+					Stop && stop ) {
+  const double maxc = task.max_cost();
+  double scale = 1;
+  if( ( ! task.integer_costs() ) || ( maxc > kMaxSCPOpCost ) )
+   scale = maxc > 0 ? std::exp2( std::floor( std::log2( kMaxSCPOpCost /
+							   maxc ) ) ) : 1;
+  const SASFactoredView d( task , scale );
+  const TaskState s0 = d.initial_state();
+
+  // the projections that tell something
+  pbefs::ProjectionOptions po;
+  po.reachable_only = true;
+  po.max_states = kMaxSCPStates;
+  std::vector< Projection > proj;
+  std::vector< std::vector< std::uint32_t > > pats;
+  std::vector< std::vector< std::int64_t > > h , scf;
+  std::vector< std::int64_t > cost( d.num_operators() );
+  for( std::uint32_t o = 0 ; o < cost.size() ; ++o )
+   cost[ o ] = d.operator_cost( o );
+  const std::span< const std::int64_t > c( cost );
+  for( auto & p : interesting_patterns( d , std::max( size , 1 ) ) ) {
+   auto a = pbefs::projection( d , p , po );
+   auto ha = pbefs::goal_distances( a , c );
+   if( useless( a , ha , s0 ) )
+    continue;
+   scf.push_back( pbefs::saturated_costs(
+			 a , std::span< const std::int64_t >( ha ) ) );
+   h.push_back( std::move( ha ) );
+   proj.push_back( std::move( a ) );
+   pats.push_back( std::move( p ) );
+   }
+  if( proj.empty() )
+   return( nullptr );
+
+  std::vector< std::uint64_t > sizes;
+  std::vector< Store::map_type > maps;
+  for( std::size_t i = 0 ; i < proj.size() ; ++i ) {
+   sizes.push_back( proj[ i ].size() );
+   std::vector< std::uint64_t > mult( pats[ i ].size() );
+   std::uint64_t m = 1;
+   for( std::size_t j = 0 ; j < mult.size() ; ++j ) {
+    mult[ j ] = m;
+    m *= d.range( pats[ i ][ j ] );
+    }
+   maps.emplace_back( [ p = pats[ i ] , mult ]( const TaskState & s ) {
+    std::uint64_t a = 0;
+    for( std::size_t j = 0 ; j < p.size() ; ++j )
+     a += std::uint64_t( s[ p[ j ] ] ) * mult[ j ];
+    return( a );
+    } );
+   }
+  auto store = std::make_unique< Store >( std::move( sizes ) , maps ,
+					  task.integer_costs() );
+
+  // the order of a state, and its tables (empty if a distance does not
+  // fit them)
+  std::mt19937_64 gen( 0 );
+  std::vector< std::uint64_t > at( proj.size() );
+  const auto tables_of = [ & ]( const TaskState & s ) {
+   std::vector< std::uint32_t > order;
+   if( greedy ) {
+    for( std::size_t i = 0 ; i < proj.size() ; ++i )
+     at[ i ] = maps[ i ]( s );
+    order = pbefs::greedy_order(
+		    std::span< const std::vector< std::int64_t > >( h ) ,
+		    std::span< const std::vector< std::int64_t > >( scf ) ,
+		    std::span< const std::uint64_t >( at ) );
+    }
+   else
+    order = pbefs::random_order( proj.size() , gen() );
+   try {
+    return( pbefs::saturated_partition(
+		     std::span< const Projection >( proj ) ,
+		     std::span< const std::uint32_t >( order ) , c ) );
+    }
+   catch( const std::overflow_error & ) {
+    return( std::vector< std::vector< std::int32_t > >() );
+    }
+   };
+
+  auto first = tables_of( s0 );
+  if( first.empty() )
+   return( store );
+  store->add_order( first , scale );
+  if( orders <= 1 )
+   return( store );
+
+  // the states at the end of random walks from the initial state, of a
+  // length drawn between 1 and twice its heuristic over the mean cost
+  const double h0 = store->value( s0 ) * scale;
+  if( ! std::isfinite( h0 ) )
+   return( store );
+  double mean = 0;
+  for( auto x : cost )
+   mean += double( x );
+  mean = cost.empty() ? 1 : std::max( mean / double( cost.size() ) , 1.0 );
+  const int len = std::max( 1 , int( std::ceil( 2 * h0 / mean ) ) );
+  std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
+  std::vector< std::uint32_t > ops;
+  const auto walk = [ & ]( void ) {
+   const int l = std::uniform_int_distribution< int >( 1 , len )( gen );
+   task.initial_state( w.data() );
+   for( int t = 0 ; t < l ; ++t ) {
+    task.applicable( w.data() , ops );
+    if( ops.empty() )
+     task.initial_state( w.data() );
+    else
+     task.apply( ops[ std::uniform_int_distribution< std::size_t >(
+			     0 , ops.size() - 1 )( gen ) ] , w.data() );
+    }
+   TaskState x;
+   task.unpack( w.data() , x );
+   return( x );
+   };
+
+  // the abstract states of the samples, and the best sum of each so far
+  // (that of the first order); a dead end is no longer looked at
+  constexpr std::int64_t dead = std::numeric_limits< std::int64_t >::max();
+  constexpr std::int64_t minus = std::numeric_limits< std::int64_t >::min();
+  std::vector< std::vector< std::uint64_t > > sat( kSCPSamples );
+  for( auto & a : sat ) {
+   const TaskState x = walk();
+   a.resize( proj.size() );
+   for( std::size_t i = 0 ; i < proj.size() ; ++i )
+    a[ i ] = maps[ i ]( x );
+   }
+  const auto sum = [ & ]( const std::vector< std::vector< std::int32_t > > &
+			  t , const std::vector< std::uint64_t > & a ) {
+   std::int64_t r = 0;
+   for( std::size_t i = 0 ; i < t.size() ; ++i )
+    if( ! t[ i ].empty() ) {
+     const std::int32_t v = t[ i ][ a[ i ] ];
+     if( v == pbefs::cp_dead_end )
+      return( dead );
+     if( v == pbefs::cp_minus_infinity )
+      return( minus );
+     r += v;
+     }
+   return( r );
+   };
+  std::vector< std::int64_t > best( kSCPSamples );
+  for( std::size_t j = 0 ; j < kSCPSamples ; ++j )
+   best[ j ] = sum( first , sat[ j ] );
+
+  for( int k = 1 ; ( k < orders ) && ( ! stop() ) ; ++k ) {
+   auto t = tables_of( walk() );
+   if( t.empty() )
+    continue;
+   bool better = false;
+   for( std::size_t j = 0 ; j < kSCPSamples ; ++j )
+    if( best[ j ] != dead ) {
+     const auto v = sum( t , sat[ j ] );
+     if( v > best[ j ] ) {
+      best[ j ] = v;
+      better = true;
+      }
+     }
+   if( better )
+    store->add_order( std::move( t ) , scale );
+   }
+  return( store );
+  }
+
+ private:
+
+ /// true if the projection a, of goal distances h, gives 0 in each of its
+ /// states reached from the image of s0, i.e., in each that is the image
+ /// of s0 or the end of a transition [see ProjectionOptions::reachable_only]
+ static bool useless( const Projection & a ,
+		      const std::vector< std::int64_t > & h ,
+		      const TaskState & s0 ) {
+  if( h[ a.abstract_state( s0 ) ] != 0 )
+   return( false );
+  bool zero = true;
+  for( std::uint64_t b = 0 ; zero && ( b < a.size() ) ; ++b )
+   a.for_each_labelled_predecessor( b , [ & ]( std::uint64_t x ,
+					       std::uint32_t ) {
+    zero = zero && ( h[ x ] == 0 ) && ( h[ b ] == 0 );
+    } );
+  return( zero );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+
 /// the heuristic of the searches over the states of the task of a
 /// PlanningBlock: the bound of the inner Solver of a copy of it per worker,
-/// or the potentials of its dual solutions [see the comments of
+/// the potentials of its dual solutions, or the saturated cost
+/// partitionings over its projections [see the comments of
 /// PlanningSearchSolver]
 class TaskHeuristic {
  public:
@@ -199,6 +605,10 @@ class TaskHeuristic {
    }
   if( f_heur == 2 )
    return( cheap_heuristic( s ) );
+  if( f_heur == 3 ) {
+   f_evaluated.fetch_add( 1 , std::memory_order_relaxed );
+   return( f_store ? f_store->heuristic< double >( s ) : 0 );
+   }
   if( f_bscfg.empty() )
    return( 0 );
   return( relaxation( s , f_heur == 1 ) );
@@ -242,6 +652,18 @@ class TaskHeuristic {
     }
    ( void ) relaxation( s , true );
    }
+  }
+
+ /// with intPSSHeur 3, the saturated cost partitionings over the
+ /// projections of task on its interesting patterns of at most size
+ /// variables, with at most orders orders, greedy or random
+ void build_scp( const PlanningSASTask & task , int size , int orders ,
+		 bool greedy ) {
+  f_store = SCPBuilder::build( task , size , orders , greedy , [ & ]() {
+   const std::chrono::duration< double > t =
+                               std::chrono::steady_clock::now() - f_start;
+   return( t.count() > f_maxtime );
+   } );
   }
 
  [[nodiscard]] bool stopped( void ) const { return( f_stopped ); }
@@ -329,6 +751,7 @@ class TaskHeuristic {
  bool f_integer;
  mutable std::mutex f_mutex;
  mutable std::map< std::thread::id , std::unique_ptr< Worker > > m_workers;
+ std::unique_ptr< SCPBuilder::Store > f_store;
  mutable std::atomic< std::uint64_t > f_evaluated = 0;
  mutable std::atomic< bool > f_stopped = false;
  };
@@ -593,6 +1016,9 @@ void PlanningSearchSolver::set_par( idx_type par , int value )
   case( intPSSMaxPot ):   f_maxpot = value; return;
   case( intPSSSample ):   f_sample = value; return;
   case( intPSSStubborn ): f_stubborn = value; return;
+  case( intPSSSCPSize ):  f_scpsize = value; return;
+  case( intPSSSCPOrders ): f_scporders = value; return;
+  case( intPSSSCPGreedy ): f_scpgreedy = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -641,6 +1067,9 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
   case( intPSSMaxPot ):   return( f_maxpot );
   case( intPSSSample ):   return( f_sample );
   case( intPSSStubborn ): return( f_stubborn );
+  case( intPSSSCPSize ):  return( f_scpsize );
+  case( intPSSSCPOrders ): return( f_scporders );
+  case( intPSSSCPGreedy ): return( f_scpgreedy );
   default: return( Solver::get_int_par( par ) );
   }
  }
@@ -654,6 +1083,9 @@ int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
   case( intPSSMaxPot ):   return( 32 );
   case( intPSSSample ):   return( 16 );
   case( intPSSStubborn ): return( 1 );
+  case( intPSSSCPSize ):  return( 2 );
+  case( intPSSSCPOrders ): return( 1 );
+  case( intPSSSCPGreedy ): return( 1 );
   default: return( Solver::get_dflt_int_par( par ) );
   }
  }
@@ -671,6 +1103,12 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
   return( intPSSSample );
  if( name == "intPSSStubborn" )
   return( intPSSStubborn );
+ if( name == "intPSSSCPSize" )
+  return( intPSSSCPSize );
+ if( name == "intPSSSCPOrders" )
+  return( intPSSSCPOrders );
+ if( name == "intPSSSCPGreedy" )
+  return( intPSSSCPGreedy );
  return( Solver::int_par_str2idx( name ) );
  }
 
@@ -679,8 +1117,9 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
 const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
  const
 {
- static const std::array< std::string , 4 > names = {
-  "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" };
+ static const std::array< std::string , 7 > names = {
+  "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" ,
+  "intPSSSCPSize" , "intPSSSCPOrders" , "intPSSSCPGreedy" };
  if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
   return( names[ idx - intPSSHeur ] );
  return( Solver::int_par_idx2str( idx ) );
@@ -743,10 +1182,12 @@ int PlanningSearchSolver::compute( bool changedvars )
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
  const PlanningSASTask task( *f_pb );
- const TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
-			   task.integer_costs() );
+ TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
+		     task.integer_costs() );
  if( f_heur == 2 )
   heur.sample( f_sample );
+ if( f_heur == 3 )
+  heur.build_scp( task , f_scpsize , f_scporders , f_scpgreedy != 0 );
  StubbornPruning pruning;
  StubbornPruning * const pr = f_stubborn ? & pruning : nullptr;
  const bool lazy = ( f_heur == 1 );

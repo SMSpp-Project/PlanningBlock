@@ -25,7 +25,9 @@
  * after a change of the initial state, and checks its plans.
  * PlanningSearchSolver, with no inner Solver (a uniform-cost search), finds
  * the optimal plans of both tasks by A* and by HDA* on two workers, with
- * the strong stubborn sets and without.
+ * the strong stubborn sets and without, and so it does with the saturated
+ * cost partitioning over projections as the heuristic, with one order and
+ * with four.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -913,16 +915,17 @@ void test_fast_downward( const char * file , double opt ,
  p.unregister_Solvers( true );
  }
 
-/// the optimal plan of PlanningSearchSolver with h = 0, on threads workers,
-/// with the strong stubborn sets or without
+/// the optimal plan of PlanningSearchSolver on threads workers, with the
+/// strong stubborn sets or without, with h = 0 (scp 0) or the saturated
+/// cost partitioning over projections of scp orders
 
 void test_search( const char * file , double opt , int threads ,
-		  int stubborn )
+		  int stubborn , int scp = 0 )
 {
  const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
                         std::to_string( threads ) + " workers, " +
                         "intPSSStubborn " + std::to_string( stubborn ) +
-                        ": ";
+                        ", " + std::to_string( scp ) + " SCP orders: ";
  PlanningBlock p;
  load( p , file );
  auto s = dynamic_cast< PlanningSearchSolver * >(
@@ -931,6 +934,10 @@ void test_search( const char * file , double opt , int threads ,
  p.register_Solver( s );
  s->set_par( Solver::intMaxThread , threads );
  s->set_par( PlanningSearchSolver::intPSSStubborn , stubborn );
+ if( scp > 0 ) {
+  s->set_par( PlanningSearchSolver::intPSSHeur , 3 );
+  s->set_par( PlanningSearchSolver::intPSSSCPOrders , scp );
+  }
  double cost;
  check( ( s->compute() == Solver::kOK ) &&
 	( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
@@ -985,8 +992,10 @@ int main( int argc , char ** argv )
   test_fast_downward( "line.sas" , 3 , driver , python );
   for( int threads : { 1 , 2 } )
    for( int stubborn : { 0 , 1 } ) {
-    test_search( "gripper.sas" , 7 , threads , stubborn );
-    test_search( "line.sas" , 3 , threads , stubborn );
+    for( int scp : { 0 , 1 , 4 } ) {
+     test_search( "gripper.sas" , 7 , threads , stubborn , scp );
+     test_search( "line.sas" , 3 , threads , stubborn , scp );
+     }
     }
   }
  catch( std::exception & e ) {

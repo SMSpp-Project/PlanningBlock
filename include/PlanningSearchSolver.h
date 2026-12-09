@@ -5,8 +5,9 @@
  * Header file for the class PlanningSearchSolver, the :Solver of a
  * PlanningBlock that finds an optimal plan by the best-first search A*
  * over the states of the task (or its parallel form HDA*), run by the
- * library PBeFS, with the bound of an inner Solver of the PlanningBlock as
- * the heuristic.
+ * library PBeFS, with the bound of an inner Solver of the PlanningBlock, or
+ * a saturated cost partitioning over projections of the task, as the
+ * heuristic.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -95,6 +96,30 @@ namespace SMSpp_di_unipi_it
  * computed is an error (the dual solution and the bound of the inner Solver do
  * not agree), so that h_P is never used when it is not a bound.
  *
+ * intPSSHeur 3 computes the heuristic without the inner Solver (str_PSS_BSCfg
+ * is not used), as the saturated cost partitioning of Seipp, Keller and
+ * Helmert (JAIR 2020) over the projections of the task, by the cost
+ * partitionings of PBeFS on the factored description of the PlanningSASTask.
+ * The projections are on the interesting patterns of Pommerening, Röger and
+ * Helmert (IJCAI 2013) of at most intPSSSCPSize variables (2 by default),
+ * i.e., the sets of variables that the causal graph connects and in which
+ * each variable reaches a goal variable by precondition arcs (those of one
+ * variable are the goal variables), found by adding one variable at a time;
+ * a projection keeps only the abstract states that the image of the initial
+ * state reaches, and one whose goal distances are all 0 is left out. The
+ * heuristic of a state is the maximum over some orders of the projections of
+ * the sums of their goal distances under the saturated costs, a state being
+ * a dead end if one of them is infinite. The first order is that of the
+ * initial state; each of the other intPSSSCPOrders - 1 (0 by default) is that
+ * of a state at the end of a random walk from the initial state, and is kept
+ * only if it raises the heuristic of one of 1000 states sampled the same way.
+ * With intPSSSCPGreedy 1 (the default) the order of a state is the greedy one
+ * by the score h / stolen of Seipp, Keller and Helmert, with 0 a random one.
+ * The costs are those of the operators if they are integer and at most 2^20,
+ * otherwise those times the power of 2 that brings the largest to at most
+ * 2^20, rounded down, the heuristic being divided back; no order is added
+ * after dblMaxTime seconds.
+ *
  * The search runs on the PlanningSASTask of the PlanningBlock [see
  * PlanningSASTask.h]: a state is stored packed in words of bits, the
  * operators applicable to it are found by the successor generator, the costs
@@ -132,6 +157,9 @@ class PlanningSearchSolver : public Solver
   intPSSMaxPot ,                ///< the most dual solutions kept
   intPSSSample ,                ///< the states sampled with intPSSHeur 2
   intPSSStubborn ,              ///< whether the strong stubborn sets prune
+  intPSSSCPSize ,               ///< the most variables of a pattern
+  intPSSSCPOrders ,             ///< the orders of the cost partitioning
+  intPSSSCPGreedy ,             ///< greedy (1) or random (0) orders
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -239,6 +267,9 @@ class PlanningSearchSolver : public Solver
  int f_maxpot = 32;                      ///< intPSSMaxPot
  int f_sample = 16;                      ///< intPSSSample
  int f_stubborn = 1;                     ///< intPSSStubborn
+ int f_scpsize = 2;                      ///< intPSSSCPSize
+ int f_scporders = 1;                    ///< intPSSSCPOrders
+ int f_scpgreedy = 1;                    ///< intPSSSCPGreedy
 
  std::vector< Block::Index > v_plan;     ///< the plan found
  OFValue f_lb = -Inf< OFValue >();       ///< the lower bound
