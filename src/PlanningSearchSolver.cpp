@@ -721,44 +721,41 @@ class TaskHeuristic {
 
 /*--------------------------------------------------------------------------*/
 
-/// the pruning of the successors of a state to the applicable operators of
-/// a strong stubborn set of it [see PlanningSASTask::strong_stubborn_set()],
-/// given up for good if after kCheck states it has removed less than the
-/// fraction kRatio of the applicable operators
+/// the strong stubborn sets as the pruning of the successors of a SASDomain
+/// [see SuccessorPruning and PlanningSASTask::strong_stubborn_set()],
+/// given up for good if after kCheck states it has removed at most the
+/// fraction kRatio of the applicable operators [see PruningSwitchOff]
 class StubbornPruning {
  public:
 
  static constexpr std::uint64_t kCheck = 1000;  ///< the states checked
  static constexpr double kRatio = 0.2;          ///< the least pruning
 
- /// reduces ops, the applicable operators of s, to those of a strong
- /// stubborn set of s, unless the pruning has been given up
- void prune( const PlanningSASTask & task , const Word * s ,
-	     std::vector< std::uint32_t > & ops ) {
-  if( ! f_on.load( std::memory_order_relaxed ) )
-   return;
-  if( task.is_goal( s ) )
-   return;
+ /// writes into ops the applicable operators of s in a strong stubborn set
+ /// of s and returns true, or returns false, ops empty, if s is a goal or
+ /// the pruning has been given up
+ template< class D >
+ bool select( const D & d , const typename D::state_type & s ,
+	      std::vector< std::uint32_t > & ops ) const {
+  ops.clear();
+  if( f_off.off() || d.task().is_goal( s.data() ) )
+   return( false );
+  d.task().applicable( s.data() , ops );
   const auto before = ops.size();
-  task.strong_stubborn_set( s , ops );
-  if( f_checked.load( std::memory_order_relaxed ) )
-   return;
-  f_applicable += before;
-  f_pruned += before - ops.size();
-  if( ++f_states == kCheck ) {
-   f_checked = true;
-   if( double( f_pruned ) < kRatio * double( f_applicable ) )
-    f_on = false;
-   }
+  d.task().strong_stubborn_set( s.data() , ops );
+  if( f_off.counting() )
+   f_off.record( before , ops.size() );
+  return( true );
+  }
+
+ /// the counters
+ [[nodiscard]] pbefs::PruningStats stats( void ) const noexcept {
+  return( f_off.stats() );
   }
 
  private:
 
- std::atomic< bool > f_on = true;
- std::atomic< bool > f_checked = false;
- std::atomic< std::uint64_t > f_states = 0;
- std::atomic< std::uint64_t > f_applicable = 0;
- std::atomic< std::uint64_t > f_pruned = 0;
+ pbefs::PruningSwitchOff f_off{ true , kRatio , kCheck };
  };
 
 /*--------------------------------------------------------------------------*/
@@ -767,8 +764,8 @@ class StubbornPruning {
 /// packed in a State (an array of words, or a vector of them), at the costs
 /// of type Cost (std::int64_t if the costs of the operators are integer,
 /// double otherwise), whose heuristic is that of a TaskHeuristic on the
-/// values of the variables and whose successors are pruned by the
-/// StubbornPruning, if any
+/// values of the variables and whose successors the searches prune by the
+/// StubbornPruning, if any [see PruningDomain]
 template< class State , class Cost >
 class SASDomain {
  public:
@@ -777,7 +774,7 @@ class SASDomain {
  using cost_type = Cost;
 
  SASDomain( const PlanningSASTask & task , const TaskHeuristic & heur ,
-	    StubbornPruning * pruning )
+	    const StubbornPruning * pruning )
   : f_task( task ) , f_heur( heur ) , f_pruning( pruning ) {}
 
  [[nodiscard]] State initial_state( void ) const {
@@ -807,18 +804,32 @@ class SASDomain {
   return( f_task.hash( s.data() ) );
   }
 
- /// the successors of s, without their heuristic
+ /// the task
+ [[nodiscard]] const PlanningSASTask & task( void ) const { return( f_task ); }
+
+ /// the pruning of the successors, nullptr if off
+ [[nodiscard]] const StubbornPruning * pruning( void ) const noexcept {
+  return( f_pruning );
+  }
+
+ /// the successors of s, all of them, without their heuristic
  template< class F >
  void for_each_successor_state( const State & s , F && f ) const {
   thread_local std::vector< std::uint32_t > ops;
   f_task.applicable( s.data() , ops );
-  if( f_pruning )
-   f_pruning->prune( f_task , s.data() , ops );
-  for( auto o : ops ) {
-   State t = s;
-   f_task.apply( o , t.data() );
-   f( t , Cost( f_task.operator_cost( o ) ) );
-   }
+  for( auto o : ops )
+   f( successor( s , o ) , Cost( f_task.operator_cost( o ) ) );
+  }
+
+ /// the successors of s by the operators ops, applicable to s, without
+ /// their heuristic
+ template< class F >
+ void for_each_successor_of( const State & s , std::uint8_t ,
+			     std::span< const std::uint32_t > ops ,
+			     F && f ) const {
+  for( auto o : ops )
+   f( successor( s , o ) , Cost( f_task.operator_cost( o ) ) ,
+      pbefs::no_op );
   }
 
  /// the successors of s, with their heuristic
@@ -837,6 +848,13 @@ class SASDomain {
   }
 
  private:
+
+ /// the state reached from s by the operator o, applicable to s
+ [[nodiscard]] State successor( const State & s , std::uint32_t o ) const {
+  State t = s;
+  f_task.apply( o , t.data() );
+  return( t );
+  }
 
  /// a state of all zeros, of the words of the task
  [[nodiscard]] State make( void ) const {
@@ -865,7 +883,7 @@ class SASDomain {
 
  const PlanningSASTask & f_task;
  const TaskHeuristic & f_heur;
- StubbornPruning * f_pruning;
+ const StubbornPruning * f_pruning;
  };
 
 /*--------------------------------------------------------------------------*/
@@ -883,8 +901,8 @@ struct Outcome {
 /// if Buckets (integer costs only), the heap otherwise
 template< class State , class Cost , bool Buckets >
 Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
-		StubbornPruning * pruning , unsigned threads , bool lazy ,
-		std::size_t limit )
+		const StubbornPruning * pruning , unsigned threads ,
+		bool lazy , std::size_t limit )
 {
  using D = SASDomain< State , Cost >;
  using NodeT = pbefs::search_node_t< D >;
@@ -892,6 +910,8 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 				  pbefs::HeapOpenList< NodeT > >;
  static_assert( std::is_integral_v< Cost > || ( ! Buckets ) ,
 		"search: the bucket queue needs integer costs" );
+ static_assert( pbefs::PruningDomain< D > ,
+		"search: the searches do not see the stubborn sets" );
  const D d( task , heur , pruning );
  pbefs::Solution< State , Cost > sol;
  if( threads > 1 ) {
@@ -924,7 +944,8 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 /// words to a vector of them
 template< class Cost , bool Buckets >
 Outcome search_words( const PlanningSASTask & task ,
-		      const TaskHeuristic & heur , StubbornPruning * pruning ,
+		      const TaskHeuristic & heur ,
+		      const StubbornPruning * pruning ,
 		      unsigned threads , bool lazy , std::size_t limit )
 {
  const auto run = [ & ]< class State >( void ) {
@@ -1152,7 +1173,7 @@ int PlanningSearchSolver::compute( bool changedvars )
  if( f_heur == 3 )
   heur.build_scp( task , f_scpsize , f_scporders , f_scpgreedy != 0 );
  StubbornPruning pruning;
- StubbornPruning * const pr = f_stubborn ? & pruning : nullptr;
+ const StubbornPruning * const pr = f_stubborn ? & pruning : nullptr;
  const bool lazy = ( f_heur == 1 );
  const auto limit = std::size_t( std::max( f_maxiter , 0 ) );
  Outcome sol;

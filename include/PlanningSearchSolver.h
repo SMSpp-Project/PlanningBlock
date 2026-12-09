@@ -133,7 +133,7 @@ namespace SMSpp_di_unipi_it
  * of the applicable operators of a strong stubborn set of it [see
  * PlanningSASTask::strong_stubborn_set()], which keeps an optimal plan; the
  * pruning is given up for the rest of the search if after the first 1000
- * states it has removed less than 20% of their applicable operators. With
+ * states it has removed at most 20% of their applicable operators. With
  * intPSSStubborn 0 every applicable operator gives a successor.
  *
  * With dblMaxTime, after that many seconds every new state is a dead end,
