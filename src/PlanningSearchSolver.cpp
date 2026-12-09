@@ -723,7 +723,7 @@ class TaskHeuristic {
 
 /// the strong stubborn sets as the pruning of the successors of a SASDomain
 /// [see SuccessorPruning and PlanningSASTask::strong_stubborn_set()],
-/// given up for good if after kCheck states it has removed at most the
+/// given up for good if after kCheck states it has removed less than the
 /// fraction kRatio of the applicable operators [see PruningSwitchOff]
 class StubbornPruning {
  public:
@@ -731,20 +731,21 @@ class StubbornPruning {
  static constexpr std::uint64_t kCheck = 1000;  ///< the states checked
  static constexpr double kRatio = 0.2;          ///< the least pruning
 
- /// writes into ops the applicable operators of s in a strong stubborn set
- /// of s and returns true, or returns false, ops empty, if s is a goal or
- /// the pruning has been given up
+ /// writes into ops the operators of app, those applicable to s, in a
+ /// strong stubborn set of s and returns true, or returns false, ops
+ /// empty, if s is a goal or the pruning has been given up
  template< class D >
  bool select( const D & d , const typename D::state_type & s ,
+	      const pbefs::ApplicableOperators< D > & app ,
 	      std::vector< std::uint32_t > & ops ) const {
   ops.clear();
   if( f_off.off() || d.task().is_goal( s.data() ) )
    return( false );
-  d.task().applicable( s.data() , ops );
-  const auto before = ops.size();
+  const auto all = app.get();
+  ops.assign( all.begin() , all.end() );
   d.task().strong_stubborn_set( s.data() , ops );
   if( f_off.counting() )
-   f_off.record( before , ops.size() );
+   f_off.record( all.size() , ops.size() );
   return( true );
   }
 
@@ -755,7 +756,7 @@ class StubbornPruning {
 
  private:
 
- pbefs::PruningSwitchOff f_off{ true , kRatio , kCheck };
+ pbefs::PruningSwitchOff f_off{ true , kRatio , kCheck , true };
  };
 
 /*--------------------------------------------------------------------------*/
@@ -772,6 +773,7 @@ class SASDomain {
 
  using state_type = State;
  using cost_type = Cost;
+ using operator_type = std::uint32_t;
 
  SASDomain( const PlanningSASTask & task , const TaskHeuristic & heur ,
 	    const StubbornPruning * pruning )
@@ -821,15 +823,26 @@ class SASDomain {
    f( successor( s , o ) , Cost( f_task.operator_cost( o ) ) );
   }
 
+ /// appends to ops the operators applicable to s, by increasing index
+ void applicable_operators( const State & s ,
+			    std::vector< std::uint32_t > & ops ) const {
+  if( ops.empty() ) {
+   f_task.applicable( s.data() , ops );
+   return;
+   }
+  thread_local std::vector< std::uint32_t > more;
+  f_task.applicable( s.data() , more );
+  ops.insert( ops.end() , more.begin() , more.end() );
+  }
+
  /// the successors of s by the operators ops, applicable to s, without
  /// their heuristic
  template< class F >
- void for_each_successor_of( const State & s , std::uint8_t ,
+ void for_each_successor_of( const State & s ,
 			     std::span< const std::uint32_t > ops ,
 			     F && f ) const {
   for( auto o : ops )
-   f( successor( s , o ) , Cost( f_task.operator_cost( o ) ) ,
-      pbefs::no_op );
+   f( successor( s , o ) , Cost( f_task.operator_cost( o ) ) );
   }
 
  /// the successors of s, with their heuristic
