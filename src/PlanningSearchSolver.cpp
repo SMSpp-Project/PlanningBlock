@@ -16,10 +16,12 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -68,11 +70,18 @@ using TaskState = std::vector< Index >;
 using Word = PlanningSASTask::Word;
 
 /// the largest cost of an operator with which the searches have integer
-/// costs, if all of them are integer
-constexpr double kMaxIntOpCost = double( 1 << 20 );
+/// costs, of 64 bits, if all of them are integer: a node of a search is at
+/// the end of a path of the tree of its stored nodes, fewer than 2^44 in
+/// any memory, so that its g is below 2^62
+constexpr double kMaxIntOpCost = double( 1 << 18 );
+
+/// the largest cost of an operator with which the OPEN list of the
+/// searches with integer costs is the bucket queue, whose memory grows with
+/// the values of f and g, the heap otherwise
+constexpr double kMaxBucketOpCost = double( 1 << 10 );
 
 /// the largest finite heuristic value with integer costs
-constexpr int kMaxIntCost = 1 << 30;
+constexpr std::int64_t kMaxIntCost = std::int64_t( 1 ) << 61;
 
 /// the copy of the PlanningBlock of a worker, with its inner Solver
 struct Worker {
@@ -370,10 +379,10 @@ class StubbornPruning {
 
 /// the domain of the searches of PBeFS over the states of a PlanningSASTask,
 /// packed in a State (an array of words, or a vector of them), at the costs
-/// of type Cost (int if the costs of the operators are integer, double
-/// otherwise), whose heuristic is that of a TaskHeuristic on the values of
-/// the variables and whose successors are pruned by the StubbornPruning, if
-/// any
+/// of type Cost (std::int64_t if the costs of the operators are integer,
+/// double otherwise), whose heuristic is that of a TaskHeuristic on the
+/// values of the variables and whose successors are pruned by the
+/// StubbornPruning, if any
 template< class State , class Cost >
 class SASDomain {
  public:
@@ -446,7 +455,7 @@ class SASDomain {
  /// a state of all zeros, of the words of the task
  [[nodiscard]] State make( void ) const {
   if constexpr( std::is_same_v< State , std::vector< Word > > )
-   return( State( f_task.words() , 0 ) );
+   return( State( f_task.words() , Word( 0 ) ) );
   else
    return( State{} );
   }
@@ -484,13 +493,19 @@ struct Outcome {
  };
 
 /// A* (HDA* on threads > 1 workers) over the states of task packed in a
-/// State, at the costs of type Cost
-template< class State , class Cost >
+/// State, at the costs of type Cost, with the bucket queue as the OPEN list
+/// if Buckets (integer costs only), the heap otherwise
+template< class State , class Cost , bool Buckets >
 Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 		StubbornPruning * pruning , unsigned threads , bool lazy ,
 		std::size_t limit )
 {
  using D = SASDomain< State , Cost >;
+ using NodeT = pbefs::search_node_t< D >;
+ using Open = std::conditional_t< Buckets , pbefs::BucketOpenList< NodeT > ,
+				  pbefs::HeapOpenList< NodeT > >;
+ static_assert( std::is_integral_v< Cost > || ( ! Buckets ) ,
+		"search: the bucket queue needs integer costs" );
  const D d( task , heur , pruning );
  pbefs::Solution< State , Cost > sol;
  if( threads > 1 ) {
@@ -499,7 +514,8 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
   o.lazy_heuristic = lazy;
   o.node_limit = limit;
   const pbefs::StateHashDistribution< D > dist( d );
-  pbefs::HDAStar< D > s( d , dist , o );
+  pbefs::HDAStar< D , pbefs::StateHashDistribution< D > , ADS::ThreadPool ,
+		  Open > s( d , dist , o );
   sol = s.solve();
   }
  else {
@@ -507,7 +523,7 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
   o.node_limit = limit;
   o.lazy_heuristic = lazy;
   o.goal_at_generation = true;
-  sol = pbefs::AStar< D >( d , o ).solve();
+  sol = pbefs::AStar< D , Open >( d , o ).solve();
   }
  Outcome r;
  r.solved = sol.solved();
@@ -520,32 +536,29 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 
 /// search() with the State of the words of task, from an array of 1 to 8
 /// words to a vector of them
-template< class Cost >
+template< class Cost , bool Buckets >
 Outcome search_words( const PlanningSASTask & task ,
 		      const TaskHeuristic & heur , StubbornPruning * pruning ,
 		      unsigned threads , bool lazy , std::size_t limit )
 {
+ const auto run = [ & ]< class State >( void ) {
+  return( search< State , Cost , Buckets >( task , heur , pruning , threads ,
+					    lazy , limit ) );
+  };
  const auto w = task.words();
  if( w <= 1 )
-  return( search< std::array< Word , 1 > , Cost >( task , heur , pruning ,
-						   threads , lazy , limit ) );
+  return( run.template operator()< std::array< Word , 1 > >() );
  if( w == 2 )
-  return( search< std::array< Word , 2 > , Cost >( task , heur , pruning ,
-						   threads , lazy , limit ) );
+  return( run.template operator()< std::array< Word , 2 > >() );
  if( w == 3 )
-  return( search< std::array< Word , 3 > , Cost >( task , heur , pruning ,
-						   threads , lazy , limit ) );
+  return( run.template operator()< std::array< Word , 3 > >() );
  if( w == 4 )
-  return( search< std::array< Word , 4 > , Cost >( task , heur , pruning ,
-						   threads , lazy , limit ) );
+  return( run.template operator()< std::array< Word , 4 > >() );
  if( w <= 6 )
-  return( search< std::array< Word , 6 > , Cost >( task , heur , pruning ,
-						   threads , lazy , limit ) );
+  return( run.template operator()< std::array< Word , 6 > >() );
  if( w <= 8 )
-  return( search< std::array< Word , 8 > , Cost >( task , heur , pruning ,
-						   threads , lazy , limit ) );
- return( search< std::vector< Word > , Cost >( task , heur , pruning ,
-					       threads , lazy , limit ) );
+  return( run.template operator()< std::array< Word , 8 > >() );
+ return( run.template operator()< std::vector< Word > >() );
  }
 }  // end( namespace )
 
@@ -738,11 +751,16 @@ int PlanningSearchSolver::compute( bool changedvars )
  StubbornPruning * const pr = f_stubborn ? & pruning : nullptr;
  const bool lazy = ( f_heur == 1 );
  const auto limit = std::size_t( std::max( f_maxiter , 0 ) );
- const Outcome sol = ( task.integer_costs() &&
-		       ( task.max_cost() <= kMaxIntOpCost ) )
-                     ? search_words< int >( task , heur , pr , threads , lazy ,
-					    limit )
-                     : search_words< double >( task , heur , pr , threads ,
+ Outcome sol;
+ if( ! ( task.integer_costs() && ( task.max_cost() <= kMaxIntOpCost ) ) )
+  sol = search_words< double , false >( task , heur , pr , threads , lazy ,
+					limit );
+ else
+  if( task.max_cost() <= kMaxBucketOpCost )
+   sol = search_words< std::int64_t , true >( task , heur , pr , threads ,
+					      lazy , limit );
+  else
+   sol = search_words< std::int64_t , false >( task , heur , pr , threads ,
 					       lazy , limit );
  f_expanded = sol.expanded;
  f_evaluated = heur.evaluated();

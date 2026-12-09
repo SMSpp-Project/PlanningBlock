@@ -216,10 +216,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PlanningSASTask` of its `PlanningBlock` instead of the vectors of the
   values of the variables, and finds the successors of a state by the
   successor generator instead of a scan of all the operators; its costs are
-  integer, with the bucket queue as the OPEN list, when those of the
-  operators are integer and at most 2^20, and its sequential A* stops as
-  soon as no state in OPEN has an f below the cheapest goal generated; the
-  heuristics of `intPSSHeur` are those as before
+  integers of 64 bits when those of the operators are integer and at most
+  2^18 (real otherwise), its OPEN list the bucket queue when they are
+  integer and at most 2^10 (the heap otherwise), and its sequential A*
+  stops as soon as no state in OPEN has an f below the cheapest goal
+  generated; the heuristics of `intPSSHeur` are those as before
 - PBeFS at the commit `fffa2f3` of its main (`PB_PBEFS_COMMIT`)
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see

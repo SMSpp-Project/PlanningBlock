@@ -98,13 +98,14 @@ namespace SMSpp_di_unipi_it
  * The search runs on the PlanningSASTask of the PlanningBlock [see
  * PlanningSASTask.h]: a state is stored packed in words of bits, the
  * operators applicable to it are found by the successor generator, the costs
- * are integer (and the OPEN list a bucket queue) if those of the operators
- * are integer and at most 2^20, real otherwise, and the sequential A* also
- * keeps the cheapest goal generated and stops as soon as no state in OPEN
- * has a smaller f [see SearchOptions::goal_at_generation of PBeFS], which
- * spares the states of the last f layer. With intPSSStubborn 1 (the
- * default) the successors of a state are only those of the applicable
- * operators of a strong stubborn set of it [see
+ * are integers of 64 bits if those of the operators are integer and at most
+ * 2^18 (which keeps any g below 2^62), real otherwise, the OPEN list is a
+ * bucket queue if they are integer and at most 2^10, a heap otherwise, and
+ * the sequential A* also keeps the cheapest goal generated and stops as soon
+ * as no state in OPEN has a smaller f [see SearchOptions::goal_at_generation
+ * of PBeFS], which spares the states of the last f layer. With
+ * intPSSStubborn 1 (the default) the successors of a state are only those
+ * of the applicable operators of a strong stubborn set of it [see
  * PlanningSASTask::strong_stubborn_set()], which keeps an optimal plan; the
  * pruning is given up for the rest of the search if after the first 1000
  * states it has removed less than 20% of their applicable operators. With
