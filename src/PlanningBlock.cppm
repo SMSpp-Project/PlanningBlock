@@ -28,6 +28,8 @@
 module;
 
 #include "FastDownwardSolver.h"
+#include "PlanningLandmarks.h"
+#include "PlanningMutexes.h"
 #include "PlanningRelaxationSolver.h"
 #include "PlanningSearchSolver.h"
 
@@ -50,6 +52,12 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::PlanningBlockMod;
  using SMSpp_di_unipi_it::PlanningBlockRngdMod;
  using SMSpp_di_unipi_it::PlanningBlockSbstMod;
+
+ // PlanningLandmarks.h
+ using SMSpp_di_unipi_it::PlanningLMCut;
+
+ // PlanningMutexes.h
+ using SMSpp_di_unipi_it::PlanningH2;
 
  // PlanningRelaxationSolver.h
  using SMSpp_di_unipi_it::PlanningRelaxationSolver;

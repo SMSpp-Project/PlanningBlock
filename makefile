@@ -30,6 +30,8 @@
 # macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
 PBkOBJ = $(PBkSDR)/obj/PlanningBlock.o \
+	$(PBkSDR)/obj/PlanningLandmarks.o \
+	$(PBkSDR)/obj/PlanningMutexes.o \
 	$(PBkSDR)/obj/PlanningRelaxationSolver.o \
 	$(PBkSDR)/obj/FastDownwardSolver.o \
 	$(PBkSDR)/obj/PlanningSearchSolver.o
@@ -37,6 +39,8 @@ PBkOBJ = $(PBkSDR)/obj/PlanningBlock.o \
 PBkINC = -I$(PBkSDR)/include
 
 PBkH   = $(PBkSDR)/include/PlanningBlock.h \
+	$(PBkSDR)/include/PlanningLandmarks.h \
+	$(PBkSDR)/include/PlanningMutexes.h \
 	$(PBkSDR)/include/PlanningRelaxationSolver.h \
 	$(PBkSDR)/include/FastDownwardSolver.h \
 	$(PBkSDR)/include/PlanningSearchSolver.h
@@ -56,8 +60,22 @@ clean::
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 $(PBkSDR)/obj/PlanningBlock.o: $(PBkSDR)/src/PlanningBlock.cpp \
-	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
+	$(PBkSDR)/include/PlanningBlock.h \
+	$(PBkSDR)/include/PlanningLandmarks.h \
+	$(PBkSDR)/include/PlanningMutexes.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
 	$(CC) -c $(PBkSDR)/src/PlanningBlock.cpp -o $@ \
+	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
+
+$(PBkSDR)/obj/PlanningLandmarks.o: $(PBkSDR)/src/PlanningLandmarks.cpp \
+	$(PBkSDR)/include/PlanningLandmarks.h \
+	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
+	$(CC) -c $(PBkSDR)/src/PlanningLandmarks.cpp -o $@ \
+	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
+
+$(PBkSDR)/obj/PlanningMutexes.o: $(PBkSDR)/src/PlanningMutexes.cpp \
+	$(PBkSDR)/include/PlanningMutexes.h \
+	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
+	$(CC) -c $(PBkSDR)/src/PlanningMutexes.cpp -o $@ \
 	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
 
 $(PBkSDR)/obj/PlanningRelaxationSolver.o: \

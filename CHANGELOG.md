@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `PlanningLMCut` (`PlanningLandmarks.h`), the LM-cut heuristic of Helmert
+  and Domshlak of the task of a `PlanningBlock` in any state, with the
+  disjunctive action landmarks of its cuts and their costs: h^max by a
+  generalized Dijkstra over a heap with the precondition choice functions,
+  the goal zone by the arcs of zero cost, and h^max updated incrementally
+  after each cut; operators of zero cost are allowed
+- the landmark rows of kStatic and kGroups (`set_landmark_rows()`, or the
+  option `landmarks` of the BlockConfig): the dynamic rows
+  sum_{o in L} Y_o >= 1 of the landmarks of LM-cut at the initial state in
+  the AbstractBlock of the operators, removed and added as the initial
+  state, the goal, the costs and the availability change
+- `PlanningH2` (`PlanningMutexes.h`), the h^2 mutexes of the task, forward
+  from the initial state and backward from the goal, alternated until a
+  pass finds no new one, within a time and a memory budget, with the facts
+  in no relevant state and the dead operators; `prune_task()` (or the
+  options `h2`, `h2_time` and `h2_memory` of the BlockConfig) removes the
+  dead operators from the task before the structure is built, and
+  `get_original_op()` gives the index each operator had
+- the structure kChoose (5), kStatic or kGroups chosen when the structure is
+  set: kGroups when its graphs have at most `choice_arcs` arcs and, with a
+  `choice_solver`, its relaxation at the initial state is above that of
+  kStatic by the factor `choice_ratio` and solved within `choice_time`
+  seconds
+- the extra Configuration of the BlockConfig of a `PlanningBlock` can be a
+  map from the name of each option to its Configuration (`groups`,
+  `landmarks`, `h2`, `h2_time`, `h2_memory`, `choice_solver`,
+  `choice_ratio`, `choice_arcs`, `choice_time`), the pair of the groups
+  being still accepted alone; the unit test checks LM-cut, its landmarks and
+  the mutexes on random tasks against the state space, and the landmark rows
+  on line.sas and gripper.sas
 - initial module skeleton generated from ModuleTemplate
 - `PlanningRelaxationSolver`, the RelaxationSolver of an enumeration over
   the prefixes of the plans of a `PlanningBlock` (e.g., by

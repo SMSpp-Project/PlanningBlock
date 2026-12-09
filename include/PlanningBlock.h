@@ -36,6 +36,8 @@
 
 #include "AbstractBlock.h"
 
+#include "BlockSolverConfig.h"
+
 #include "FRealObjective.h"
 
 #include "FRowConstraint.h"
@@ -45,6 +47,8 @@
 #include <list>
 
 #include <map>
+
+#include <string>
 
 /*--------------------------------------------------------------------------*/
 /*------------------------------ NAMESPACE ---------------------------------*/
@@ -58,6 +62,8 @@ namespace SMSpp_di_unipi_it
 /*--------------------------------------------------------------------------*/
 /** @defgroup PlanningBlock_CLASSES Classes in PlanningBlock.h
  *  @{ */
+
+class PlanningLMCut;  // the LM-cut heuristic [see PlanningLandmarks.h]
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- CLASS PlanningBlock ---------------------------*/
@@ -178,6 +184,25 @@ namespace SMSpp_di_unipi_it
  *   the center is a vertex cover of the pairs of variables that some
  *   operator links, so that no operator touches two leaves.
  *
+ * - kChoose: kStatic or kGroups, chosen when the structure is set by a
+ *   measurable rule [see set_structure()], kGroups when its continuous
+ *   relaxation at \f$ s_0 \f$ is well above that of kStatic and cheap;
+ *   get_structure_type() then returns the one chosen.
+ *
+ * With the landmark rows [see set_landmark_rows()], kStatic and kGroups
+ * have in the AbstractBlock of the operators the dynamic rows
+ * \f$ \sum_{ o \in L } Y_o \geq 1 \f$, one for each disjunctive action
+ * landmark \f$ L \f$ that the LM-cut heuristic finds at the initial state
+ * [see PlanningLMCut], i.e., the operator-counting constraints of the
+ * landmarks of Pommerening, R\"oger, Helmert and Bonet (ICAPS 2014), which
+ * the state equation ignores; they follow the initial state, the goal, the
+ * costs and the availability of the operators, the rows that are no longer
+ * landmarks being removed and the new ones added [see chg_init()].
+ *
+ * With the pruning by the h^2 mutexes [see prune_task()], the operators
+ * that no plan from \f$ s_0 \f$ can use are removed from the task before the
+ * structure is built [see PlanningH2].
+ *
  * An effect that sets the value it requires changes nothing, and it is
  * dealt with as a prevail condition. An operator that has been disabled
  * [see get_available() and close_ops()] has its Variable fixed to 0 and its
@@ -250,6 +275,7 @@ class PlanningBlock : public Block
   kStatic = 2 ,       ///< flows with no time index and the counts
   kTimeExpanded = 3 , ///< flows over a horizon and the operators per step
   kGroups = 4 ,       ///< as kStatic, with flows over groups of variables
+  kChoose = 5 ,       ///< kStatic or kGroups, chosen by a rule
   kStar = 6           ///< as kTimeExpanded, a master and the leaves
   };
 
@@ -321,7 +347,34 @@ class PlanningBlock : public Block
   * If the f_extra_Configuration of the BlockConfig is a
   * SimpleConfiguration< std::pair< int , int > >, it gives the options of
   * the groups as well: the k of set_systematic_groups() and, if the second
-  * number is not 0, set_label_combination().
+  * number is not 0, set_label_combination(). It can also be a
+  * SimpleConfiguration< std::map< std::string , Configuration * > >, each
+  * key an option, any missing one keeping its value:
+  *
+  * - "groups", a SimpleConfiguration< std::pair< int , int > >, the options
+  *   of the groups as above;
+  * - "landmarks", a SimpleConfiguration< int >, set_landmark_rows() if not 0;
+  * - "h2", a SimpleConfiguration< int >, the pruning of the task by the h^2
+  *   mutexes [see prune_task()] if not 0, with "h2_time" and "h2_memory",
+  *   two SimpleConfiguration< double >, its time in seconds and its memory
+  *   in MiB (10 and 256 by default);
+  * - "choice_solver", a BlockSolverConfig, and "choice_ratio",
+  *   "choice_arcs" and "choice_time", three SimpleConfiguration< double >,
+  *   the rule of kChoose (by default 1.2, 2e5 and 0.5).
+  *
+  * The rule of kChoose takes kGroups if (i) its graphs have at most
+  * choice_arcs arcs (counted before they are built, the labels not
+  * combined), and, if there is a choice_solver, (ii) the value
+  * \f$ h_G \f$ of the continuous relaxation of kGroups at \f$ s_0 \f$ and
+  * that \f$ h_S \f$ of kStatic satisfy \f$ h_G > h_S \f$ and
+  * \f$ h_G \geq \f$ choice_ratio \f$ h_S \f$, and (iii) the Solver of
+  * the choice_solver has found \f$ h_G \f$ in at most choice_time seconds
+  * (no limit if it is not positive); kStatic otherwise. The two values are
+  * the lower bounds of the first Solver that the choice_solver registers to
+  * a copy of the PlanningBlock with that structure, the Variable being
+  * those of the f_static_variables_Configuration of the BlockConfig (say,
+  * continuous) and no landmark row; the time is measured, and hence (iii)
+  * depends on the machine and its load.
   *
   * The structure can be changed as long as the abstract representation has
   * not been generated, the sub-Block being thrown away and built anew;
@@ -382,6 +435,78 @@ class PlanningBlock : public Block
   * set_design_costs(). */
 
  void set_label_combination( bool lc = true );
+
+/*--------------------------------------------------------------------------*/
+ /// asks for the landmark rows of kStatic and kGroups
+ /** With \p lm, kStatic and kGroups have the landmark rows
+  * \f$ \sum_{ o \in L } Y_o \geq 1 \f$ of the disjunctive action
+  * landmarks \f$ L \f$ of the LM-cut heuristic at the initial state, in a
+  * list of dynamic rows of the AbstractBlock of the operators [see the
+  * class comments and get_landmark_rows()]; the other structures have none.
+  * The rows are generated with the abstract constraints, and after that
+  * they follow the changes of the initial state, of the goal, of the costs
+  * and of the availability of the operators, by removing the rows that are
+  * no longer landmarks and adding the new ones (issuing the Modification of
+  * the dynamic rows of that AbstractBlock with the \p issueAMod of the
+  * method that changes the data). The choice is not saved in netCDF; it
+  * can be changed as long as the abstract representation has not been
+  * generated, after that it throws std::logic_error. */
+
+ void set_landmark_rows( bool lm = true );
+
+ /// whether there are landmark rows [see set_landmark_rows()]
+ [[nodiscard]] bool has_landmark_rows( void ) const { return( f_lmrows ); }
+
+ /// the list of the landmark rows, empty if there are none
+ [[nodiscard]] const std::list< FRowConstraint > & get_landmark_rows( void )
+  const { return( v_lmrow ); }
+
+ /// the landmarks of the rows, the operators of each ordered by index, in
+ /// the order of get_landmark_rows()
+ [[nodiscard]] const std::vector< std::vector< Index > > & get_landmarks(
+						    void ) const {
+  return( v_lmset );
+  }
+
+ /// the LM-cut heuristic of the task, built at the first call [see
+ /// PlanningLMCut], valid until a new task is loaded or pruned
+ PlanningLMCut & get_lmcut( void );
+
+/*--------------------------------------------------------------------------*/
+ /// prunes the task by the h^2 mutexes
+ /** Computes the h^2 mutexes of the task, forward from the initial state and
+  * backward from the goal [see PlanningH2], within \p max_time seconds and
+  * \p max_mbytes MiB, and removes from the task the dead operators, those
+  * that no plan from the initial state can use; the other operators keep
+  * their order, the variables and their values stay as they are, and
+  * get_original_op() gives the index each operator had when the task was
+  * loaded. The optimal cost from the initial state, and from every state
+  * reachable from it, is the same, but not that from other states, nor
+  * that with another goal: the pruning is for a task whose initial state
+  * moves along its plans, as in a search. Returns the h2_status of
+  * PlanningH2::compute(), and if the task has no plan every operator is
+  * removed. If any operator is removed and there is any Solver attached,
+  * an NBModification is issued; the structure, if built, is built again,
+  * which throws std::logic_error once the abstract representation has been
+  * generated. Design costs, if any, are removed with their operators. */
+
+ int prune_task( double max_time = 10 , double max_mbytes = 256 );
+
+ /// the index that operator o had when the task was loaded
+ [[nodiscard]] Index get_original_op( Index o ) const {
+  return( v_orig.empty() ? o : v_orig.at( o ) );
+  }
+
+ /// the number of mutexes of two variables found by the last prune_task()
+ [[nodiscard]] Index get_h2_mutexes( void ) const { return( f_h2mutex ); }
+
+ /// the number of facts in no relevant state found by the last prune_task()
+ [[nodiscard]] Index get_h2_unreachable( void ) const { return( f_h2unr ); }
+
+ /// the operators removed by prune_task(), by their original indices
+ [[nodiscard]] const std::vector< Index > & get_pruned_ops( void ) const {
+  return( v_pruned );
+  }
 
  /// whether the labels are combined [see set_label_combination()]
  [[nodiscard]] bool has_label_combination( void ) const
@@ -1054,6 +1179,28 @@ class PlanningBlock : public Block
  bool f_lcomb = false;  ///< whether the labels are combined
  std::vector< Index > v_center_set;                ///< set_star_center()
 
+ bool f_lmrows = false;        ///< whether there are landmark rows
+ bool f_h2 = false;            ///< whether the task is pruned by h^2
+ double f_h2time = 10;         ///< the time of the pruning, in seconds
+ double f_h2mem = 256;         ///< the memory of the pruning, in MiB
+ bool f_pruned = false;        ///< whether the task has been pruned
+ std::vector< Index > v_orig;    ///< the original index of each operator
+ std::vector< Index > v_pruned;  ///< the operators removed by the pruning
+ Index f_h2mutex = 0;          ///< the mutexes found by the pruning
+ Index f_h2unr = 0;            ///< the facts in no relevant state
+
+ /// the rule of kChoose [see set_structure()]
+ double f_cratio = 1.2;
+ double f_carcs = 2e5;   ///< see f_cratio
+ double f_ctime = 0.5;   ///< see f_cratio
+
+ PlanningLMCut * f_lmcut = nullptr;  ///< the LM-cut heuristic, if built
+
+ std::list< FRowConstraint > v_lmrow;  ///< the landmark rows
+
+ /// the landmarks of the rows, in the order of v_lmrow
+ std::vector< std::vector< Index > > v_lmset;
+
  AbstractBlock * f_YB;  ///< the AbstractBlock of the operators
  AbstractBlock * f_center = nullptr;  ///< the AbstractBlock of the center
 
@@ -1212,6 +1359,31 @@ class PlanningBlock : public Block
 
  /// builds the sub-Block of the structure
  void build_structure( void );
+
+ /// generates the landmark rows at the initial state
+ void generate_landmark_rows( void );
+
+ /// updates the landmark rows after a change of the data
+ void update_landmark_rows( ModParam issueAMod );
+
+ /// reads the options of the f_extra_Configuration [see set_structure()],
+ /// the BlockSolverConfig of kChoose into \p bsc
+ void read_options( Index & sys , bool & lcomb ,
+		    BlockSolverConfig ** bsc );
+
+ /// the structure kChoose takes [see set_structure()]
+ [[nodiscard]] int choose_structure( Index sys , bool lcomb ,
+				     double bound , BlockSolverConfig * bsc );
+
+ /// the number of arcs of the graphs of the groups, the labels not combined
+ [[nodiscard]] double group_arcs( const std::vector< std::vector< Index > > &
+				  groups ) const;
+
+ /// the lower bound of the first Solver of \p bsc on a copy with
+ /// structure \p st, and the seconds of its compute() in \p secs
+ [[nodiscard]] double relaxation_bound( int st , Index sys , bool lcomb ,
+					double bound , BlockSolverConfig * bsc ,
+					double & secs ) const;
 
  /// builds the master and the leaves of kStar
  void build_star( void );

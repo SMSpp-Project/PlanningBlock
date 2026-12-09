@@ -46,6 +46,11 @@ optimal plan by A* over the states of the task (HDA* on several workers),
 with the search of the library PBeFS and, as the heuristic of a state, the
 bound of an inner Solver of a copy of the `PlanningBlock` from that state,
 reoptimized from one state to the next as in `PlanningRelaxationSolver`.
+`PlanningLMCut` computes the LM-cut heuristic and its disjunctive action
+landmarks, which can be rows of the operator-counting linear program of the
+structures with no time index, and `PlanningH2` the h^2 mutexes, by which
+the task can be pruned of the operators that no plan uses before the
+structure is built.
 
 
 ## Getting started
