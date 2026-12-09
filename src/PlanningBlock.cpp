@@ -2412,15 +2412,29 @@ double PlanningBlock::num_states( void ) const
 double PlanningBlock::count_bound( Index o ) const
 {
  // with a soft goal, the empty plan costs at most the penalty of every
- // factor, and so does an optimal plan
+ // factor, and so does an optimal plan; with no bound on the cost, or for
+ // an operator of zero cost, none: the number of states would be a valid
+ // one, but its size spoils the numerics of the Solver of the sub-Blocks
  const double C = f_bound > 0 ? f_bound
                               : f_gpen * double( v_fvars.empty() ? get_NVars()
 						        : v_fvars.size() );
  const double c = v_Ops[ o ].f_cost;
  return( ( C > 0 ) && ( c > 0 ) ? std::floor( C / c + 1e-9 )
-	                         : num_states() );
+	                         : Inf< double >() );
 
  }  // end( PlanningBlock::count_bound )
+
+/*--------------------------------------------------------------------------*/
+
+double PlanningBlock::design_bound( Index o ) const
+{
+ // the big-M of the design row of o needs to be finite, and the number of
+ // states, a bound since an optimal plan need not visit a state twice, is
+ // the one there is when the cost gives none
+ const double U = count_bound( o );
+ return( U < Inf< double >() ? U : num_states() );
+
+ }  // end( PlanningBlock::design_bound )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2726,7 +2740,8 @@ void PlanningBlock::set_costs( MF_dbl_sp NCost , Subset && nms ,
      if( v_DRow ) {
       auto lf = static_cast< LinearFunction * >(
 			      ( *v_DRow )[ o ].get_function() );
-      lf->modify_coefficient( 1 , -U , un_ModBlock( issueAMod ) );
+      lf->modify_coefficient( 1 , -design_bound( o ) ,
+			      un_ModBlock( issueAMod ) );
       }
      for( Index k = 0 ; k < v_arcs[ o ].size() ; ++k ) {
       const auto & [ i , arcs ] = v_arcs[ o ][ k ];
@@ -3036,7 +3051,7 @@ void PlanningBlock::build_structure( void )
    auto & rows = v_rstore.emplace_back( no * T );
    for( Index k = 0 ; k < no * T ; ++k ) {
     const Index o = k % no;
-    const double U = timed ? 1 : count_bound( o );
+    const double U = timed ? 1 : design_bound( o );
     if( U == Inf< double >() )
      throw( std::invalid_argument( _prfx + "the design rows need a finite "
 				   "bound on the count of each operator" ) );

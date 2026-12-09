@@ -114,13 +114,17 @@ namespace SMSpp_di_unipi_it
  *   penalty \f$ p \f$ [see set_goal_penalty()], \f$ \bar{C} = p \f$ times
  *   the number of factors (the cost of the empty plan at most),
  *   \f$ U_o = \lfloor \bar{C} / c( o ) \rfloor \f$ if \f$ c( o ) > 0 \f$,
- *   and the number of states otherwise; without either, \f$ U_o \f$ is the
- *   number of states for every operator. Some optimal plan satisfies
- *   either bound, since it need not visit a state twice, and the same
- *   \f$ U_o \f$ is the capacity of the arcs of \f$ o \f$. The bound keeps
- *   finite the Lagrangian function of the father at the multipliers that
- *   are not a cost partitioning, where it would be unbounded otherwise; if
- *   the number of states does not fit a double, there is none.
+ *   and \f$ U_o = +\infty \f$ otherwise; without either, there is no bound
+ *   on any operator. Some optimal plan satisfies the bound, since its cost
+ *   is at most \f$ \bar{C} \f$, and the same \f$ U_o \f$ is the capacity
+ *   of the arcs of \f$ o \f$. At the multipliers that are not a cost
+ *   partitioning the Lagrangian function of the father may then be
+ *   unbounded, and the Solver of a sub-Block gives a direction instead of a
+ *   solution, i.e., a "vertical" linearization [see LagBFunction]; the
+ *   number of states, the bound that every operator has since an optimal
+ *   plan need not visit a state twice, is so large that it spoils the
+ *   numerics of the Solver of the sub-Blocks, and it is only the big-M of
+ *   the design rows [see set_design_costs()].
  *
  * - kTimeExpanded: for the horizon \f$ T \f$ given to set_structure(), one
  *   MCFBlock per variable on its domain transition graph expanded over the
@@ -401,7 +405,8 @@ class PlanningBlock : public Block
   * structures but kStar have the design Variable \f$ z_o \in \{ 0 , 1 \}
   * of each operator in the AbstractBlock of the operators, with cost
   * \f$ f_o \f$ in its Objective, and the rows \f$ Y_o \leq U_o z_o \f$
-  * with no time index (\f$ U_o \f$ must then be finite) or
+  * with no time index (\f$ U_o \f$ being there the number of states if it
+  * is \f$ +\infty \f$, which must then fit a double) or
   * \f$ x_{o,t} \leq z_o \f$ over a horizon, in the same AbstractBlock:
   * an operator can be used only if it is built, i.e., the task is that of
   * a network design problem [see the class comments]; kStar throws. The
@@ -465,8 +470,9 @@ class PlanningBlock : public Block
   * the last stage has a solution, and the Lagrangian dual of the copy of
   * the state [see set_state_copy()] is finite. With no bound on the cost of
   * an optimal plan given to set_structure(), the penalty gives one, which
-  * makes finite the bounds U_o of kStatic and kGroups, and so the big-M of
-  * their design rows [see the class comments]. The penalty is saved in
+  * makes finite the bounds U_o of kStatic and kGroups of the operators of
+  * positive cost, and so the big-M of their design rows [see the class
+  * comments]. The penalty is saved in
   * netCDF, and the structure is built again as in set_design_costs(). */
 
  void set_goal_penalty( double p );
@@ -1265,6 +1271,10 @@ class PlanningBlock : public Block
 
  /// the bound U_o of kStatic on the count of operator o
  [[nodiscard]] double count_bound( Index o ) const;
+
+ /// the big-M of the design row of operator o: U_o if finite, else the
+ /// number of states
+ [[nodiscard]] double design_bound( Index o ) const;
 
  /// the goal value of variable v, -1 if it is not in the goal
  [[nodiscard]] int goal_of( Index v ) const;
