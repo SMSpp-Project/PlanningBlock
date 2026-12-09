@@ -231,7 +231,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   integer and at most 2^10 (the heap otherwise), and its sequential A*
   stops as soon as no state in OPEN has an f below the cheapest goal
   generated; the heuristics of `intPSSHeur` are those as before
-- PBeFS at the commit `5d0a258`, which has the cost partitionings over
+- PBeFS at the commit `577114e`, which has the cost partitionings over
   abstractions (`PB_PBEFS_COMMIT`)
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see

@@ -184,17 +184,17 @@ class Potentials {
 
 /// the PlanningSASTask as a FactoredDomain of PBeFS [see FactoredDomain.h]
 /// over the unpacked states, the cost of an operator being its cost in the
-/// task times scale, rounded down
+/// task in units of 2^-k, rounded down [see pbefs::scaled_cost()]
 class SASFactoredView {
  public:
 
  using state_type = TaskState;
  using cost_type = std::int64_t;
 
- SASFactoredView( const PlanningSASTask & task , double scale )
+ SASFactoredView( const PlanningSASTask & task , unsigned k )
   : f_task( task ) , v_cost( task.num_operators() ) {
   for( std::uint32_t o = 0 ; o < v_cost.size() ; ++o )
-   v_cost[ o ] = cost_type( std::floor( task.operator_cost( o ) * scale ) );
+   v_cost[ o ] = pbefs::scaled_cost( task.operator_cost( o ) , k );
   std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
   task.initial_state( w.data() );
   task.unpack( w.data() , v_init );
@@ -255,7 +255,8 @@ static_assert( pbefs::NamedFactoredDomain< SASFactoredView > );
 
 /*--------------------------------------------------------------------------*/
 
-/// the largest cost of an operator in the saturated cost partitioning
+/// the largest real cost of an operator in the saturated cost
+/// partitioning, in its units of 2^-k
 constexpr double kMaxSCPOpCost = double( 1 << 20 );
 
 /// the most abstract states of a projection, and of all of them
@@ -379,29 +380,30 @@ std::vector< std::vector< std::uint32_t > > interesting_patterns(
 
 /// the saturated cost partitionings over the projections of a
 /// PlanningSASTask on its interesting patterns [see the comments of
-/// PlanningSearchSolver]: the projections are built, the orders computed
-/// and their tables put in a CostPartitionStore, whose maps compute the
-/// abstract states as the projections do, so that these are freed
-class SCPBuilder {
+/// PlanningSearchSolver]: the store of their tables, with the factored view
+/// and the maps that it reads, the projections being freed once the orders
+/// are computed
+class SCPHeuristic {
  public:
 
  using Store = pbefs::CostPartitionStore< TaskState >;
  using Projection = pbefs::ExplicitAbstraction< TaskState >;
+ using Maps = pbefs::ProjectionMaps< SASFactoredView >;
 
- /// the store of the task, with at most orders orders (greedy or random)
- /// of the projections on the interesting patterns of at most size
- /// variables, none added once stop() is true; nullptr if there is no
- /// projection
+ /// the store of task, with at most orders orders (greedy or random) of
+ /// the projections on the interesting patterns of at most size variables,
+ /// none added once stop() is true
  template< class Stop >
- static std::unique_ptr< Store > build( const PlanningSASTask & task ,
-					int size , int orders , bool greedy ,
-					Stop && stop ) {
+ SCPHeuristic( const PlanningSASTask & task , int size , int orders ,
+	       bool greedy , Stop && stop ) {
+  // the integer costs as they are, the real ones in units of 2^-k
+  unsigned k = 0;
   const double maxc = task.max_cost();
-  double scale = 1;
-  if( ( ! task.integer_costs() ) || ( maxc > kMaxSCPOpCost ) )
-   scale = maxc > 0 ? std::exp2( std::floor( std::log2( kMaxSCPOpCost /
-							   maxc ) ) ) : 1;
-  const SASFactoredView d( task , scale );
+  if( ( ! task.integer_costs() ) && ( maxc > 0 ) && ( maxc < kMaxSCPOpCost ) )
+   k = unsigned( std::floor( std::log2( kMaxSCPOpCost / maxc ) ) );
+  const double scale = std::ldexp( 1.0 , int( k ) );
+  f_view = std::make_unique< SASFactoredView >( task , k );
+  const SASFactoredView & d = *f_view;
   const TaskState s0 = d.initial_state();
 
   // the projections that tell something
@@ -427,37 +429,22 @@ class SCPBuilder {
    pats.push_back( std::move( p ) );
    }
   if( proj.empty() )
-   return( nullptr );
+   return;
+  f_maps = std::make_unique< Maps >( d , pats , kMaxSCPStates );
+  f_store = std::make_unique< Store >(
+	      f_maps->sizes() ,
+	      [ m = f_maps.get() ]( const TaskState & s ,
+				    std::span< std::uint64_t > r ) {
+	       ( *m )( s , r );
+	       } , task.integer_costs() );
 
-  std::vector< std::uint64_t > sizes;
-  std::vector< Store::map_type > maps;
-  for( std::size_t i = 0 ; i < proj.size() ; ++i ) {
-   sizes.push_back( proj[ i ].size() );
-   std::vector< std::uint64_t > mult( pats[ i ].size() );
-   std::uint64_t m = 1;
-   for( std::size_t j = 0 ; j < mult.size() ; ++j ) {
-    mult[ j ] = m;
-    m *= d.range( pats[ i ][ j ] );
-    }
-   maps.emplace_back( [ p = pats[ i ] , mult ]( const TaskState & s ) {
-    std::uint64_t a = 0;
-    for( std::size_t j = 0 ; j < p.size() ; ++j )
-     a += std::uint64_t( s[ p[ j ] ] ) * mult[ j ];
-    return( a );
-    } );
-   }
-  auto store = std::make_unique< Store >( std::move( sizes ) , maps ,
-					  task.integer_costs() );
-
-  // the order of a state, and its tables (empty if a distance does not
-  // fit them)
+  // the tables of the order of a state (none if a distance does not fit)
   std::mt19937_64 gen( 0 );
   std::vector< std::uint64_t > at( proj.size() );
   const auto tables_of = [ & ]( const TaskState & s ) {
    std::vector< std::uint32_t > order;
    if( greedy ) {
-    for( std::size_t i = 0 ; i < proj.size() ; ++i )
-     at[ i ] = maps[ i ]( s );
+    f_store->abstract_states( s , std::span< std::uint64_t >( at ) );
     order = pbefs::greedy_order(
 		    std::span< const std::vector< std::int64_t > >( h ) ,
 		    std::span< const std::vector< std::int64_t > >( scf ) ,
@@ -477,21 +464,21 @@ class SCPBuilder {
 
   auto first = tables_of( s0 );
   if( first.empty() )
-   return( store );
-  store->add_order( first , scale );
-  if( orders <= 1 )
-   return( store );
+   return;
+  f_store->add_order( std::move( first ) , scale );
+  const double h0 = f_store->value( s0 );
+  if( ( orders <= 1 ) || ( ! std::isfinite( h0 ) ) )
+   return;
 
   // the states at the end of random walks from the initial state, of a
   // length drawn between 1 and twice its heuristic over the mean cost
-  const double h0 = store->value( s0 ) * scale;
-  if( ! std::isfinite( h0 ) )
-   return( store );
   double mean = 0;
-  for( auto x : cost )
-   mean += double( x );
-  mean = cost.empty() ? 1 : std::max( mean / double( cost.size() ) , 1.0 );
-  const int len = std::max( 1 , int( std::ceil( 2 * h0 / mean ) ) );
+  for( std::uint32_t o = 0 ; o < task.num_operators() ; ++o )
+   mean += task.operator_cost( o );
+  if( task.num_operators() > 0 )
+   mean /= double( task.num_operators() );
+  const int len = std::max( 1 , int( std::ceil( 2 * h0 / std::max( mean ,
+								 1e-9 ) ) ) );
   std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
   std::vector< std::uint32_t > ops;
   const auto walk = [ & ]( void ) {
@@ -510,52 +497,23 @@ class SCPBuilder {
    return( x );
    };
 
-  // the abstract states of the samples, and the best sum of each so far
-  // (that of the first order); a dead end is no longer looked at
-  constexpr std::int64_t dead = std::numeric_limits< std::int64_t >::max();
-  constexpr std::int64_t minus = std::numeric_limits< std::int64_t >::min();
-  std::vector< std::vector< std::uint64_t > > sat( kSCPSamples );
-  for( auto & a : sat ) {
-   const TaskState x = walk();
-   a.resize( proj.size() );
-   for( std::size_t i = 0 ; i < proj.size() ; ++i )
-    a[ i ] = maps[ i ]( x );
-   }
-  const auto sum = [ & ]( const std::vector< std::vector< std::int32_t > > &
-			  t , const std::vector< std::uint64_t > & a ) {
-   std::int64_t r = 0;
-   for( std::size_t i = 0 ; i < t.size() ; ++i )
-    if( ! t[ i ].empty() ) {
-     const std::int32_t v = t[ i ][ a[ i ] ];
-     if( v == pbefs::cp_dead_end )
-      return( dead );
-     if( v == pbefs::cp_minus_infinity )
-      return( minus );
-     r += v;
-     }
-   return( r );
-   };
-  std::vector< std::int64_t > best( kSCPSamples );
-  for( std::size_t j = 0 ; j < kSCPSamples ; ++j )
-   best[ j ] = sum( first , sat[ j ] );
-
-  for( int k = 1 ; ( k < orders ) && ( ! stop() ) ; ++k ) {
+  // an order is kept only if it raises the value of some sample
+  std::vector< TaskState > samples( kSCPSamples );
+  for( auto & x : samples )
+   x = walk();
+  pbefs::DiverseOrders< TaskState > diverse(
+		     *f_store , std::span< const TaskState >( samples ) );
+  for( int i = 1 ; ( i < orders ) && ( ! stop() ) ; ++i ) {
    auto t = tables_of( walk() );
-   if( t.empty() )
-    continue;
-   bool better = false;
-   for( std::size_t j = 0 ; j < kSCPSamples ; ++j )
-    if( best[ j ] != dead ) {
-     const auto v = sum( t , sat[ j ] );
-     if( v > best[ j ] ) {
-      best[ j ] = v;
-      better = true;
-      }
-     }
-   if( better )
-    store->add_order( std::move( t ) , scale );
+   if( ! t.empty() )
+    diverse.add_if_improves( std::move( t ) , scale );
    }
-  return( store );
+  }
+
+ /// the heuristic of s, infinite_cost() for a dead end, 0 with no
+ /// projection
+ [[nodiscard]] double operator()( const TaskState & s ) const {
+  return( f_store ? f_store->heuristic< double >( s ) : 0 );
   }
 
  private:
@@ -576,6 +534,10 @@ class SCPBuilder {
     } );
   return( zero );
   }
+
+ std::unique_ptr< SASFactoredView > f_view;  ///< the factored view
+ std::unique_ptr< Maps > f_maps;             ///< the maps of the patterns
+ std::unique_ptr< Store > f_store;           ///< the tables
  };
 
 /*--------------------------------------------------------------------------*/
@@ -607,7 +569,7 @@ class TaskHeuristic {
    return( cheap_heuristic( s ) );
   if( f_heur == 3 ) {
    f_evaluated.fetch_add( 1 , std::memory_order_relaxed );
-   return( f_store ? f_store->heuristic< double >( s ) : 0 );
+   return( f_scp ? ( *f_scp )( s ) : 0 );
    }
   if( f_bscfg.empty() )
    return( 0 );
@@ -659,7 +621,8 @@ class TaskHeuristic {
  /// variables, with at most orders orders, greedy or random
  void build_scp( const PlanningSASTask & task , int size , int orders ,
 		 bool greedy ) {
-  f_store = SCPBuilder::build( task , size , orders , greedy , [ & ]() {
+  f_scp = std::make_unique< SCPHeuristic >( task , size , orders , greedy ,
+					    [ & ]() {
    const std::chrono::duration< double > t =
                                std::chrono::steady_clock::now() - f_start;
    return( t.count() > f_maxtime );
@@ -751,7 +714,7 @@ class TaskHeuristic {
  bool f_integer;
  mutable std::mutex f_mutex;
  mutable std::map< std::thread::id , std::unique_ptr< Worker > > m_workers;
- std::unique_ptr< SCPBuilder::Store > f_store;
+ std::unique_ptr< SCPHeuristic > f_scp;
  mutable std::atomic< std::uint64_t > f_evaluated = 0;
  mutable std::atomic< bool > f_stopped = false;
  };

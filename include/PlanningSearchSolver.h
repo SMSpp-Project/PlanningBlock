@@ -115,10 +115,10 @@ namespace SMSpp_di_unipi_it
  * only if it raises the heuristic of one of 1000 states sampled the same way.
  * With intPSSSCPGreedy 1 (the default) the order of a state is the greedy one
  * by the score h / stolen of Seipp, Keller and Helmert, with 0 a random one.
- * The costs are those of the operators if they are integer and at most 2^20,
- * otherwise those times the power of 2 that brings the largest to at most
- * 2^20, rounded down, the heuristic being divided back; no order is added
- * after dblMaxTime seconds.
+ * The costs are those of the operators if they are integer; real ones are
+ * multiplied by the largest 2^k, k >= 0, that keeps the largest of them at
+ * most 2^20, and rounded down, the heuristic being divided back by 2^k. No
+ * order is added after dblMaxTime seconds.
  *
  * The search runs on the PlanningSASTask of the PlanningBlock [see
  * PlanningSASTask.h]: a state is stored packed in words of bits, the
