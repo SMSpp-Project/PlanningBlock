@@ -39,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   achievers of the union of the landmarks of their preconditions, with the
   orderings that these sets give (natural, and necessary when the earlier
   landmark is a precondition of every achiever of the later one) and the
-  layer of each fact in the relaxed exploration
+  layer of each fact in the relaxed exploration, and the facts possibly
+  before a fact (reached in the delete relaxation with no achiever of it)
 
 - `intPSSHeur` 4 of `PlanningSearchSolver`: the saturated cost
   partitioning over the Cartesian abstractions of the landmark subtasks,
@@ -49,7 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intPSSHeur` 5 puts the projections of 3 and the Cartesian abstractions
   of 4 in one store; `intPSSCartStates` (100000 by default) bounds the
   abstract states of all of them, `intPSSCartTrans` (1000000) the
-  transitions of each, `dblPSSCartTime` (0, no limit) their time
+  transitions of each, `dblPSSCartTime` (0, no limit) their time; with
+  `intPSSCartInit` 1 (the default) the abstraction of a landmark l is
+  refined from the Cartesian set of the facts possibly before l (reached
+  in the delete relaxation with no achiever of l), with 0 from the initial
+  state alone
 
 - initial module skeleton generated from ModuleTemplate
 - `PlanningRelaxationSolver`, the RelaxationSolver of an enumeration over
@@ -249,9 +254,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   integer and at most 2^10 (the heap otherwise), and its sequential A*
   stops as soon as no state in OPEN has an f below the cheapest goal
   generated; the heuristics of `intPSSHeur` are those as before
-- PBeFS at the commit `520a853`, which has the cost partitionings over
+- PBeFS at the commit `f6fecb8`, which has the cost partitionings over
   abstractions and the Cartesian abstractions refined by counterexamples
-  (`PB_PBEFS_COMMIT`)
+  from a Cartesian set of initial states (`PB_PBEFS_COMMIT`)
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]

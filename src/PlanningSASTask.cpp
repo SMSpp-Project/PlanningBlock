@@ -531,6 +531,7 @@ PlanningFactLandmarks::PlanningFactLandmarks( const PlanningSASTask & task )
   task.initial_state( w.data() );
   task.unpack( w.data() , x0 );
   }
+ v_init.assign( x0.begin() , x0.end() );
  v_layer.assign( nf , kUnreached );
  std::deque< std::uint32_t > queue;
  for( std::uint32_t v = 0 ; v < n ; ++v ) {
@@ -666,6 +667,59 @@ PlanningFactLandmarks::PlanningFactLandmarks( const PlanningSASTask & task )
    v_ord.push_back( { i , j , necessary } );
    }
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::vector< char > > PlanningFactLandmarks::possibly_before(
+			       const PlanningSASTask & task , Fact l ) const
+{
+ const auto n = task.num_variables();
+ const auto no = task.num_operators();
+ const auto nf = v_atombeg[ n ];
+ const auto la = atom( l );
+ std::vector< std::vector< std::uint32_t > > con( nf );
+ std::vector< std::uint32_t > left( no );
+ std::vector< char > off( no , 0 );
+ for( std::uint32_t o = 0 ; o < no ; ++o ) {
+  for( const auto & f : task.effects( o ) )
+   if( atom( f ) == la )
+    off[ o ] = 1;
+  if( off[ o ] )
+   continue;
+  for( const auto & f : task.preconditions( o ) )
+   con[ atom( f ) ].push_back( o );
+  left[ o ] = std::uint32_t( task.preconditions( o ).size() );
+  }
+ std::vector< char > seen( nf , 0 );
+ std::vector< std::uint32_t > stack;
+ const auto reach = [ & ]( std::uint32_t a ) {
+  if( ! seen[ a ] ) {
+   seen[ a ] = 1;
+   stack.push_back( a );
+   }
+  };
+ const auto fire = [ & ]( std::uint32_t o ) {
+  for( const auto & f : task.effects( o ) )
+   reach( atom( f ) );
+  };
+ for( std::uint32_t v = 0 ; v < n ; ++v )
+  reach( v_atombeg[ v ] + v_init[ v ] );
+ for( std::uint32_t o = 0 ; o < no ; ++o )
+  if( ( ! off[ o ] ) && ( left[ o ] == 0 ) )
+   fire( o );
+ while( ! stack.empty() ) {
+  const auto p = stack.back();
+  stack.pop_back();
+  for( auto o : con[ p ] )
+   if( --left[ o ] == 0 )
+    fire( o );
+  }
+ std::vector< std::vector< char > > r( n );
+ for( std::uint32_t v = 0 ; v < n ; ++v )
+  r[ v ].assign( seen.begin() + v_atombeg[ v ] ,
+		 seen.begin() + v_atombeg[ v + 1 ] );
+ return( r );
  }
 
 /*--------------------------------------------------------------------------*/

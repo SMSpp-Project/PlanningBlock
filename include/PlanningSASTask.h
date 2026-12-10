@@ -360,7 +360,10 @@ class PlanningSASTask
  * l' is first true in every plan; the ordering is necessary if moreover l
  * is in the precondition of every reached operator that achieves l', i.e.,
  * l is true right before l' is achieved. layer() is the step at which the
- * relaxed exploration reaches a fact, 0 for those of s0. */
+ * relaxed exploration reaches a fact, 0 for those of s0, and
+ * possibly_before() the facts that it reaches with no operator that
+ * achieves a given fact, i.e., those that may be true before that fact is
+ * first true (Seipp and Helmert, JAIR 2018). */
 
 class PlanningFactLandmarks
 {
@@ -414,6 +417,12 @@ class PlanningFactLandmarks
   return( v_ord );
   }
 
+ /// the facts that the relaxed exploration of task, the task of the
+ /// constructor, reaches from s0 with no operator that achieves l: the
+ /// entry d of the row v is 1 if the fact v = d is one of them
+ [[nodiscard]] std::vector< std::vector< char > > possibly_before(
+				const PlanningSASTask & task , Fact l ) const;
+
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
  private:
 
@@ -424,6 +433,7 @@ class PlanningFactLandmarks
 
  std::vector< std::uint32_t > v_atombeg;   ///< the first fact of a variable
  std::vector< std::uint32_t > v_layer;     ///< the layer of each fact
+ std::vector< std::uint32_t > v_init;      ///< the initial state
  std::vector< Fact > v_lm;                 ///< the landmarks
  std::vector< Ordering > v_ord;            ///< their orderings
  bool f_solvable = true;                   ///< the goal is reached

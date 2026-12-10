@@ -938,27 +938,36 @@ void test_landmarks( const char * file )
   check( ( o.first < l.size() ) && ( o.second < l.size() ) &&
 	 ( o.first != o.second ) && ( ! lm.initially_true( o.second ) ) ,
 	 sn + "an ordering" );
- if( std::string( file ) == "line.sas" )
+ if( std::string( file ) == "line.sas" ) {
   check( ( l.size() == 1 ) && ( l[ 0 ].var == 0 ) && ( l[ 0 ].value == 4 ) &&
 	 ( ! lm.initially_true( 0 ) ) && lm.orderings().empty() &&
 	 ( lm.layer( l[ 0 ] ) == 1 ) , sn + "the landmarks of line.sas" );
+  const auto pb = lm.possibly_before( task , l[ 0 ] );
+  check( ( pb.size() == 1 ) &&
+	 ( pb[ 0 ] == std::vector< char >{ 1 , 1 , 1 , 1 , 0 } ) ,
+	 sn + "the facts possibly before the cell 4" );
+  }
  }
 
 /// the optimal plan of PlanningSearchSolver on threads workers, with the
 /// strong stubborn sets or without, with h = 0 (scp 0) or the saturated
 /// cost partitioning of scp orders with intPSSHeur heur (over projections
 /// with 3, Cartesian abstractions with 4, both with 5), at most states
-/// Cartesian abstract states (the default if 0)
+/// Cartesian abstract states (the default if 0), the landmarks from their
+/// facts possibly before them with cartinit 1, from the initial state with 0
 
 void test_search( const char * file , double opt , int threads ,
-		  int stubborn , int scp = 0 , int heur = 3 , int states = 0 )
+		  int stubborn , int scp = 0 , int heur = 3 , int states = 0 ,
+		  int cartinit = 1 )
 {
  const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
                         std::to_string( threads ) + " workers, " +
                         "intPSSStubborn " + std::to_string( stubborn ) +
                         ", " + std::to_string( scp ) + " SCP orders, " +
                         "intPSSHeur " + std::to_string( heur ) + ", " +
-                        std::to_string( states ) + " Cartesian states: ";
+                        std::to_string( states ) + " Cartesian states, " +
+                        "intPSSCartInit " + std::to_string( cartinit ) +
+                        ": ";
  PlanningBlock p;
  load( p , file );
  auto s = dynamic_cast< PlanningSearchSolver * >(
@@ -972,6 +981,7 @@ void test_search( const char * file , double opt , int threads ,
   s->set_par( PlanningSearchSolver::intPSSSCPOrders , scp );
   if( states > 0 )
    s->set_par( PlanningSearchSolver::intPSSCartStates , states );
+  s->set_par( PlanningSearchSolver::intPSSCartInit , cartinit );
   }
  double cost;
  check( ( s->compute() == Solver::kOK ) &&
@@ -1035,12 +1045,13 @@ int main( int argc , char ** argv )
      }
     for( int heur : { 4 , 5 } )
      for( int scp : { 1 , 4 } )
-      for( int states : { 0 , 4 } ) {
-       test_search( "gripper.sas" , 7 , threads , stubborn , scp , heur ,
-		    states );
-       test_search( "line.sas" , 3 , threads , stubborn , scp , heur ,
-		    states );
-       }
+      for( int states : { 0 , 4 } )
+       for( int cartinit : { 0 , 1 } ) {
+	test_search( "gripper.sas" , 7 , threads , stubborn , scp , heur ,
+		     states , cartinit );
+	test_search( "line.sas" , 3 , threads , stubborn , scp , heur ,
+		     states , cartinit );
+	}
     }
   }
  catch( std::exception & e ) {

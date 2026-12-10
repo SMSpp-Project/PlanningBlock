@@ -135,8 +135,17 @@ namespace SMSpp_di_unipi_it
  * by default), and the time of all of them at most dblPSSCartTime seconds
  * (0, the default, for no limit) and what is left of dblMaxTime; the
  * construction stops after an abstraction in which the initial state is a
- * dead end. An abstraction whose goal distances are all 0 is left out. The
- * orders are then chosen over all of them as with intPSSHeur 3. intPSSHeur
+ * dead end. An abstraction whose goal distances are all 0 is left out.
+ * With intPSSCartInit 1 (the default, as in the landmark subtasks of Seipp
+ * and Helmert) the abstraction of a landmark l is refined from the
+ * Cartesian set of the states whose value of each variable is one of the
+ * facts possibly before l, i.e., reached by the relaxed exploration from
+ * the initial state with no operator that achieves l [see
+ * PlanningFactLandmarks::possibly_before()], which includes the initial
+ * state; with 0, and for the facts of the goal true in the initial state,
+ * from the initial state alone. No abstract state is pruned either way, so
+ * that the goal distances are admissible on every state. The orders are
+ * then chosen over all of them as with intPSSHeur 3. intPSSHeur
  * 5 puts the projections of intPSSHeur 3 and the Cartesian abstractions of
  * intPSSHeur 4 in one store, each order being over all of them, and the
  * heuristic is the maximum over the orders.
@@ -183,6 +192,7 @@ class PlanningSearchSolver : public Solver
   intPSSSCPGreedy ,             ///< greedy (1) or random (0) orders
   intPSSCartStates ,            ///< the most Cartesian abstract states
   intPSSCartTrans ,             ///< the most transitions of each one
+  intPSSCartInit ,              ///< the initial states of the landmarks
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -314,6 +324,7 @@ class PlanningSearchSolver : public Solver
  int f_scpgreedy = 1;                    ///< intPSSSCPGreedy
  int f_cartstates = 100000;              ///< intPSSCartStates
  int f_carttrans = 1000000;              ///< intPSSCartTrans
+ int f_cartinit = 1;                     ///< intPSSCartInit
  double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit
 
  std::vector< Block::Index > v_plan;     ///< the plan found
