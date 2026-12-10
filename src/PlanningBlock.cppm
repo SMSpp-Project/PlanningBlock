@@ -57,6 +57,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::PlanningStepChange;
 
  // PlanningSASTask.h
+ using SMSpp_di_unipi_it::PlanningFactLandmarks;
  using SMSpp_di_unipi_it::PlanningSASTask;
 
  // PlanningSearchSolver.h

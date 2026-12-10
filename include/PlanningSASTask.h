@@ -5,7 +5,8 @@
  * Header file for the class PlanningSASTask, the compact form of the task
  * of a PlanningBlock that a search over its states reads: the states packed
  * in words of bits, the successor generator, the goal test and the strong
- * stubborn sets of a state.
+ * stubborn sets of a state; and for the class PlanningFactLandmarks, the
+ * fact landmarks of such a task.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -332,6 +333,102 @@ class PlanningSASTask
  std::vector< std::uint32_t > v_con;       ///< v_con[ v_conbeg[ a ] , ... )
 
  };  // end( class( PlanningSASTask ) )
+
+/*--------------------------------------------------------------------------*/
+/*---------------------- CLASS PlanningFactLandmarks -----------------------*/
+/*--------------------------------------------------------------------------*/
+/// the fact landmarks of a PlanningSASTask, by h^m with m = 1
+/** A fact landmark is a fact \f$ v = d \f$ that is true in some state of
+ * every plan. The landmarks are those of h^m with m = 1 (Keyder, Richter
+ * and Helmert, ECAI 2010), computed on the delete relaxation of the task
+ * as the greatest fixed point of
+ *
+ * \f[
+ *   LM( p ) = \{ p \} \cup \bigcap_{o : p \in eff( o )}
+ *             \bigcup_{q \in pre( o )} LM( q ) ,
+ * \f]
+ *
+ * with \f$ LM( p ) = \{ p \} \f$ for the facts p of the initial state
+ * \f$ s_0 \f$, over the operators o whose preconditions are reached by
+ * the relaxed exploration from \f$ s_0 \f$; the landmarks of the task are
+ * the union of \f$ LM( g ) \f$ over the facts g of its goal. If some
+ * fact of the goal is not reached, the task has no plan, solvable() is
+ * false and there are no landmarks.
+ *
+ * The orderings are those that the sets give at no further cost: l before
+ * l' if l is in LM( l' ) and l' is not true in s0, i.e., l is true before
+ * l' is first true in every plan; the ordering is necessary if moreover l
+ * is in the precondition of every reached operator that achieves l', i.e.,
+ * l is true right before l' is achieved. layer() is the step at which the
+ * relaxed exploration reaches a fact, 0 for those of s0. */
+
+class PlanningFactLandmarks
+{
+/*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
+ public:
+/*---------------------------- PUBLIC TYPES --------------------------------*/
+
+ /// a fact v = d
+ using Fact = PlanningSASTask::Fact;
+
+ /// an ordering of two landmarks, by their indices in landmarks()
+ struct Ordering {
+  std::uint32_t first;   ///< the landmark true before
+  std::uint32_t second;  ///< the landmark true after
+  bool necessary;        ///< first is true right before second is achieved
+  };
+
+ /// the layer of a fact that the relaxed exploration does not reach
+ static constexpr std::uint32_t kUnreached = 0xFFFFFFFF;
+
+/*------------------------ CONSTRUCTOR & DESTRUCTOR ------------------------*/
+ /// constructor: the landmarks of task
+ explicit PlanningFactLandmarks( const PlanningSASTask & task );
+
+ /// destructor, does nothing
+ ~PlanningFactLandmarks() = default;
+
+/*-------------------------- READING THE LANDMARKS -------------------------*/
+
+ /// false if some fact of the goal is not reached in the relaxed task
+ [[nodiscard]] bool solvable( void ) const { return( f_solvable ); }
+
+ /// the landmarks, by increasing variable and value
+ [[nodiscard]] const std::vector< Fact > & landmarks( void ) const {
+  return( v_lm );
+  }
+
+ /// true if the landmark i is true in the initial state
+ [[nodiscard]] bool initially_true( std::size_t i ) const {
+  return( v_layer[ atom( v_lm[ i ] ) ] == 0 );
+  }
+
+ /// the layer of the fact f in the relaxed exploration, kUnreached if it
+ /// is not reached
+ [[nodiscard]] std::uint32_t layer( Fact f ) const {
+  return( v_layer[ atom( f ) ] );
+  }
+
+ /// the orderings of the landmarks
+ [[nodiscard]] const std::vector< Ordering > & orderings( void ) const {
+  return( v_ord );
+  }
+
+/*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
+ private:
+
+ /// the index of the fact f
+ [[nodiscard]] std::uint32_t atom( Fact f ) const {
+  return( v_atombeg[ f.var ] + f.value );
+  }
+
+ std::vector< std::uint32_t > v_atombeg;   ///< the first fact of a variable
+ std::vector< std::uint32_t > v_layer;     ///< the layer of each fact
+ std::vector< Fact > v_lm;                 ///< the landmarks
+ std::vector< Ordering > v_ord;            ///< their orderings
+ bool f_solvable = true;                   ///< the goal is reached
+
+ };  // end( class( PlanningFactLandmarks ) )
 
 /** @} end( group( PlanningSASTask_CLASSES ) ) */
 

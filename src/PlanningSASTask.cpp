@@ -3,7 +3,8 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Implementation of the class PlanningSASTask, the compact form of the task
- * of a PlanningBlock that a search over its states reads.
+ * of a PlanningBlock that a search over its states reads, and of the class
+ * PlanningFactLandmarks, its fact landmarks.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -18,6 +19,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <deque>
+#include <iterator>
 #include <numeric>
 #include <stdexcept>
 
@@ -488,6 +491,181 @@ void PlanningSASTask::strong_stubborn_set( const Word * s ,
  ops.erase( std::remove_if( ops.begin() , ops.end() ,
 			    [ & ]( std::uint32_t o ) {
 			     return( m.in[ o ] != st ); } ) , ops.end() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*-------------------- METHODS OF PlanningFactLandmarks --------------------*/
+/*--------------------------------------------------------------------------*/
+
+PlanningFactLandmarks::PlanningFactLandmarks( const PlanningSASTask & task )
+{
+ const auto n = task.num_variables();
+ const auto no = task.num_operators();
+ v_atombeg.resize( n + 1 );
+ v_atombeg[ 0 ] = 0;
+ for( std::uint32_t v = 0 ; v < n ; ++v )
+  v_atombeg[ v + 1 ] = v_atombeg[ v ] + std::uint32_t( task.range( v ) );
+ const auto nf = v_atombeg[ n ];
+ std::vector< Fact > fact( nf );
+ for( std::uint32_t v = 0 ; v < n ; ++v )
+  for( std::uint32_t d = 0 ; d < task.range( v ) ; ++d )
+   fact[ v_atombeg[ v ] + d ] = { v , d };
+
+ // the consumers and the achievers of each fact
+ std::vector< std::vector< std::uint32_t > > con( nf ) , ach( nf );
+ std::vector< std::uint32_t > left( no );
+ for( std::uint32_t o = 0 ; o < no ; ++o ) {
+  for( const auto & f : task.preconditions( o ) )
+   con[ atom( f ) ].push_back( o );
+  for( const auto & f : task.effects( o ) )
+   ach[ atom( f ) ].push_back( o );
+  left[ o ] = std::uint32_t( task.preconditions( o ).size() );
+  }
+
+ // the relaxed exploration by layers: an operator applies once its last
+ // precondition is reached, and its effects are one layer further
+ std::vector< Block::Index > x0;
+ {
+  std::vector< PlanningSASTask::Word > w( std::max< std::size_t >(
+						       task.words() , 1 ) );
+  task.initial_state( w.data() );
+  task.unpack( w.data() , x0 );
+  }
+ v_layer.assign( nf , kUnreached );
+ std::deque< std::uint32_t > queue;
+ for( std::uint32_t v = 0 ; v < n ; ++v ) {
+  const auto a = v_atombeg[ v ] + std::uint32_t( x0[ v ] );
+  v_layer[ a ] = 0;
+  queue.push_back( a );
+  }
+ const auto fire = [ & ]( std::uint32_t o , std::uint32_t l ) {
+  for( const auto & f : task.effects( o ) )
+   if( v_layer[ atom( f ) ] == kUnreached ) {
+    v_layer[ atom( f ) ] = l;
+    queue.push_back( atom( f ) );
+    }
+  };
+ for( std::uint32_t o = 0 ; o < no ; ++o )
+  if( left[ o ] == 0 )
+   fire( o , 1 );
+ while( ! queue.empty() ) {
+  const auto p = queue.front();
+  queue.pop_front();
+  for( auto o : con[ p ] )
+   if( --left[ o ] == 0 )
+    fire( o , v_layer[ p ] + 1 );
+  }
+
+ // the fixed point over the reached operators, each processed again when
+ // the set of one of its preconditions changes; the sets are sorted
+ std::vector< std::vector< std::uint32_t > > lm( nf );
+ std::vector< char > def( nf , 0 ) , queued( no , 0 );
+ for( std::uint32_t p = 0 ; p < nf ; ++p )
+  if( v_layer[ p ] == 0 ) {
+   lm[ p ].assign( 1 , p );
+   def[ p ] = 1;
+   }
+ std::deque< std::uint32_t > work;
+ for( std::uint32_t o = 0 ; o < no ; ++o )
+  if( left[ o ] == 0 ) {
+   work.push_back( o );
+   queued[ o ] = 1;
+   }
+ std::vector< std::uint32_t > u , t;
+ while( ! work.empty() ) {
+  const auto o = work.front();
+  work.pop_front();
+  queued[ o ] = 0;
+  bool ready = true;
+  u.clear();
+  for( const auto & f : task.preconditions( o ) ) {
+   if( ! def[ atom( f ) ] ) {
+    ready = false;
+    break;
+    }
+   const auto & l = lm[ atom( f ) ];
+   t.clear();
+   std::set_union( u.begin() , u.end() , l.begin() , l.end() ,
+		   std::back_inserter( t ) );
+   u.swap( t );
+   }
+  if( ! ready )
+   continue;
+  for( const auto & f : task.effects( o ) ) {
+   const auto p = atom( f );
+   if( v_layer[ p ] == 0 )
+    continue;
+   bool changed = false;
+   if( ! def[ p ] ) {
+    lm[ p ] = u;
+    const auto at = std::lower_bound( lm[ p ].begin() , lm[ p ].end() , p );
+    if( ( at == lm[ p ].end() ) || ( *at != p ) )
+     lm[ p ].insert( at , p );
+    def[ p ] = 1;
+    changed = true;
+    }
+   else {
+    t.clear();
+    for( auto q : lm[ p ] )
+     if( ( q == p ) || std::binary_search( u.begin() , u.end() , q ) )
+      t.push_back( q );
+    if( t.size() < lm[ p ].size() ) {
+     lm[ p ].swap( t );
+     changed = true;
+     }
+    }
+   if( changed )
+    for( auto c : con[ p ] )
+     if( ( left[ c ] == 0 ) && ( ! queued[ c ] ) ) {
+      work.push_back( c );
+      queued[ c ] = 1;
+      }
+   }
+  }
+
+ // the landmarks of the goal
+ std::vector< std::uint32_t > all;
+ task.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t d ) {
+  const auto g = v_atombeg[ v ] + d;
+  if( ! def[ g ] ) {
+   f_solvable = false;
+   return;
+   }
+  t.clear();
+  std::set_union( all.begin() , all.end() , lm[ g ].begin() ,
+		  lm[ g ].end() , std::back_inserter( t ) );
+  all.swap( t );
+  } );
+ if( ! f_solvable )
+  return;
+ for( auto p : all )
+  v_lm.push_back( fact[ p ] );
+
+ // the orderings: l before l' if l is in LM( l' ), necessary if l is in
+ // the precondition of each reached achiever of l'
+ for( std::uint32_t j = 0 ; j < all.size() ; ++j ) {
+  const auto p = all[ j ];
+  if( v_layer[ p ] == 0 )
+   continue;
+  for( auto q : lm[ p ] ) {
+   if( q == p )
+    continue;
+   const auto i = std::uint32_t( std::lower_bound( all.begin() , all.end() ,
+						   q ) - all.begin() );
+   bool necessary = true;
+   for( auto o : ach[ p ] ) {
+    if( left[ o ] != 0 )
+     continue;
+    const auto pre = task.preconditions( o );
+    if( std::none_of( pre.begin() , pre.end() , [ & ]( const Fact & f ) {
+			return( atom( f ) == q ); } ) ) {
+     necessary = false;
+     break;
+     }
+    }
+   v_ord.push_back( { i , j , necessary } );
+   }
+  }
  }
 
 /*--------------------------------------------------------------------------*/

@@ -6,7 +6,8 @@
  * PlanningBlock that finds an optimal plan by the best-first search A*
  * over the states of the task (or its parallel form HDA*), run by the
  * library PBeFS, with the bound of an inner Solver of the PlanningBlock, or
- * a saturated cost partitioning over projections of the task, as the
+ * a saturated cost partitioning over projections of the task and over
+ * Cartesian abstractions of its landmark and goal subtasks, as the
  * heuristic.
  *
  * \author Donato Meoli \n
@@ -120,6 +121,26 @@ namespace SMSpp_di_unipi_it
  * most 2^20, and rounded down, the heuristic being divided back by 2^k. No
  * order is added after dblMaxTime seconds.
  *
+ * intPSSHeur 4 is the same saturated cost partitioning over Cartesian
+ * abstractions in place of the projections, those of the landmark subtasks
+ * of Seipp and Helmert (JAIR 2018): one abstraction per fact landmark of
+ * the task not true in the initial state [see PlanningFactLandmarks] and
+ * one per fact of the goal, each refined by counterexamples towards its
+ * fact alone, by the CEGAR of PBeFS. They are refined one after the other,
+ * from the facts of the latest layer of the relaxed exploration to those of
+ * the earliest, each under the costs that the previous ones leave (their
+ * saturated cost partitioning), the abstract states of all of them being at
+ * most intPSSCartStates (100000 by default), split evenly among those still
+ * to be refined, the transitions of each at most intPSSCartTrans (1000000
+ * by default), and the time of all of them at most dblPSSCartTime seconds
+ * (0, the default, for no limit) and what is left of dblMaxTime; the
+ * construction stops after an abstraction in which the initial state is a
+ * dead end. An abstraction whose goal distances are all 0 is left out. The
+ * orders are then chosen over all of them as with intPSSHeur 3. intPSSHeur
+ * 5 puts the projections of intPSSHeur 3 and the Cartesian abstractions of
+ * intPSSHeur 4 in one store, each order being over all of them, and the
+ * heuristic is the maximum over the orders.
+ *
  * The search runs on the PlanningSASTask of the PlanningBlock [see
  * PlanningSASTask.h]: a state is stored packed in words of bits, the
  * operators applicable to it are found by the successor generator, the costs
@@ -160,6 +181,8 @@ class PlanningSearchSolver : public Solver
   intPSSSCPSize ,               ///< the most variables of a pattern
   intPSSSCPOrders ,             ///< the orders of the cost partitioning
   intPSSSCPGreedy ,             ///< greedy (1) or random (0) orders
+  intPSSCartStates ,            ///< the most Cartesian abstract states
+  intPSSCartTrans ,             ///< the most transitions of each one
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -169,6 +192,13 @@ class PlanningSearchSolver : public Solver
   str_PSS_BSCfg = strLastAlgPar ,  ///< BlockSolverConfig of the heuristic
   strLastAlgParPSS                 ///< first new string parameter of
                                    ///< derived classes
+  };
+
+ /// the double parameters of the PlanningSearchSolver
+ enum dbl_par_type_PSS {
+  dblPSSCartTime = dblLastAlgPar ,  ///< the seconds of the Cartesian ones
+  dblLastAlgParPSS                  ///< first new double parameter of
+                                    ///< derived classes
   };
 
 /*------------------------ CONSTRUCTOR & DESTRUCTOR ------------------------*/
@@ -196,6 +226,12 @@ class PlanningSearchSolver : public Solver
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;
 
+ [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
+  return( idx_type( dblLastAlgParPSS ) );
+  }
+
+ [[nodiscard]] double get_dflt_dbl_par( idx_type par ) const override;
+
  [[nodiscard]] idx_type get_num_str_par( void ) const override {
   return( idx_type( strLastAlgParPSS ) );
   }
@@ -214,6 +250,12 @@ class PlanningSearchSolver : public Solver
   const override;
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
+  const override;
+
+ [[nodiscard]] idx_type dbl_par_str2idx( const std::string & name )
+  const override;
+
+ [[nodiscard]] const std::string & dbl_par_idx2str( idx_type idx )
   const override;
 
  [[nodiscard]] idx_type str_par_str2idx( const std::string & name )
@@ -270,6 +312,9 @@ class PlanningSearchSolver : public Solver
  int f_scpsize = 2;                      ///< intPSSSCPSize
  int f_scporders = 1;                    ///< intPSSSCPOrders
  int f_scpgreedy = 1;                    ///< intPSSSCPGreedy
+ int f_cartstates = 100000;              ///< intPSSCartStates
+ int f_carttrans = 1000000;              ///< intPSSCartTrans
+ double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit
 
  std::vector< Block::Index > v_plan;     ///< the plan found
  OFValue f_lb = -Inf< OFValue >();       ///< the lower bound

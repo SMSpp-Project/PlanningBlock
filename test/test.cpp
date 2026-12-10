@@ -63,6 +63,8 @@
 
 #include "PlanningRelaxationSolver.h"
 
+#include "PlanningSASTask.h"
+
 #include "PlanningSearchSolver.h"
 
 /*--------------------------------------------------------------------------*/
@@ -915,17 +917,48 @@ void test_fast_downward( const char * file , double opt ,
  p.unregister_Solvers( true );
  }
 
+/// the fact landmarks: in every task each fact of the goal is one, and in
+/// line.sas the only one is the cell 4, which the jump reaches from any cell
+
+void test_landmarks( const char * file )
+{
+ const std::string sn = std::string( file ) + ", PlanningFactLandmarks: ";
+ PlanningBlock p;
+ load( p , file );
+ const PlanningSASTask task( p );
+ const PlanningFactLandmarks lm( task );
+ check( lm.solvable() , sn + "the goal is reached" );
+ const auto & l = lm.landmarks();
+ task.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t d ) {
+  check( std::any_of( l.begin() , l.end() , [ & ]( const auto & f ) {
+	  return( ( f.var == v ) && ( f.value == d ) ); } ) ,
+	 sn + "a fact of the goal is a landmark" );
+  } );
+ for( const auto & o : lm.orderings() )
+  check( ( o.first < l.size() ) && ( o.second < l.size() ) &&
+	 ( o.first != o.second ) && ( ! lm.initially_true( o.second ) ) ,
+	 sn + "an ordering" );
+ if( std::string( file ) == "line.sas" )
+  check( ( l.size() == 1 ) && ( l[ 0 ].var == 0 ) && ( l[ 0 ].value == 4 ) &&
+	 ( ! lm.initially_true( 0 ) ) && lm.orderings().empty() &&
+	 ( lm.layer( l[ 0 ] ) == 1 ) , sn + "the landmarks of line.sas" );
+ }
+
 /// the optimal plan of PlanningSearchSolver on threads workers, with the
 /// strong stubborn sets or without, with h = 0 (scp 0) or the saturated
-/// cost partitioning over projections of scp orders
+/// cost partitioning of scp orders with intPSSHeur heur (over projections
+/// with 3, Cartesian abstractions with 4, both with 5), at most states
+/// Cartesian abstract states (the default if 0)
 
 void test_search( const char * file , double opt , int threads ,
-		  int stubborn , int scp = 0 )
+		  int stubborn , int scp = 0 , int heur = 3 , int states = 0 )
 {
  const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
                         std::to_string( threads ) + " workers, " +
                         "intPSSStubborn " + std::to_string( stubborn ) +
-                        ", " + std::to_string( scp ) + " SCP orders: ";
+                        ", " + std::to_string( scp ) + " SCP orders, " +
+                        "intPSSHeur " + std::to_string( heur ) + ", " +
+                        std::to_string( states ) + " Cartesian states: ";
  PlanningBlock p;
  load( p , file );
  auto s = dynamic_cast< PlanningSearchSolver * >(
@@ -935,8 +968,10 @@ void test_search( const char * file , double opt , int threads ,
  s->set_par( Solver::intMaxThread , threads );
  s->set_par( PlanningSearchSolver::intPSSStubborn , stubborn );
  if( scp > 0 ) {
-  s->set_par( PlanningSearchSolver::intPSSHeur , 3 );
+  s->set_par( PlanningSearchSolver::intPSSHeur , heur );
   s->set_par( PlanningSearchSolver::intPSSSCPOrders , scp );
+  if( states > 0 )
+   s->set_par( PlanningSearchSolver::intPSSCartStates , states );
   }
  double cost;
  check( ( s->compute() == Solver::kOK ) &&
@@ -984,6 +1019,8 @@ int main( int argc , char ** argv )
   test_future_cost();
   test_state_copy();
   test_groups_labels();
+  test_landmarks( "gripper.sas" );
+  test_landmarks( "line.sas" );
   for( bool transp : { false , true } ) {
    test_relaxation( "gripper.sas" , 7 , transp );
    test_relaxation( "line.sas" , 3 , transp );
@@ -996,6 +1033,14 @@ int main( int argc , char ** argv )
      test_search( "gripper.sas" , 7 , threads , stubborn , scp );
      test_search( "line.sas" , 3 , threads , stubborn , scp );
      }
+    for( int heur : { 4 , 5 } )
+     for( int scp : { 1 , 4 } )
+      for( int states : { 0 , 4 } ) {
+       test_search( "gripper.sas" , 7 , threads , stubborn , scp , heur ,
+		    states );
+       test_search( "line.sas" , 3 , threads , stubborn , scp , heur ,
+		    states );
+       }
     }
   }
  catch( std::exception & e ) {
