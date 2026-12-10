@@ -43,6 +43,7 @@
 #include "PBeFS/astar/AStar.h"
 #include "PBeFS/astar/CartesianAbstraction.h"
 #include "PBeFS/astar/CostPartitioning.h"
+#include "PBeFS/astar/DeadEndStore.h"
 #include "PBeFS/astar/HDAStar.h"
 
 /*--------------------------------------------------------------------------*/
@@ -481,6 +482,10 @@ class SCPHeuristic {
    auto ha = pbefs::goal_distances( a , c );
    if( useless( a , ha , s0 ) )
     return( false );
+   v_dead.push_back( pbefs::dead_ends( a ) );
+   if( std::find( v_dead.back().begin() , v_dead.back().end() , 1 ) !=
+       v_dead.back().end() )
+    f_anydead = true;
    scf.push_back( pbefs::saturated_costs(
 			 a , std::span< const std::int64_t >( ha ) ) );
    h.push_back( std::move( ha ) );
@@ -604,6 +609,23 @@ class SCPHeuristic {
   return( f_store ? f_store->heuristic< double >( s ) : 0 );
   }
 
+ /// true if some abstraction has an abstract state that reaches no
+ /// abstract goal
+ [[nodiscard]] bool has_dead_ends( void ) const {
+  return( f_store && f_anydead );
+  }
+
+ /// true if s maps to an abstract state that reaches no abstract goal
+ [[nodiscard]] bool dead_end( const TaskState & s ) const {
+  thread_local std::vector< std::uint64_t > at;
+  at.resize( v_dead.size() );
+  f_store->abstract_states( s , std::span< std::uint64_t >( at ) );
+  for( std::size_t j = 0 ; j < v_dead.size() ; ++j )
+   if( ( at[ j ] < v_dead[ j ].size() ) && v_dead[ j ][ at[ j ] ] )
+    return( true );
+  return( false );
+  }
+
  private:
 
  /// true if the abstraction a, of goal distances h, gives 0 in the image
@@ -628,6 +650,8 @@ class SCPHeuristic {
  std::unique_ptr< Maps > f_maps;             ///< the maps of the patterns
  std::vector< CartMap > v_cart;              ///< those of the Cartesian ones
  std::unique_ptr< Store > f_store;           ///< the tables
+ std::vector< std::vector< char > > v_dead;  ///< the dead abstract states
+ bool f_anydead = false;                     ///< some is a dead end
  };
 
 /*--------------------------------------------------------------------------*/
@@ -738,6 +762,17 @@ class TaskHeuristic {
   }
 
  [[nodiscard]] bool stopped( void ) const { return( f_stopped ); }
+
+ /// true if the abstractions of intPSSHeur 3 to 5 prove some state a dead
+ /// end [see SCPHeuristic::dead_end()]
+ [[nodiscard]] bool has_dead_ends( void ) const {
+  return( f_scp && f_scp->has_dead_ends() );
+  }
+
+ /// true if the abstractions prove s a dead end, has_dead_ends() being true
+ [[nodiscard]] bool dead_end( const TaskState & s ) const {
+  return( f_scp->dead_end( s ) );
+  }
 
  [[nodiscard]] std::uint64_t evaluated( void ) const {
   return( f_evaluated );
@@ -869,6 +904,18 @@ class StubbornPruning {
 
 /*--------------------------------------------------------------------------*/
 
+/// the type in which the nodes of the searches of a SASDomain of costs Cost
+/// store g and h [see pbefs::stored_cost_t]: 32 bits for the integer costs
+template< class Cost >
+struct SASStoredCost {};
+
+template<>
+struct SASStoredCost< std::int64_t > {
+ using stored_cost_type = std::int32_t;
+ };
+
+/*--------------------------------------------------------------------------*/
+
 /// the domain of the searches of PBeFS over the states of a PlanningSASTask,
 /// packed in a State (an array of words, or a vector of them), at the costs
 /// of type Cost (std::int64_t if the costs of the operators are integer,
@@ -876,7 +923,7 @@ class StubbornPruning {
 /// values of the variables and whose successors the searches prune by the
 /// StubbornPruning, if any [see PruningDomain]
 template< class State , class Cost >
-class SASDomain {
+class SASDomain : public SASStoredCost< Cost > {
  public:
 
  using state_type = State;
@@ -1019,39 +1066,56 @@ struct Outcome {
 
 /// A* (HDA* on threads > 1 workers) over the states of task packed in a
 /// State, at the costs of type Cost, with the bucket queue as the OPEN list
-/// if Buckets (integer costs only), the heap otherwise
+/// if Buckets (integer costs only), the heap otherwise; with deadends, the
+/// states that the abstractions of heur prove dead ends are not generated
+/// [see TaskHeuristic::has_dead_ends()]
 template< class State , class Cost , bool Buckets >
 Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 		const StubbornPruning * pruning , unsigned threads ,
-		bool lazy , std::size_t limit )
+		bool lazy , std::size_t limit , bool deadends )
 {
  using D = SASDomain< State , Cost >;
- using NodeT = pbefs::search_node_t< D >;
- using Open = std::conditional_t< Buckets , pbefs::BucketOpenList< NodeT > ,
-				  pbefs::HeapOpenList< NodeT > >;
  static_assert( std::is_integral_v< Cost > || ( ! Buckets ) ,
 		"search: the bucket queue needs integer costs" );
- static_assert( pbefs::PruningDomain< D > ,
-		"search: the searches do not see the stubborn sets" );
- const D d( task , heur , pruning );
- pbefs::Solution< State , Cost > sol;
- if( threads > 1 ) {
-  pbefs::HDAOptions o;
-  o.threads = threads;
-  o.lazy_heuristic = lazy;
-  o.node_limit = limit;
-  const pbefs::StateHashDistribution< D > dist( d );
-  pbefs::HDAStar< D , pbefs::StateHashDistribution< D > , ADS::ThreadPool ,
-		  Open > s( d , dist , o );
-  sol = s.solve();
-  }
- else {
+ const auto solve = [ & ]< class W >( const W & w ) {
+  using NodeT = pbefs::search_node_t< W >;
+  using Open = std::conditional_t< Buckets ,
+				   pbefs::BucketOpenList< NodeT > ,
+				   pbefs::HeapOpenList< NodeT > >;
+  static_assert( pbefs::PruningDomain< W > ,
+		 "search: the searches do not see the stubborn sets" );
+  if( threads > 1 ) {
+   pbefs::HDAOptions o;
+   o.threads = threads;
+   o.lazy_heuristic = lazy;
+   o.node_limit = limit;
+   const pbefs::StateHashDistribution< W > dist( w );
+   pbefs::HDAStar< W , pbefs::StateHashDistribution< W > , ADS::ThreadPool ,
+		   Open > s( w , dist , o );
+   return( s.solve() );
+   }
   pbefs::SearchOptions o;
   o.node_limit = limit;
   o.lazy_heuristic = lazy;
   o.goal_at_generation = true;
-  sol = pbefs::AStar< D , Open >( d , o ).solve();
+  return( pbefs::AStar< W , Open >( w , o ).solve() );
+  };
+
+ const D d( task , heur , pruning );
+ pbefs::Solution< State , Cost > sol;
+ if( deadends && heur.has_dead_ends() ) {
+  // one source: 1 for the states that an abstraction proves dead ends
+  pbefs::DeadEndStore< State > store;
+  store.publish( [ & task , & heur ]( const State & s ) {
+   thread_local TaskState x;
+   task.unpack( s.data() , x );
+   return( std::uint64_t( heur.dead_end( x ) ? 1 : 0 ) );
+   } , std::vector< char >{ 0 , 1 } );
+  const pbefs::DeadEndPruningDomain< D > w( d , store );
+  sol = solve( w );
   }
+ else
+  sol = solve( d );
  Outcome r;
  r.solved = sol.solved();
  r.node_limit = ( sol.status == pbefs::Status::node_limit );
@@ -1066,12 +1130,12 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 template< class Cost , bool Buckets >
 Outcome search_words( const PlanningSASTask & task ,
 		      const TaskHeuristic & heur ,
-		      const StubbornPruning * pruning ,
-		      unsigned threads , bool lazy , std::size_t limit )
+		      const StubbornPruning * pruning , unsigned threads ,
+		      bool lazy , std::size_t limit , bool deadends )
 {
  const auto run = [ & ]< class State >( void ) {
   return( search< State , Cost , Buckets >( task , heur , pruning , threads ,
-					    lazy , limit ) );
+					    lazy , limit , deadends ) );
   };
  const auto w = task.words();
  if( w <= 1 )
@@ -1127,6 +1191,7 @@ void PlanningSearchSolver::set_par( idx_type par , int value )
   case( intPSSCartStates ): f_cartstates = value; return;
   case( intPSSCartTrans ): f_carttrans = value; return;
   case( intPSSCartInit ): f_cartinit = value; return;
+  case( intPSSDeadEnds ): f_deadends = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -1185,6 +1250,7 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
   case( intPSSCartStates ): return( f_cartstates );
   case( intPSSCartTrans ): return( f_carttrans );
   case( intPSSCartInit ): return( f_cartinit );
+  case( intPSSDeadEnds ): return( f_deadends );
   default: return( Solver::get_int_par( par ) );
   }
  }
@@ -1204,6 +1270,7 @@ int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
   case( intPSSCartStates ): return( 100000 );
   case( intPSSCartTrans ): return( 1000000 );
   case( intPSSCartInit ): return( 1 );
+  case( intPSSDeadEnds ): return( 1 );
   default: return( Solver::get_dflt_int_par( par ) );
   }
  }
@@ -1233,6 +1300,8 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
   return( intPSSCartTrans );
  if( name == "intPSSCartInit" )
   return( intPSSCartInit );
+ if( name == "intPSSDeadEnds" )
+  return( intPSSDeadEnds );
  return( Solver::int_par_str2idx( name ) );
  }
 
@@ -1241,10 +1310,11 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
 const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
  const
 {
- static const std::array< std::string , 10 > names = {
+ static const std::array< std::string , 11 > names = {
   "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" ,
   "intPSSSCPSize" , "intPSSSCPOrders" , "intPSSSCPGreedy" ,
-  "intPSSCartStates" , "intPSSCartTrans" , "intPSSCartInit" };
+  "intPSSCartStates" , "intPSSCartTrans" , "intPSSCartInit" ,
+  "intPSSDeadEnds" };
  if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
   return( names[ idx - intPSSHeur ] );
  return( Solver::int_par_idx2str( idx ) );
@@ -1352,17 +1422,18 @@ int PlanningSearchSolver::compute( bool changedvars )
  const StubbornPruning * const pr = f_stubborn ? & pruning : nullptr;
  const bool lazy = ( f_heur == 1 );
  const auto limit = std::size_t( std::max( f_maxiter , 0 ) );
+ const bool dead = ( f_deadends != 0 ) && ( f_heur >= 3 ) && ( f_heur <= 5 );
  Outcome sol;
  if( ! ( task.integer_costs() && ( task.max_cost() <= kMaxIntOpCost ) ) )
   sol = search_words< double , false >( task , heur , pr , threads , lazy ,
-					limit );
+					limit , dead );
  else
   if( task.max_cost() <= kMaxBucketOpCost )
    sol = search_words< std::int64_t , true >( task , heur , pr , threads ,
-					      lazy , limit );
+					      lazy , limit , dead );
   else
    sol = search_words< std::int64_t , false >( task , heur , pr , threads ,
-					       lazy , limit );
+					       lazy , limit , dead );
  f_expanded = sol.expanded;
  f_evaluated = heur.evaluated();
 

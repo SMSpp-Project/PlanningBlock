@@ -148,17 +148,25 @@ namespace SMSpp_di_unipi_it
  * then chosen over all of them as with intPSSHeur 3. intPSSHeur
  * 5 puts the projections of intPSSHeur 3 and the Cartesian abstractions of
  * intPSSHeur 4 in one store, each order being over all of them, and the
- * heuristic is the maximum over the orders.
+ * heuristic is the maximum over the orders. With intPSSDeadEnds 1 (the
+ * default) and intPSSHeur 3 to 5, the abstract states of the abstractions
+ * that reach no abstract goal are the dead ends of a DeadEndStore of PBeFS,
+ * and the search does not generate the states that map to one of them [see
+ * DeadEndPruningDomain]: they are dropped before being stored, instead of
+ * being stored as closed nodes; with 0, or another intPSSHeur, the search
+ * stores them as closed nodes, by their infinite heuristic.
  *
  * The search runs on the PlanningSASTask of the PlanningBlock [see
  * PlanningSASTask.h]: a state is stored packed in words of bits, the
  * operators applicable to it are found by the successor generator, the costs
  * are integers of 64 bits if those of the operators are integer and at most
- * 2^18 (which keeps any g below 2^62), real otherwise, the OPEN list is a
- * bucket queue if they are integer and at most 2^10, a heap otherwise, and
- * the sequential A* also keeps the cheapest goal generated and stops as soon
- * as no state in OPEN has a smaller f [see SearchOptions::goal_at_generation
- * of PBeFS], which spares the states of the last f layer. With
+ * 2^18 (which keeps any g below 2^62), real otherwise, the nodes storing the
+ * integer ones in 32 bits (a g or a finite h that does not fit throws
+ * std::overflow_error), the OPEN list is a bucket queue if they are integer
+ * and at most 2^10, a heap otherwise, and the sequential A* also keeps the
+ * cheapest goal generated and stops as soon as no state in OPEN has a
+ * smaller f [see SearchOptions::goal_at_generation of PBeFS], which spares
+ * the states of the last f layer. With
  * intPSSStubborn 1 (the default) the successors of a state are only those
  * of the applicable operators of a strong stubborn set of it [see
  * PlanningSASTask::strong_stubborn_set()], which keeps an optimal plan; the
@@ -193,6 +201,7 @@ class PlanningSearchSolver : public Solver
   intPSSCartStates ,            ///< the most Cartesian abstract states
   intPSSCartTrans ,             ///< the most transitions of each one
   intPSSCartInit ,              ///< the initial states of the landmarks
+  intPSSDeadEnds ,              ///< whether the dead ends are not generated
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -325,6 +334,7 @@ class PlanningSearchSolver : public Solver
  int f_cartstates = 100000;              ///< intPSSCartStates
  int f_carttrans = 1000000;              ///< intPSSCartTrans
  int f_cartinit = 1;                     ///< intPSSCartInit
+ int f_deadends = 1;                     ///< intPSSDeadEnds
  double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit
 
  std::vector< Block::Index > v_plan;     ///< the plan found

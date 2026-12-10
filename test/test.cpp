@@ -954,11 +954,12 @@ void test_landmarks( const char * file )
 /// cost partitioning of scp orders with intPSSHeur heur (over projections
 /// with 3, Cartesian abstractions with 4, both with 5), at most states
 /// Cartesian abstract states (the default if 0), the landmarks from their
-/// facts possibly before them with cartinit 1, from the initial state with 0
+/// facts possibly before them with cartinit 1, from the initial state with
+/// 0, and the dead ends of the abstractions not generated with deadends 1
 
 void test_search( const char * file , double opt , int threads ,
 		  int stubborn , int scp = 0 , int heur = 3 , int states = 0 ,
-		  int cartinit = 1 )
+		  int cartinit = 1 , int deadends = 1 )
 {
  const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
                         std::to_string( threads ) + " workers, " +
@@ -967,6 +968,7 @@ void test_search( const char * file , double opt , int threads ,
                         "intPSSHeur " + std::to_string( heur ) + ", " +
                         std::to_string( states ) + " Cartesian states, " +
                         "intPSSCartInit " + std::to_string( cartinit ) +
+                        ", intPSSDeadEnds " + std::to_string( deadends ) +
                         ": ";
  PlanningBlock p;
  load( p , file );
@@ -982,6 +984,7 @@ void test_search( const char * file , double opt , int threads ,
   if( states > 0 )
    s->set_par( PlanningSearchSolver::intPSSCartStates , states );
   s->set_par( PlanningSearchSolver::intPSSCartInit , cartinit );
+  s->set_par( PlanningSearchSolver::intPSSDeadEnds , deadends );
   }
  double cost;
  check( ( s->compute() == Solver::kOK ) &&
@@ -1052,6 +1055,13 @@ int main( int argc , char ** argv )
 	test_search( "line.sas" , 3 , threads , stubborn , scp , heur ,
 		     states , cartinit );
 	}
+    for( int heur : { 3 , 4 } )
+     for( int deadends : { 0 , 1 } ) {
+      test_search( "gripper.sas" , 7 , threads , stubborn , 1 , heur , 0 ,
+		   1 , deadends );
+      test_search( "line.sas" , 3 , threads , stubborn , 1 , heur , 0 , 1 ,
+		   deadends );
+      }
     }
   }
  catch( std::exception & e ) {

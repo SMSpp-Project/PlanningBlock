@@ -56,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the delete relaxation with no achiever of l), with 0 from the initial
   state alone
 
+- `intPSSDeadEnds` of `PlanningSearchSolver` (1 by default): with
+  `intPSSHeur` 3 to 5 the abstract states that reach no abstract goal are
+  the dead ends of a `DeadEndStore` of PBeFS, and the search does not
+  generate the states that map to them instead of storing them closed
+
 - initial module skeleton generated from ModuleTemplate
 - `PlanningRelaxationSolver`, the RelaxationSolver of an enumeration over
   the prefixes of the plans of a `PlanningBlock` (e.g., by
@@ -260,9 +265,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   expand and give up with their switch-off, instead of a pruning inside the
   successors of the domain; the successors kept are the same
 
-- PBeFS at the commit `5b7c3c2`, which has the cost partitionings over
+- the nodes of the searches of `PlanningSearchSolver` with integer costs
+  store g and h in 32 bits instead of 64, so that they are smaller (32
+  bytes instead of 40 with a state of one word); a value that does not fit
+  throws `std::overflow_error`
+
+- PBeFS at the commit `7104add`, which has the cost partitionings over
   abstractions, the Cartesian abstractions refined by counterexamples from
-  a Cartesian set of initial states and the pruning of the successors
+  a Cartesian set of initial states, the pruning of the successors, the
+  costs stored in fewer bits in the nodes and the store of the dead ends
   (`PB_PBEFS_COMMIT`)
 
 - the makefiles of a new module give its shared library by default on Linux
