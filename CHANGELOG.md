@@ -254,9 +254,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   integer and at most 2^10 (the heap otherwise), and its sequential A*
   stops as soon as no state in OPEN has an f below the cheapest goal
   generated; the heuristics of `intPSSHeur` are those as before
-- PBeFS at the commit `f6fecb8`, which has the cost partitionings over
-  abstractions and the Cartesian abstractions refined by counterexamples
-  from a Cartesian set of initial states (`PB_PBEFS_COMMIT`)
+
+- the strong stubborn sets of `PlanningSearchSolver` are the pruning object
+  of its domain, which the searches of PBeFS apply to the states they
+  expand and give up with their switch-off, instead of a pruning inside the
+  successors of the domain; the successors kept are the same
+
+- PBeFS at the commit `5b7c3c2`, which has the cost partitionings over
+  abstractions, the Cartesian abstractions refined by counterexamples from
+  a Cartesian set of initial states and the pruning of the successors
+  (`PB_PBEFS_COMMIT`)
+
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]
