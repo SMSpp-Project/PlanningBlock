@@ -18,7 +18,13 @@
 
 #include "PlanningBlock.h"
 
+#include "PlanningLandmarks.h"
+
+#include "PlanningMutexes.h"
+
 #include "LinearFunction.h"
+
+#include "Solver.h"
 
 #include "ColVariableSolution.h"
 
@@ -30,13 +36,13 @@
 
 #include <array>
 
+#include <chrono>
+
 #include <cmath>
 
 #include <map>
 
 #include <numeric>
-
-#include <set>
 
 #include <set>
 
@@ -471,7 +477,7 @@ void PlanningBlock::set_structure( Configuration * strc )
 				 " int , double > >" ) );
 
  if( ( st != kNoStructure ) && ( st != kStatic ) && ( st != kTimeExpanded ) &&
-     ( st != kGroups ) && ( st != kStar ) )
+     ( st != kGroups ) && ( st != kChoose ) && ( st != kStar ) )
   throw( std::invalid_argument( _prfx + "unknown structure " +
 				std::to_string( st ) ) );
 
@@ -485,17 +491,29 @@ void PlanningBlock::set_structure( Configuration * strc )
   }
  const double bound = ( ! timed ) && ( val > 0 ) ? val : 0;
 
- // the options of the groups in the extra Configuration of the BlockConfig,
- // if any: the k of set_systematic_groups() and set_label_combination()
+ // the options in the extra Configuration of the BlockConfig, if any:
+ // the k of set_systematic_groups(), set_label_combination(), the landmark
+ // rows, the pruning by h^2 and the rule of kChoose
  Index sys = f_sys;
  bool lcomb = f_lcomb;
- if( f_BlockConfig )
-  if( auto e = dynamic_cast< SimpleConfiguration< std::pair< int , int > > * >(
-				     f_BlockConfig->f_extra_Configuration ) ) {
-   sys = Index( std::max( e->value().first , 0 ) );
-   lcomb = ( e->value().second != 0 );
-   }
- const bool same_opts = ( sys == f_sys ) && ( lcomb == f_lcomb );
+ const bool lmrows = f_lmrows;
+ BlockSolverConfig * bsc = nullptr;
+ read_options( sys , lcomb , & bsc );
+ const bool new_lm = ( lmrows != f_lmrows );
+ f_lmrows = lmrows;  // the new one with the structure built anew, below
+
+ // the pruning comes before the structure, which is built on the task
+ if( f_h2 && ( ! f_pruned ) && ! ( AR & HasVar ) )
+  prune_task( f_h2time , f_h2mem );
+
+ // the choice of kChoose, made once: after the abstract representation the
+ // structure is the one chosen then
+ if( st == kChoose )
+  st = ( AR & HasVar ) ? f_structure
+                       : choose_structure( sys , lcomb , bound , bsc );
+
+ const bool same_opts = ( sys == f_sys ) && ( lcomb == f_lcomb ) &&
+                        ( ! new_lm );
 
  if( ( st == f_structure ) && ( T == f_horizon ) && ( bound == f_bound ) &&
      same_opts && ( ( st == kNoStructure ) || is_built() ) )
@@ -512,10 +530,227 @@ void PlanningBlock::set_structure( Configuration * strc )
  f_bound = bound;
  f_sys = sys;
  f_lcomb = lcomb;
+ if( new_lm )
+  f_lmrows = ! f_lmrows;
  if( f_structure != kNoStructure )
   build_structure();
 
  }  // end( PlanningBlock::set_structure )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::read_options( Index & sys , bool & lcomb ,
+				  BlockSolverConfig ** bsc )
+{
+ static const std::string _prfx = "PlanningBlock::set_structure: ";
+
+ if( ! f_BlockConfig )
+  return;
+ auto extra = f_BlockConfig->f_extra_Configuration;
+
+ const auto groups = [ & ]( Configuration * c ) {
+  auto e = dynamic_cast< SimpleConfiguration< std::pair< int , int > > * >(
+									  c );
+  if( ! e )
+   throw( std::invalid_argument( _prfx + "the groups are a "
+				 "SimpleConfiguration< std::pair< int , int"
+				 " > >" ) );
+  sys = Index( std::max( e->value().first , 0 ) );
+  lcomb = ( e->value().second != 0 );
+  };
+
+ if( dynamic_cast< SimpleConfiguration< std::pair< int , int > > * >(
+								 extra ) ) {
+  groups( extra );
+  return;
+  }
+
+ auto opts = dynamic_cast< SimpleConfiguration<
+	      std::map< std::string , Configuration * > > * >( extra );
+ if( ! opts )
+  return;
+
+ const auto integer = [ & ]( const std::string & key , Configuration * c ) {
+  auto e = dynamic_cast< SimpleConfiguration< int > * >( c );
+  if( ! e )
+   throw( std::invalid_argument( _prfx + key + " is a "
+				 "SimpleConfiguration< int >" ) );
+  return( e->value() );
+  };
+ const auto real = [ & ]( const std::string & key , Configuration * c ) {
+  if( auto e = dynamic_cast< SimpleConfiguration< double > * >( c ) )
+   return( e->value() );
+  if( auto e = dynamic_cast< SimpleConfiguration< int > * >( c ) )
+   return( double( e->value() ) );
+  throw( std::invalid_argument( _prfx + key + " is a "
+				"SimpleConfiguration< double >" ) );
+  };
+
+ for( const auto & [ key , c ] : opts->value() ) {
+  if( ! c )
+   continue;
+  if( key == "groups" )
+   groups( c );
+  else if( key == "landmarks" )
+   f_lmrows = ( integer( key , c ) != 0 );
+  else if( key == "h2" )
+   f_h2 = ( integer( key , c ) != 0 );
+  else if( key == "h2_time" )
+   f_h2time = real( key , c );
+  else if( key == "h2_memory" )
+   f_h2mem = real( key , c );
+  else if( key == "choice_ratio" )
+   f_cratio = real( key , c );
+  else if( key == "choice_arcs" )
+   f_carcs = real( key , c );
+  else if( key == "choice_time" )
+   f_ctime = real( key , c );
+  else if( key == "choice_solver" ) {
+   *bsc = dynamic_cast< BlockSolverConfig * >( c );
+   if( ! *bsc )
+    throw( std::invalid_argument( _prfx + "choice_solver is a "
+				  "BlockSolverConfig" ) );
+   }
+  else
+   throw( std::invalid_argument( _prfx + "unknown option " + key ) );
+  }
+ }  // end( PlanningBlock::read_options )
+
+/*--------------------------------------------------------------------------*/
+
+double PlanningBlock::group_arcs(
+		 const std::vector< std::vector< Index > > & groups ) const
+{
+ // for each group and each operator that changes one of its variables,
+ // the assignments to the group that agree with the conditions of the
+ // operator on it, and the arcs into the sink
+ double arcs = 0;
+ std::vector< int > cond( get_NVars() , -1 );
+ std::vector< bool > chg( get_NVars() , false );
+ for( const auto & op : v_Ops ) {
+  for( const auto & [ w , d ] : op.f_prevail )
+   cond[ w ] = int( d );
+  for( const auto & e : op.f_effect ) {
+   if( e.f_pre >= 0 )
+    cond[ e.f_var ] = e.f_pre;
+   if( e.f_pre != int( e.f_post ) )
+    chg[ e.f_var ] = true;
+   }
+  for( const auto & g : groups ) {
+   bool touched = false;
+   double n = 1;
+   for( auto v : g ) {
+    touched = touched || chg[ v ];
+    if( cond[ v ] < 0 )
+     n *= v_Domain[ v ];
+    }
+   if( touched )
+    arcs += n;
+   }
+  for( const auto & [ w , d ] : op.f_prevail )
+   cond[ w ] = -1;
+  for( const auto & e : op.f_effect ) {
+   cond[ e.f_var ] = -1;
+   chg[ e.f_var ] = false;
+   }
+  }
+ for( const auto & g : groups ) {
+  double n = 1;
+  for( auto v : g )
+   n *= v_Domain[ v ];
+  arcs += n;
+  }
+ return( arcs );
+
+ }  // end( PlanningBlock::group_arcs )
+
+/*--------------------------------------------------------------------------*/
+
+double PlanningBlock::relaxation_bound( int st , Index sys , bool lcomb ,
+					double bound , BlockSolverConfig * bsc ,
+					double & secs ) const
+{
+ static const std::string _prfx = "PlanningBlock::set_structure: ";
+
+ // a copy of the task with the structure st, no landmark row and the
+ // Variable of the BlockConfig, solved by the Solver of bsc, which a
+ // cleared BlockSolverConfig removes before the copy goes
+ auto pb = new PlanningBlock();
+ BlockSolverConfig * cbsc = nullptr;
+ const auto cleanup = [ & ]() {
+  if( cbsc ) {
+   cbsc->clear();
+   cbsc->apply( pb );
+   delete cbsc;
+   }
+  delete pb;
+  };
+
+ double value = 0;
+ try {
+  auto ops = v_Ops;
+  pb->load( std::vector< Index >( v_Domain ) ,
+	    std::vector< Index >( v_Init ) ,
+	    std::vector< Prevail >( v_Goal ) , std::move( ops ) );
+  pb->v_Avail = v_Avail;
+  pb->f_gpen = f_gpen;
+  pb->f_sys = sys;
+  pb->f_lcomb = lcomb;
+  pb->v_groups_set = v_groups_set;
+  pb->f_structure = st;
+  pb->f_bound = bound;
+  pb->build_structure();
+  pb->generate_abstract_variables(
+			  f_BlockConfig->f_static_variables_Configuration );
+
+  cbsc = bsc->clone();
+  cbsc->apply( pb );
+  if( pb->get_registered_solvers().empty() )
+   throw( std::logic_error( _prfx + "choice_solver registers no Solver" ) );
+  auto solver = pb->get_registered_solvers().front();
+  const auto start = std::chrono::steady_clock::now();
+  solver->compute();
+  secs = std::chrono::duration< double >( std::chrono::steady_clock::now()
+					  - start ).count();
+  value = solver->get_lb();
+  }
+ catch( ... ) {
+  cleanup();
+  throw;
+  }
+
+ cleanup();
+ return( value );
+
+ }  // end( PlanningBlock::relaxation_bound )
+
+/*--------------------------------------------------------------------------*/
+
+int PlanningBlock::choose_structure( Index sys , bool lcomb , double bound ,
+				     BlockSolverConfig * bsc )
+{
+ // (i) the size of the graphs of the groups
+ const auto saved = f_sys;
+ f_sys = sys;
+ const auto groups = v_groups_set.empty() ? default_groups() : v_groups_set;
+ f_sys = saved;
+ if( group_arcs( groups ) > f_carcs )
+  return( kStatic );
+ if( ( ! bsc ) || bsc->get_SolverNames().empty() )
+  return( kGroups );
+
+ // (ii) and (iii) the two relaxations at the initial state
+ double ts , tg;
+ const double hs = relaxation_bound( kStatic , sys , lcomb , bound , bsc ,
+				     ts );
+ const double hg = relaxation_bound( kGroups , sys , lcomb , bound , bsc ,
+				     tg );
+ if( ( hg > hs ) && ( hg >= f_cratio * hs ) &&
+     ( ( f_ctime <= 0 ) || ( tg <= f_ctime ) ) )
+  return( kGroups );
+ return( kStatic );
+
+ }  // end( PlanningBlock::choose_structure )
 
 /*--------------------------------------------------------------------------*/
 
@@ -578,6 +813,96 @@ void PlanningBlock::set_label_combination( bool lc )
   build_structure();
 
  }  // end( PlanningBlock::set_label_combination )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_landmark_rows( bool lm )
+{
+ static const std::string _prfx = "PlanningBlock::set_landmark_rows: ";
+
+ if( lm == f_lmrows )
+  return;
+ if( ( f_structure != kNoStructure ) && ( AR & HasVar ) )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated already, hence the structure can no "
+			   "longer be changed" ) );
+ const bool built = is_built();
+ if( built )
+  clear_structure();
+ f_lmrows = lm;
+ if( built )
+  build_structure();
+
+ }  // end( PlanningBlock::set_landmark_rows )
+
+/*--------------------------------------------------------------------------*/
+
+PlanningLMCut & PlanningBlock::get_lmcut( void )
+{
+ if( ! f_lmcut )
+  f_lmcut = new PlanningLMCut( *this );
+ return( *f_lmcut );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+int PlanningBlock::prune_task( double max_time , double max_mbytes )
+{
+ static const std::string _prfx = "PlanningBlock::prune_task: ";
+
+ if( AR & HasVar )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated already, hence the task can no longer "
+			   "be changed" ) );
+
+ PlanningH2 h2( *this );
+ const int status = h2.compute( max_time , max_mbytes );
+ f_pruned = true;
+ f_h2mutex = h2.get_NMutexes();
+ f_h2unr = h2.get_unreachable_facts();
+ const auto & dead = h2.get_dead_ops();
+ if( dead.empty() )
+  return( status );
+
+ // the operators that stay, in their order, with their original index
+ std::vector< bool > out( get_NOps() , false );
+ for( auto o : dead )
+  out[ o ] = true;
+ std::vector< Operator > ops;
+ std::vector< bool > avail;
+ std::vector< double > dcost;
+ std::vector< Index > orig;
+ for( Index o = 0 ; o < get_NOps() ; ++o ) {
+  if( out[ o ] ) {
+   v_pruned.push_back( get_original_op( o ) );
+   continue;
+   }
+  ops.push_back( std::move( v_Ops[ o ] ) );
+  avail.push_back( v_Avail[ o ] );
+  if( ! v_DCost.empty() )
+   dcost.push_back( v_DCost[ o ] );
+  orig.push_back( get_original_op( o ) );
+  }
+ std::sort( v_pruned.begin() , v_pruned.end() );
+
+ const bool built = is_built();
+ if( built )
+  clear_structure();
+ v_Ops = std::move( ops );
+ v_Avail = std::move( avail );
+ v_DCost = std::move( dcost );
+ v_orig = std::move( orig );
+ delete f_lmcut;
+ f_lmcut = nullptr;
+ if( built )
+  build_structure();
+
+ if( anyone_there() )
+  add_Modification( std::make_shared< NBModification >( this ) );
+
+ return( status );
+
+ }  // end( PlanningBlock::prune_task )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1008,6 +1333,8 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
     }
    }
   }
+
+ generate_landmark_rows();
 
  // the rows into their containers: those of this Block are its own, those
  // of a leaf are kept here and given to the leaf
@@ -1641,6 +1968,15 @@ void PlanningBlock::copy_into( PlanningBlock * pb ) const
  pb->f_structure = f_structure;
  pb->f_horizon = f_horizon;
  pb->f_bound = f_bound;
+ pb->f_lmrows = f_lmrows;
+ pb->f_h2 = f_h2;
+ pb->f_h2time = f_h2time;
+ pb->f_h2mem = f_h2mem;
+ pb->f_pruned = f_pruned;
+ pb->v_orig = v_orig;
+ pb->v_pruned = v_pruned;
+ pb->f_h2mutex = f_h2mutex;
+ pb->f_h2unr = f_h2unr;
  if( f_structure != kNoStructure )
   pb->build_structure();
 
@@ -1726,6 +2062,12 @@ void PlanningBlock::map_back_solution( Block * R3B , Configuration * r3bc ,
   if( v_UB && pb->v_UB )
    for( Index o = 0 ; o < v_UB->size() ; ++o )
     ( *v_UB )[ o ].set_dual( ( *pb->v_UB )[ o ].get_dual() );
+  // the landmark rows, when the two have the same landmarks
+  if( v_lmset == pb->v_lmset ) {
+   auto it = pb->v_lmrow.begin();
+   for( auto & r : v_lmrow )
+    r.set_dual( ( it++ )->get_dual() );
+   }
   }
  }  // end( PlanningBlock::map_back_solution )
 
@@ -2276,6 +2618,8 @@ void PlanningBlock::clear_structure( void )
   f_PFB->get_PolyhedralFunction().clear();
  for( auto & obj : v_lobj )
   obj.clear();
+ for( auto & r : v_lmrow )
+  r.clear();
  reset_static_constraints();
  reset_static_variables();
  reset_objective();
@@ -2307,6 +2651,8 @@ void PlanningBlock::clear_structure( void )
  v_rstep.clear();
  v_rcopy.clear();
  v_rows.clear();
+ v_lmrow.clear();
+ v_lmset.clear();
  v_rx.clear();
  v_fvars.clear();
  v_radix.clear();
@@ -2347,6 +2693,14 @@ void PlanningBlock::guts_of_destructor( void )
  f_sys = 0;
  f_lcomb = false;
  v_center_set.clear();
+ f_lmrows = false;
+ f_h2 = false;
+ f_pruned = false;
+ v_orig.clear();
+ v_pruned.clear();
+ f_h2mutex = f_h2unr = 0;
+ delete f_lmcut;
+ f_lmcut = nullptr;
 
  }  // end( PlanningBlock::guts_of_destructor )
 
@@ -2594,6 +2948,9 @@ void PlanningBlock::set_init( MF_int_sp NInit , Subset && nms ,
      }
    }
 
+ if( not_dry_run( issueMod ) )
+  update_landmark_rows( issueAMod );
+
  issue_mod( PlanningBlockMod::eChgInit , std::move( chg ) , rng , issueMod );
 
  }  // end( PlanningBlock::set_init )
@@ -2671,6 +3028,9 @@ void PlanningBlock::set_goal( MF_int_sp NGoal , Subset && nms ,
     v_flow[ i ]->open_arcs( std::move( opn ) , true , issueMod , issueAMod );
     }
   }
+
+ if( not_dry_run( issueMod ) )
+  update_landmark_rows( issueAMod );
 
  issue_mod( PlanningBlockMod::eChgGoal , std::move( chg ) , rng , issueMod );
 
@@ -2756,6 +3116,9 @@ void PlanningBlock::set_costs( MF_dbl_sp NCost , Subset && nms ,
    }
   }
 
+ if( not_dry_run( issueMod ) )
+  update_landmark_rows( issueAMod );
+
  issue_mod( PlanningBlockMod::eChgCost , std::move( chg ) , rng , issueMod );
 
  }  // end( PlanningBlock::set_costs )
@@ -2821,6 +3184,9 @@ void PlanningBlock::set_available( Subset && ops , bool avail ,
     }
    }
   }
+
+ if( not_dry_run( issueMod ) )
+  update_landmark_rows( issueAMod );
 
  issue_mod( avail ? PlanningBlockMod::eOpenOps : PlanningBlockMod::eCloseOps ,
 	    std::move( chg ) , rng , issueMod );
@@ -3024,6 +3390,10 @@ void PlanningBlock::build_structure( void )
     ( *v_UB )[ o ].set_rhs( count_bound( o ) , eNoMod );
     }
    f_YB->add_static_constraint( *v_UB , "UB" );
+
+   // the list of the landmark rows, filled with the abstract constraints
+   if( f_lmrows && ( f_structure != kStar ) )
+    f_YB->add_dynamic_constraint( v_lmrow , "Landmark" );
    }
   else {
    // sum_o x_{o,t} <= 1 for each step t
@@ -3115,6 +3485,98 @@ void PlanningBlock::build_structure( void )
    }
 
  }  // end( PlanningBlock::build_structure )
+
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// the operators of the landmarks of \p lms, each landmark once
+std::vector< std::vector< Block::Index > > landmark_sets(
+			  const std::vector< PlanningLMCut::Landmark > & lms )
+{
+ std::set< std::vector< Block::Index > > seen;
+ std::vector< std::vector< Block::Index > > sets;
+ for( const auto & l : lms )
+  if( seen.insert( l.f_ops ).second )
+   sets.push_back( l.f_ops );
+ return( sets );
+ }
+
+/// the row sum_{ o in L } x_o >= 1 of landmark L into \p row
+void landmark_row( FRowConstraint & row ,
+		   const std::vector< Block::Index > & L ,
+		   const std::vector< ColVariable * > & x )
+{
+ LinearFunction::v_coeff_pair coeffs;
+ coeffs.reserve( L.size() );
+ for( auto o : L )
+  coeffs.emplace_back( x[ o ] , 1.0 );
+ row.set_lhs( 1 , eNoMod );
+ row.set_rhs( Inf< double >() , eNoMod );
+ row.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::generate_landmark_rows( void )
+{
+ if( ( ! f_lmrows ) || ( ! f_YB ) || is_timed() || ( f_structure == kStar ) )
+  return;
+
+ std::vector< PlanningLMCut::Landmark > lms;
+ get_lmcut().compute( v_Init , & lms );
+ v_lmset = landmark_sets( lms );
+ std::list< FRowConstraint > rows( v_lmset.size() );
+ auto it = rows.begin();
+ for( const auto & L : v_lmset )
+  landmark_row( *( it++ ) , L , v_x );
+ if( ! rows.empty() )
+  f_YB->add_dynamic_constraints( v_lmrow , rows , eNoMod );
+
+ }  // end( PlanningBlock::generate_landmark_rows )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::update_landmark_rows( ModParam issueAMod )
+{
+ if( ( ! f_lmrows ) || ( ! ( AR & HasCns ) ) || ( ! f_YB ) || is_timed() ||
+     ( f_structure == kStar ) )
+  return;
+
+ std::vector< PlanningLMCut::Landmark > lms;
+ get_lmcut().compute( v_Init , & lms );
+ auto sets = landmark_sets( lms );
+
+ // the rows whose landmark is not among the new ones go, and the new
+ // landmarks that have no row come
+ const std::set< std::vector< Index > > nw( sets.begin() , sets.end() );
+ const std::set< std::vector< Index > > old( v_lmset.begin() ,
+					     v_lmset.end() );
+ Subset rmv;
+ std::vector< std::vector< Index > > keep;
+ for( Index i = 0 ; i < v_lmset.size() ; ++i )
+  if( nw.count( v_lmset[ i ] ) )
+   keep.push_back( std::move( v_lmset[ i ] ) );
+  else
+   rmv.push_back( i );
+ std::list< FRowConstraint > rows;
+ for( auto & L : sets )
+  if( ! old.count( L ) ) {
+   landmark_row( rows.emplace_back() , L , v_x );
+   keep.push_back( std::move( L ) );
+   }
+ v_lmset = std::move( keep );
+
+ if( ! rmv.empty() )
+  f_YB->remove_dynamic_constraints( v_lmrow , std::move( rmv ) , true ,
+				    un_ModBlock( issueAMod ) );
+ if( ! rows.empty() )
+  f_YB->add_dynamic_constraints( v_lmrow , rows ,
+				 un_ModBlock( issueAMod ) );
+
+ }  // end( PlanningBlock::update_landmark_rows )
 
 /*--------------------------------------------------------------------------*/
 

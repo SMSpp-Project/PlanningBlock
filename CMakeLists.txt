@@ -102,6 +102,8 @@ smspp_keep_module(${modName})
 # Note: do not GLOB files here.
 target_sources(${modName} PRIVATE
         src/PlanningBlock.cpp
+        src/PlanningLandmarks.cpp
+        src/PlanningMutexes.cpp
         src/PlanningRelaxationSolver.cpp
         src/FastDownwardSolver.cpp
         src/PlanningSASTask.cpp

@@ -51,6 +51,11 @@ Cartesian abstractions of its landmark and goal subtasks;
 it stores the states packed in bits, finds the applicable operators by a
 successor generator and prunes the successors by strong stubborn sets
 (`intPSSStubborn`), all held by `PlanningSASTask`.
+`PlanningLMCut` computes the LM-cut heuristic and its disjunctive action
+landmarks, which can be rows of the operator-counting linear program of the
+structures with no time index, and `PlanningH2` the h^2 mutexes, by which
+the task can be pruned of the operators that no plan uses before the
+structure is built.
 
 
 ## Getting started

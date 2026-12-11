@@ -1,0 +1,58 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - -  BCfg-S-LM.txt  - - - - - - - - - - - - - - -
+#
+# A BlockConfig for a PlanningBlock giving it the structure kStatic, all the
+# Variable continuous (the state equation heuristic), with the landmark rows
+# of LM-cut at the initial state and the task pruned of the operators that
+# the h^2 mutexes declare dead [see PlanningBlock::set_structure()].
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockConfig # exact type of the Configuration object
+
+1  # the BlockConfig is a "differential" one
+
+2  # version of the BlockConfig format
+
+# the Configuration for the structure, i.e., the tree of sub-Block
+SimpleConfiguration<std::pair<int,double>>
+2 0  # kStatic, no bound on the optimal cost
+
+# static_constraints
+*  # [none]
+
+# dynamic_constraints
+*  # [none]
+
+# static_variables
+SimpleConfiguration<int>
+1  # the counts are continuous: the continuous relaxation
+
+# dynamic_variables
+*  # [none]
+
+# objective
+*  # [none]
+
+# is_feasible
+*  # [none]
+
+# is_optimal
+*  # [none]
+
+# solution
+*  # [none]
+
+# extra: the options, by name
+SimpleConfiguration<std::map<std::string,Configuration*>>
+4  # the number of options
+
+landmarks  SimpleConfiguration<int>     1    # the landmark rows
+h2         SimpleConfiguration<int>     1    # the pruning by h^2
+h2_time    SimpleConfiguration<double>  10   # its time, in seconds
+h2_memory  SimpleConfiguration<double>  256  # its memory, in MiB
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  END BCfg-S-LM.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

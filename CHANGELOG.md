@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not apply); it also reads as a factored description of the task
   (variables, ranges, operators with their costs, preconditions and
   effects, goal facts)
+
 - `intPSSStubborn` of `PlanningSearchSolver` (1 by default): the successors
   of a state are only those of the applicable operators of a strong
   stubborn set of it, the pruning being given up if after 1000 states it
@@ -61,7 +62,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the dead ends of a `DeadEndStore` of PBeFS, and the search does not
   generate the states that map to them instead of storing them closed
 
+- `PlanningLMCut` (`PlanningLandmarks.h`), the LM-cut heuristic of Helmert
+  and Domshlak of the task of a `PlanningBlock` in any state, with the
+  disjunctive action landmarks of its cuts and their costs: h^max by a
+  generalized Dijkstra over a heap with the precondition choice functions,
+  the goal zone by the arcs of zero cost, and h^max updated incrementally
+  after each cut; operators of zero cost are allowed
+
+- the landmark rows of kStatic and kGroups (`set_landmark_rows()`, or the
+  option `landmarks` of the BlockConfig): the dynamic rows
+  sum_{o in L} Y_o >= 1 of the landmarks of LM-cut at the initial state in
+  the AbstractBlock of the operators, removed and added as the initial
+  state, the goal, the costs and the availability change
+
+- `PlanningH2` (`PlanningMutexes.h`), the h^2 mutexes of the task, forward
+  from the initial state and backward from the goal, alternated until a
+  pass finds no new one, within a time and a memory budget, with the facts
+  in no relevant state and the dead operators; `prune_task()` (or the
+  options `h2`, `h2_time` and `h2_memory` of the BlockConfig) removes the
+  dead operators from the task before the structure is built, and
+  `get_original_op()` gives the index each operator had
+
+- the structure kChoose (5), kStatic or kGroups chosen when the structure is
+  set: kGroups when its graphs have at most `choice_arcs` arcs and, with a
+  `choice_solver`, its relaxation at the initial state is above that of
+  kStatic by the factor `choice_ratio` and solved within `choice_time`
+  seconds
+
+- the extra Configuration of the BlockConfig of a `PlanningBlock` can be a
+  map from the name of each option to its Configuration (`groups`,
+  `landmarks`, `h2`, `h2_time`, `h2_memory`, `choice_solver`,
+  `choice_ratio`, `choice_arcs`, `choice_time`), the pair of the groups
+  being still accepted alone; the unit test checks LM-cut, its landmarks and
+  the mutexes on random tasks against the state space, and the landmark rows
+  on line.sas and gripper.sas
+
 - initial module skeleton generated from ModuleTemplate
+
 - `PlanningRelaxationSolver`, the RelaxationSolver of an enumeration over
   the prefixes of the plans of a `PlanningBlock` (e.g., by
   `BranchAndXSolver`): `branch()` gives a `PlanningStepChange` per operator
@@ -75,6 +112,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intPRSTransp` 1, when a cheaper prefix has reached the same state; the
   unit test finds the optimal plans of both tasks by a depth-first
   branch-and-bound over it
+
 - `tools/install_fast_downward.sh` follows the contract of the installers of
   the modules of SMS++: it accepts `--prefix`, `--version`, `--jobs`,
   `--system` (which links `fast-downward.py` into `/usr/local/bin`),
@@ -85,6 +123,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its LP heuristics when `cplex_DIR` is in the environment; the new
   `tools/install_fast_downward.ps1` builds Fast Downward on Windows, in
   place of the code of `INSTALL.ps1` of the umbrella
+
 - `write_sas()` writes the task as it is (initial state, goal, costs times a
   scale, the enabled operators named by their indices) in the output.sas
   format of Fast Downward, and `FastDownwardSolver` runs on it the driver of
@@ -95,6 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Downward (and Scorpion with `--with-scorpion`) under a prefix, and the
   unit test reads `write_sas()` back and, given the driver, which CMake
   passes when it finds it, checks the plans of `FastDownwardSolver`
+
 - `PlanningBlock` reads a planning task from the file `output.sas` of Fast
   Downward and from netCDF, writes it to netCDF, tells whether a sequence of
   operators is a plan, and builds by `set_structure()` one `MCFBlock` per
@@ -104,14 +144,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LagrangianDualSolver` relaxes; `set_plan_solution()` writes a plan into
   the Variables of the structure, and `is_feasible()` checks the rows of the
   father as well
+
 - with its static `Variable` configured to 1, the `Variable` of the
   operators of a `PlanningBlock` are continuous, i.e., the problem is the
   continuous relaxation of the structure; with no bound on the optimal cost,
   the counts of `kStatic` are bounded by the number of states, which some
   optimal plan does not exceed
+
 - the unit test checks, with no Solver, a gripper task and a line task: the
   plans, the netCDF round trip, and the plans written into both structures,
   which satisfy all the rows until an operator is taken away
+
 - `PlanningBlock` changes the initial state, the goal, the costs and the
   availability of the operators in place (`chg_init()`, `chg_goal()`,
   `chg_costs()`, `open_ops()`, `close_ops()`), issuing a `PlanningBlockMod`:
@@ -121,22 +164,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   operator is fixed to 0, and the coefficients of the `Objective`, and with
   `kStatic` the bounds on the counts, follow the costs; the unit test
   checks them on the line task in both structures
+
 - the structure `kGroups` of `PlanningBlock`, as `kStatic` with one
   `MCFBlock` per group of variables on the transition graph of the
   projection of the task on the group (the pairs of variables that some
   operator links by default, or those of `set_variable_groups()`), whose
   Lagrangian dual is the optimal cost partitioning over these projections
+
 - the structure `kStar` of `PlanningBlock`, the star topology of Gnad and
   Hoffmann over a horizon in the shape of `BendersDecompositionSolver`: the
   `PlanningBlock` holds the operators of the master, its first sub-Block the
   flows of the center (a vertex cover of the interactions by default, or
   that of `set_star_center()`), and each other sub-Block a leaf with its
   flow and its operators
+
 - the containers of `Variable`, rows and bounds that `PlanningBlock` gives
   to its `AbstractBlock`s are deleted with the structure, which they were
   not before
+
 - the unit test checks `kGroups` and `kStar` as the other structures, the
   `Modification`s included
+
 - the setters of `PlanningBlock` (`chg_init()`, `chg_goal()`, `chg_costs()`,
   `open_ops()`, `close_ops()`) take the parameter type lists of the methods
   factory, in a Range and a Subset version, and are registered in it with
@@ -144,18 +192,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `get_available()`), so that a `StochasticBlock` can apply a scenario to a
   `PlanningBlock`; they issue a `PlanningBlockRngdMod` or a
   `PlanningBlockSbstMod`
+
 - `PlanningBlockChange`, a `Change` of the initial state, the goal, the
   costs or the availability of the operators, with its undo and its netCDF
   format, so that a sequence of related tasks can be saved and read back
+
 - the copy of a `PlanningBlock` as its R3 Block, with the maps of the
   solution and of the `Modification`s between the two
+
 - the groups of rows of the leaves of `kStar` are in the order of the
   positions of the leaves, which is the same in every copy, rather than in
   that of their addresses
+
 - the unit test calls the setters and the getters by their names in the
   methods factory, applies a `PlanningBlockChange` and its undo and reads
   it back from netCDF, and maps a solution and some `Modification`s between
   a `PlanningBlock` and its copy
+
 - `set_systematic_groups()` makes the default groups of kGroups the
   interesting patterns of at most k variables, as the systematic generator
   of Fast Downward builds them (`systematic_groups()`), and
@@ -165,6 +218,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value of the relaxation; both are saved in netCDF, and are also given by
   a `SimpleConfiguration<std::pair<int,int>>` as the extra Configuration of
   the BlockConfig
+
 - `set_state_copy()` gives a stage of SDDP the form of SDDiP: the only
   sub-Block is the `PlanningBlock` of the stage, whose initial state is the
   flow out of a source to each value at step 0 (`get_source_var()`), and
@@ -174,6 +228,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the stage, and the choice is saved in netCDF. In a stage solved as an
   integer program the flows of the state, into the sink and out of the
   source, are binary
+
 - `set_goal_penalty()` makes the goal soft, each variable that misses it
   costing the penalty on its arc into the sink, which gives the stages of
   SDDP their complete recourse; it is saved in netCDF. With no bound on the
@@ -181,6 +236,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empty plan at most) is one, so that the counts of `kStatic` and `kGroups`
   are bounded by it and not by the number of states, and so is the big-M
   of their design rows, which a change of the costs updates with the bound
+
 - `set_future_cost()` makes a `PlanningBlock` over a horizon the problem of
   a stage of SDDP: a last sub-Block, a `PolyhedralFunctionBlock`, holds the
   future cost on the final state (the flows into the sink from each value
@@ -188,15 +244,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the same encoding, goes into the flow conservation rows of step 0
   (`get_state_row()`); the choice is saved in netCDF, and the unit test
   checks the encoding and the round trip
+
 - with its static `Variable` configured to 2, the `Variable` of the
   operators of a `PlanningBlock` are continuous and the design ones stay
   binary, as in a network design problem with continuous flows
+
 - the netCDF format of `PlanningBlock` holds its structure (the attributes
   `Structure` and `StructureValue`), which a `PlanningBlock` read back
   builds unless its `BlockConfig` chooses another: the copies that a
   `TwoStageStochasticBlock` reads for its scenarios, and the whole tree
   written and read back, have the same sub-Blocks; the unit test reads it
   back for every structure
+
 - the design costs of the operators (`set_design_costs()`, saved in netCDF,
   changed by `chg_design_costs()`, which the methods factory has with its
   getter): with them, the `AbstractBlock` of the operators has a binary
@@ -204,24 +263,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   operator be used only if it is built, so that the operators to build can
   be the here-and-now decisions of a `TwoStageStochasticBlock`; `kStar`
   refuses them; the unit test checks them on the gripper task
+
 - `chg_available()`, the setter of the availability of the operators with
   its data (1 enabled, 0 disabled), registered in the methods factory, so
   that a scenario can make operators fail
+
 - `PlanningBlock::get_Solution()`, a `ColVariableSolution` (or, by the
   Configuration, a `RowConstraintSolution` or a `ColRowSolution`) of the
   whole tree, and an empty `Objective` of the `PlanningBlock` and of the
   center of `kStar`, which a `LagBFunction` wants of its inner `Block`: a
   `PlanningBlock` can be the scenario of a `TwoStageStochasticBlock` whose
   Lagrangian dual is solved
+
 - the netCDF format of `PlanningBlock` holds the groups of `kGroups` and the
   center of `kStar` when they have been given, so that a copy read back from
   netCDF, as that of each scenario of a `TwoStageStochasticBlock`, builds
   the same structures; the unit test reads them back
+
 - `benchmarks/translate.sh` and the job `translate` of the CI, run by hand
   with `TRANSLATE_SUITE` set to a suite of downward-benchmarks (e.g.,
   `optimal_strips`), translate its PDDL tasks into the `output.sas` of Fast
   Downward 24.06.1, in 16 shards, each uploaded to the generic package
   `planning-sas` of the project with the status of every task
+
 - `PlanningSearchSolver`, which finds an optimal plan by A* over the states
   of the task, with the search of PBeFS (HDA* on `intMaxThread` workers
   when it is greater than 1, on as many as the cores with 0): the
@@ -237,6 +301,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unit test finds the optimal plans of both tasks by A* and by HDA* on two
   workers; `cmake/PBeFS.cmake` fetches the headers of PBeFS (at
   `PB_PBEFS_COMMIT`) and of ADS, as that of `BranchAndXSolver` does
+
 - the potential heuristic of `PlanningSearchSolver`: since the initial
   state enters the relaxation only by the deficits of the nodes of the
   states (`PlanningBlock::get_state_node()`, `get_state_nodes()`), a dual
@@ -298,9 +363,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exception went up threw again, and a worker whose copy failed to load
   its inner `Solver` (e.g., out of memory in a large model) was kept half
   built and rebuilt its `Solver` in its destructor
+
 - the unit test closes the netCDF file of the structure of a
   `PlanningBlock` before removing it, which Windows refuses while the file
   is open
+
 - `FastDownwardSolver` runs the driver with the absolute paths of the
   task, of the plan (`--plan-file`) and of the log instead of changing
   directory, which `cmd.exe` does not do across drives, and without
@@ -308,6 +375,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   driver the Python interpreter that CMake finds, and when the plan is not
   the optimal one it prints the command and the output of the planner,
   which `FastDownwardSolver` writes in the log with `intLogVerb` > 0
+
 - `FastDownwardSolver` runs the driver again with no time limit when the
   driver cannot set one, as on Windows, where it refuses to run with
   `--overall-time-limit`; `dblMaxTime` is then not enforced

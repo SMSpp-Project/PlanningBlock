@@ -1,0 +1,59 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - -  BCfg-Choose.txt  - - - - - - - - - - - - - -
+#
+# A BlockConfig for a PlanningBlock giving it the structure kChoose: kGroups
+# over the systematic groups of two variables, the labels combined, if their
+# graphs have at most choice_arcs arcs, kStatic otherwise; with no
+# choice_solver the two relaxations at the initial state are not compared
+# [see PlanningBlock::set_structure()].
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockConfig # exact type of the Configuration object
+
+1  # the BlockConfig is a "differential" one
+
+2  # version of the BlockConfig format
+
+# the Configuration for the structure, i.e., the tree of sub-Block
+SimpleConfiguration<std::pair<int,double>>
+5 0  # kChoose, no bound on the optimal cost
+
+# static_constraints
+*  # [none]
+
+# dynamic_constraints
+*  # [none]
+
+# static_variables
+SimpleConfiguration<int>
+1  # the counts are continuous: the continuous relaxation
+
+# dynamic_variables
+*  # [none]
+
+# objective
+*  # [none]
+
+# is_feasible
+*  # [none]
+
+# is_optimal
+*  # [none]
+
+# solution
+*  # [none]
+
+# extra: the options, by name
+SimpleConfiguration<std::map<std::string,Configuration*>>
+4  # the number of options
+
+groups        SimpleConfiguration<std::pair<int,int>>  2 1  # SYS2, labels
+choice_ratio  SimpleConfiguration<double>  1.2  # h_G >= 1.2 h_S
+choice_arcs   SimpleConfiguration<double>  1e3  # at most 1000 arcs
+choice_time   SimpleConfiguration<double>  0.5  # LP of kGroups in 0.5 s
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  END BCfg-Choose.txt  - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

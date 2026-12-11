@@ -28,6 +28,13 @@
  * the strong stubborn sets and without, and so it does with the saturated
  * cost partitioning over projections as the heuristic, with one order and
  * with four.
+ * On random small tasks, with operators of zero cost among them, the LM-cut
+ * heuristic of PlanningLMCut is checked against the optimal cost in every
+ * state, each of its landmarks against the plans, and the h^2 mutexes of
+ * PlanningH2 against the relevant states, the task pruned by them keeping
+ * its optimal cost; on line.sas and gripper.sas, the landmark rows follow
+ * the initial state and are satisfied by the optimal plans, also with the
+ * options read from BCfg-S-LM.txt and BCfg-Choose.txt.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -53,11 +60,19 @@
 
 #include <numeric>
 
+#include <queue>
+
+#include <random>
+
 #include <set>
 
 #include <sstream>
 
 #include "PlanningBlock.h"
+
+#include "PlanningLandmarks.h"
+
+#include "PlanningMutexes.h"
 
 #include "FastDownwardSolver.h"
 
@@ -762,6 +777,357 @@ void test_groups_labels( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a random task of nv variables of domains of at most dmax values and no
+/// operators, some of zero cost
+
+void random_task( PlanningBlock & pb , std::mt19937 & rng , Index nv ,
+		  Index dmax , Index no )
+{
+ std::uniform_int_distribution< Index > dsize( 2 , dmax );
+ std::vector< Index > dom( nv );
+ for( auto & d : dom )
+  d = dsize( rng );
+ std::vector< Index > init( nv );
+ for( Index v = 0 ; v < nv ; ++v )
+  init[ v ] = std::uniform_int_distribution< Index >( 0 , dom[ v ] - 1 )(
+									rng );
+ std::vector< PlanningBlock::Prevail > goal;
+ for( Index v = 0 ; v < nv ; ++v )
+  if( ( v == 0 ) || ( rng() % 2 ) )
+   goal.emplace_back( v , std::uniform_int_distribution< Index >(
+				 0 , dom[ v ] - 1 )( rng ) );
+ std::vector< PlanningBlock::Operator > ops( no );
+ for( Index o = 0 ; o < no ; ++o ) {
+  auto & op = ops[ o ];
+  op.f_name = "o" + std::to_string( o );
+  op.f_cost = double( rng() % 4 );  // 0 to 3
+  for( Index v = 0 ; v < nv ; ++v ) {
+   const auto r = rng() % 6;
+   const auto val = [ & ]() {
+    return( std::uniform_int_distribution< Index >( 0 , dom[ v ] - 1 )(
+								     rng ) );
+    };
+   if( r == 0 )
+    op.f_prevail.emplace_back( v , val() );
+   else
+    if( r <= 2 ) {
+     const int pre = ( r == 1 ) ? int( val() ) : -1;
+     Index post = val();
+     if( int( post ) == pre )
+      post = ( post + 1 ) % dom[ v ];
+     op.f_effect.push_back( { v , pre , post } );
+     }
+   }
+  if( op.f_effect.empty() )
+   op.f_effect.push_back( { 0 , -1 , std::uniform_int_distribution< Index >(
+					   0 , dom[ 0 ] - 1 )( rng ) } );
+  }
+ pb.load( std::move( dom ) , std::move( init ) , std::move( goal ) ,
+	  std::move( ops ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the states of the task of pb, by their mixed-radix number
+
+struct StateSpace {
+ explicit StateSpace( const PlanningBlock & pb ) : f_pb( pb ) {
+  f_n = 1;
+  for( Index v = 0 ; v < pb.get_NVars() ; ++v )
+   f_n *= pb.get_Domain( v );
+  }
+
+ std::vector< Index > state( Index k ) const {
+  std::vector< Index > s( f_pb.get_NVars() );
+  for( Index v = 0 ; v < s.size() ; ++v ) {
+   s[ v ] = k % f_pb.get_Domain( v );
+   k /= f_pb.get_Domain( v );
+   }
+  return( s );
+  }
+
+ Index number( const std::vector< Index > & s ) const {
+  Index k = 0;
+  for( Index v = s.size() ; v-- > 0 ; )
+   k = k * f_pb.get_Domain( v ) + s[ v ];
+  return( k );
+  }
+
+ /// the optimal cost from state k, +inf if none, the operators in skip
+ /// left out
+ double hstar( Index k , const std::vector< bool > & skip = {} ) const {
+  std::vector< double > dist( f_n , Inf< double >() );
+  using QE = std::pair< double , Index >;
+  std::priority_queue< QE , std::vector< QE > , std::greater< QE > > q;
+  dist[ k ] = 0;
+  q.push( { 0 , k } );
+  while( ! q.empty() ) {
+   const auto [ d , u ] = q.top();
+   q.pop();
+   if( d > dist[ u ] )
+    continue;
+   auto s = state( u );
+   if( f_pb.is_goal( s ) )
+    return( d );
+   for( Index o = 0 ; o < f_pb.get_NOps() ; ++o ) {
+    if( ( ! skip.empty() && skip[ o ] ) || ! f_pb.applicable( o , s ) )
+     continue;
+    auto t = s;
+    f_pb.apply_op( o , t );
+    const Index w = number( t );
+    const double nd = d + f_pb.get_Op( o ).f_cost;
+    if( nd < dist[ w ] ) {
+     dist[ w ] = nd;
+     q.push( { nd , w } );
+     }
+    }
+   }
+  return( Inf< double >() );
+  }
+
+ const PlanningBlock & f_pb;
+ Index f_n;
+ };
+
+/*--------------------------------------------------------------------------*/
+/// LM-cut against the optimal cost on random tasks, and its landmarks
+
+void test_lmcut( void )
+{
+ const std::string sn = "PlanningLMCut: ";
+
+ // line.sas: three cuts, each with the jump, of cost 1
+ {
+  PlanningBlock p;
+  load( p , "line.sas" );
+  PlanningLMCut lm( p );
+  std::vector< PlanningLMCut::Landmark > lms;
+  const double h = lm.compute( p.get_Init() , & lms );
+  bool ok = ( std::abs( h - 3 ) < 1e-9 ) && ( lms.size() == 3 );
+  for( const auto & l : lms )
+   ok = ok && std::binary_search( l.f_ops.begin() , l.f_ops.end() ,
+				  Index( 4 ) ) && ( l.f_cost == 1 );
+  check( ok , sn + "line.sas" );
+  }
+
+ std::mt19937 rng( 20261209 );
+ for( int t = 0 ; t < 300 ; ++t ) {
+  PlanningBlock p;
+  random_task( p , rng , 2 + t % 3 , 3 , 4 + t % 7 );
+  StateSpace ss( p );
+  PlanningLMCut lm( p );
+  bool ok = true;
+  for( Index k = 0 ; k < ss.f_n ; ++k ) {
+   const double hs = ss.hstar( k );
+   std::vector< PlanningLMCut::Landmark > lms;
+   const double h = lm.compute( ss.state( k ) , & lms );
+   if( h > hs + 1e-9 )
+    ok = false;
+   double sum = 0;
+   for( const auto & l : lms ) {
+    sum += l.f_cost;
+    ok = ok && ( l.f_cost > 0 );
+    // a landmark: with its operators left out there is no plan
+    std::vector< bool > skip( p.get_NOps() , false );
+    for( auto o : l.f_ops )
+     skip[ o ] = true;
+    if( ss.hstar( k , skip ) < Inf< double >() )
+     ok = false;
+    }
+   if( ( h < Inf< double >() ) && ( std::abs( sum - h ) > 1e-9 ) )
+    ok = false;
+   }
+  check( ok , sn + "random task " + std::to_string( t ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the h^2 mutexes against the relevant states on random tasks, and the
+/// optimal cost of the pruned task
+
+void test_h2( void )
+{
+ const std::string sn = "PlanningH2: ";
+ std::mt19937 rng( 9122026 );
+ Index pruned = 0;
+ for( int t = 0 ; t < 300 ; ++t ) {
+  PlanningBlock p;
+  random_task( p , rng , 2 + t % 4 , 3 , 3 + t % 9 );
+  StateSpace ss( p );
+  PlanningH2 h2( p );
+  const int status = h2.compute( 10 , 64 );
+  bool ok = ( status == PlanningH2::kDone ) ||
+            ( status == PlanningH2::kUnsolvable );
+
+  // the relevant states: reachable from s_0, and with a plan
+  std::vector< bool > reach( ss.f_n , false );
+  std::vector< Index > stack = { ss.number( p.get_Init() ) };
+  reach[ stack.back() ] = true;
+  while( ! stack.empty() ) {
+   const auto s = ss.state( stack.back() );
+   stack.pop_back();
+   for( Index o = 0 ; o < p.get_NOps() ; ++o )
+    if( p.applicable( o , s ) ) {
+     auto u = s;
+     p.apply_op( o , u );
+     if( ! reach[ ss.number( u ) ] ) {
+      reach[ ss.number( u ) ] = true;
+      stack.push_back( ss.number( u ) );
+      }
+     }
+   }
+  std::vector< bool > rel( ss.f_n , false );
+  for( Index k = 0 ; k < ss.f_n ; ++k )
+   rel[ k ] = reach[ k ] && ( ss.hstar( k ) < Inf< double >() );
+  const double opt = ss.hstar( ss.number( p.get_Init() ) );
+  if( ( status == PlanningH2::kUnsolvable ) && ( opt < Inf< double >() ) )
+   ok = false;
+
+  const auto & dead = h2.get_dead_ops();
+  for( Index k = 0 ; k < ss.f_n ; ++k ) {
+   if( ! rel[ k ] )
+    continue;
+   const auto s = ss.state( k );
+   for( Index v = 0 ; v < s.size() ; ++v )
+    for( Index w = v ; w < s.size() ; ++w )
+     if( h2.is_mutex( v , s[ v ] , w , s[ w ] ) )
+      ok = false;
+   for( Index o = 0 ; o < p.get_NOps() ; ++o )
+    if( p.applicable( o , s ) &&
+	std::binary_search( dead.begin() , dead.end() , o ) ) {
+     auto u = s;
+     p.apply_op( o , u );
+     if( rel[ ss.number( u ) ] )
+      ok = false;
+     }
+   }
+
+  // the pruned task has the same optimal cost
+  PlanningBlock q;
+  {
+   std::vector< Index > dom( p.get_NVars() );
+   for( Index v = 0 ; v < dom.size() ; ++v )
+    dom[ v ] = p.get_Domain( v );
+   std::vector< PlanningBlock::Operator > ops;
+   for( Index o = 0 ; o < p.get_NOps() ; ++o )
+    ops.push_back( p.get_Op( o ) );
+   q.load( std::move( dom ) , std::vector< Index >( p.get_Init() ) ,
+	   std::vector< PlanningBlock::Prevail >( p.get_Goal() ) ,
+	   std::move( ops ) );
+   }
+  q.prune_task( 10 , 64 );
+  pruned += q.get_pruned_ops().size();
+  StateSpace sq( q );
+  const double optq = sq.hstar( sq.number( q.get_Init() ) );
+  if( ( optq != opt ) && ! ( std::isinf( optq ) && std::isinf( opt ) ) )
+   ok = false;
+  for( Index o = 0 ; o < q.get_NOps() ; ++o )
+   if( q.get_Op( o ).f_name != p.get_Op( q.get_original_op( o ) ).f_name )
+    ok = false;
+  check( ok , sn + "random task " + std::to_string( t ) );
+  }
+ check( pruned > 0 , sn + "some operator pruned" );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the landmark rows of kStatic and kGroups, on line.sas and gripper.sas
+
+void test_landmark_rows( void )
+{
+ const std::string sn = "landmark rows: ";
+
+ for( int st : { int( PlanningBlock::kStatic ) ,
+		 int( PlanningBlock::kGroups ) } ) {
+  // line.sas: the three cuts at cell 0, the rows following the initial
+  // state; with the jump of cost 3 the plan { 4 } satisfies them all
+  PlanningBlock p;
+  load( p , "line.sas" );
+  p.set_landmark_rows();
+  SimpleConfiguration< int > sc( st );
+  p.set_structure( & sc );
+  p.generate_abstract_variables();
+  p.generate_abstract_constraints();
+  p.generate_objective();
+  check( ( p.get_landmarks().size() == 3 ) &&
+	 ( p.get_landmark_rows().size() == 3 ) ,
+	 sn + "line.sas, three rows, structure " + std::to_string( st ) );
+  p.set_plan_solution( { 4 } );
+  check( p.is_feasible( true ) , sn + "line.sas, the plan { 4 }, "
+	 "structure " + std::to_string( st ) );
+  p.set_plan_solution( { 0 , 1 , 2 , 3 } );
+  check( p.is_feasible( true ) , sn + "line.sas, the plan of the steps, "
+	 "structure " + std::to_string( st ) );
+
+  // at cell 3 a step of cost 1 is optimal, and the rows say so
+  std::vector< int > s3 = { 3 };
+  p.chg_init( s3 , Block::Range( 0 , 1 ) );
+  bool ok = ( p.get_landmarks().size() == p.get_landmark_rows().size() ) &&
+            ( ! p.get_landmarks().empty() );
+  for( const auto & L : p.get_landmarks() )
+   ok = ok && std::binary_search( L.begin() , L.end() , Index( 3 ) );
+  check( ok , sn + "line.sas at cell 3, structure " + std::to_string( st ) );
+  std::vector< int > s0 = { 0 };
+  p.chg_init( s0 , Block::Range( 0 , 1 ) );
+  check( p.get_landmarks().size() == 3 ,
+	 sn + "line.sas back at cell 0, structure " + std::to_string( st ) );
+
+  // gripper.sas: the optimal plan satisfies the rows
+  PlanningBlock g;
+  load( g , "gripper.sas" );
+  g.set_landmark_rows();
+  g.set_structure( & sc );
+  g.generate_abstract_variables();
+  g.generate_abstract_constraints();
+  g.generate_objective();
+  g.set_plan_solution( { 2 , 0 , 7 , 1 , 4 , 0 , 9 } );
+  check( ( ! g.get_landmarks().empty() ) && g.is_feasible( true ) ,
+	 sn + "gripper.sas, the optimal plan, structure " +
+	 std::to_string( st ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the options of the BlockConfig read from the files BCfg-S-LM.txt and
+/// BCfg-Choose.txt
+
+void test_config_options( void )
+{
+ const std::string sn = "the options of the BlockConfig: ";
+
+ const auto apply = []( PlanningBlock & pb , const char * file ) {
+  auto c = Configuration::deserialize( file );
+  auto bc = dynamic_cast< BlockConfig * >( c );
+  if( ! bc ) {
+   delete c;
+   throw( std::invalid_argument( std::string( file ) + " is not a "
+				 "BlockConfig" ) );
+   }
+  bc->apply( & pb );
+  delete bc;
+  };
+
+ // line.sas: no operator is dead, and the three landmark rows are there
+ PlanningBlock p;
+ load( p , "line.sas" );
+ apply( p , "BCfg-S-LM.txt" );
+ p.generate_abstract_variables();
+ p.generate_abstract_constraints();
+ p.generate_objective();
+ check( ( p.get_structure_type() == PlanningBlock::kStatic ) &&
+	p.has_landmark_rows() && ( p.get_landmarks().size() == 3 ) &&
+	p.get_pruned_ops().empty() && ( p.get_NOps() == 5 ) ,
+	sn + "BCfg-S-LM.txt on line.sas" );
+
+ // gripper.sas: kChoose takes kStatic or kGroups, with its flows
+ PlanningBlock g;
+ load( g , "gripper.sas" );
+ apply( g , "BCfg-Choose.txt" );
+ const int st = g.get_structure_type();
+ check( ( ( st == PlanningBlock::kStatic ) ||
+	  ( st == PlanningBlock::kGroups ) ) &&
+	( g.get_number_flows() > 0 ) , sn + "BCfg-Choose.txt on gripper.sas" );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 }  // end( namespace )
 
@@ -1032,6 +1398,10 @@ int main( int argc , char ** argv )
   test_future_cost();
   test_state_copy();
   test_groups_labels();
+  test_lmcut();
+  test_h2();
+  test_landmark_rows();
+  test_config_options();
   test_landmarks( "gripper.sas" );
   test_landmarks( "line.sas" );
   for( bool transp : { false , true } ) {
