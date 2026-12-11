@@ -5,8 +5,10 @@
  * Header file for the class PlanningSearchSolver, the :Solver of a
  * PlanningBlock that finds an optimal plan by the best-first search A*
  * over the states of the task (or its parallel form HDA*), run by the
- * library PBeFS, with the bound of an inner Solver of the PlanningBlock as
- * the heuristic.
+ * library PBeFS, with the bound of an inner Solver of the PlanningBlock, or
+ * a saturated cost partitioning over projections of the task and over
+ * Cartesian abstractions of its landmark and goal subtasks, as the
+ * heuristic.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -95,6 +97,83 @@ namespace SMSpp_di_unipi_it
  * computed is an error (the dual solution and the bound of the inner Solver do
  * not agree), so that h_P is never used when it is not a bound.
  *
+ * intPSSHeur 3 computes the heuristic without the inner Solver (str_PSS_BSCfg
+ * is not used), as the saturated cost partitioning of Seipp, Keller and
+ * Helmert (JAIR 2020) over the projections of the task, by the cost
+ * partitionings of PBeFS on the factored description of the PlanningSASTask.
+ * The projections are on the interesting patterns of Pommerening, Röger and
+ * Helmert (IJCAI 2013) of at most intPSSSCPSize variables (2 by default),
+ * i.e., the sets of variables that the causal graph connects and in which
+ * each variable reaches a goal variable by precondition arcs (those of one
+ * variable are the goal variables), found by adding one variable at a time;
+ * a projection keeps only the abstract states that the image of the initial
+ * state reaches, and one whose goal distances are all 0 is left out. The
+ * heuristic of a state is the maximum over some orders of the projections of
+ * the sums of their goal distances under the saturated costs, a state being
+ * a dead end if one of them is infinite. The first order is that of the
+ * initial state; each of the other intPSSSCPOrders - 1 (0 by default) is that
+ * of a state at the end of a random walk from the initial state, and is kept
+ * only if it raises the heuristic of one of 1000 states sampled the same way.
+ * With intPSSSCPGreedy 1 (the default) the order of a state is the greedy one
+ * by the score h / stolen of Seipp, Keller and Helmert, with 0 a random one.
+ * The costs are those of the operators if they are integer; real ones are
+ * multiplied by the largest 2^k, k >= 0, that keeps the largest of them at
+ * most 2^20, and rounded down, the heuristic being divided back by 2^k. No
+ * order is added after dblMaxTime seconds.
+ *
+ * intPSSHeur 4 is the same saturated cost partitioning over Cartesian
+ * abstractions in place of the projections, those of the landmark subtasks
+ * of Seipp and Helmert (JAIR 2018): one abstraction per fact landmark of
+ * the task not true in the initial state [see PlanningFactLandmarks] and
+ * one per fact of the goal, each refined by counterexamples towards its
+ * fact alone, by the CEGAR of PBeFS. They are refined one after the other,
+ * from the facts of the latest layer of the relaxed exploration to those of
+ * the earliest, each under the costs that the previous ones leave (their
+ * saturated cost partitioning), the abstract states of all of them being at
+ * most intPSSCartStates (100000 by default), split evenly among those still
+ * to be refined, the transitions of each at most intPSSCartTrans (1000000
+ * by default), and the time of all of them at most dblPSSCartTime seconds
+ * (0, the default, for no limit) and what is left of dblMaxTime; the
+ * construction stops after an abstraction in which the initial state is a
+ * dead end. An abstraction whose goal distances are all 0 is left out.
+ * With intPSSCartInit 1 (the default, as in the landmark subtasks of Seipp
+ * and Helmert) the abstraction of a landmark l is refined from the
+ * Cartesian set of the states whose value of each variable is one of the
+ * facts possibly before l, i.e., reached by the relaxed exploration from
+ * the initial state with no operator that achieves l [see
+ * PlanningFactLandmarks::possibly_before()], which includes the initial
+ * state; with 0, and for the facts of the goal true in the initial state,
+ * from the initial state alone. No abstract state is pruned either way, so
+ * that the goal distances are admissible on every state. The orders are
+ * then chosen over all of them as with intPSSHeur 3. intPSSHeur
+ * 5 puts the projections of intPSSHeur 3 and the Cartesian abstractions of
+ * intPSSHeur 4 in one store, each order being over all of them, and the
+ * heuristic is the maximum over the orders. With intPSSDeadEnds 1 (the
+ * default) and intPSSHeur 3 to 5, the abstract states of the abstractions
+ * that reach no abstract goal are the dead ends of a DeadEndStore of PBeFS,
+ * and the search does not generate the states that map to one of them [see
+ * DeadEndPruningDomain]: they are dropped before being stored, instead of
+ * being stored as closed nodes; with 0, or another intPSSHeur, the search
+ * stores them as closed nodes, by their infinite heuristic.
+ *
+ * The search runs on the PlanningSASTask of the PlanningBlock [see
+ * PlanningSASTask.h]: a state is stored packed in words of bits, the
+ * operators applicable to it are found by the successor generator, the costs
+ * are integers of 64 bits if those of the operators are integer and at most
+ * 2^18 (which keeps any g below 2^62), real otherwise, the nodes storing the
+ * integer ones in 32 bits (a g or a finite h that does not fit throws
+ * std::overflow_error), the OPEN list is a bucket queue if they are integer
+ * and at most 2^10, a heap otherwise, and the sequential A* also keeps the
+ * cheapest goal generated and stops as soon as no state in OPEN has a
+ * smaller f [see SearchOptions::goal_at_generation of PBeFS], which spares
+ * the states of the last f layer. With
+ * intPSSStubborn 1 (the default) the successors of a state are only those
+ * of the applicable operators of a strong stubborn set of it [see
+ * PlanningSASTask::strong_stubborn_set()], which keeps an optimal plan; the
+ * pruning is given up for the rest of the search if after the first 1000
+ * states it has removed less than 20% of their applicable operators. With
+ * intPSSStubborn 0 every applicable operator gives a successor.
+ *
  * With dblMaxTime, after that many seconds every new state is a dead end,
  * the search ends, and compute() returns kStopTime; intMaxIter bounds the
  * number of states stored (in each worker for HDA*), and compute() returns
@@ -115,6 +194,14 @@ class PlanningSearchSolver : public Solver
   intPSSHeur = intLastAlgPar ,  ///< how the heuristic is computed
   intPSSMaxPot ,                ///< the most dual solutions kept
   intPSSSample ,                ///< the states sampled with intPSSHeur 2
+  intPSSStubborn ,              ///< whether the strong stubborn sets prune
+  intPSSSCPSize ,               ///< the most variables of a pattern
+  intPSSSCPOrders ,             ///< the orders of the cost partitioning
+  intPSSSCPGreedy ,             ///< greedy (1) or random (0) orders
+  intPSSCartStates ,            ///< the most Cartesian abstract states
+  intPSSCartTrans ,             ///< the most transitions of each one
+  intPSSCartInit ,              ///< the initial states of the landmarks
+  intPSSDeadEnds ,              ///< whether the dead ends are not generated
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -124,6 +211,13 @@ class PlanningSearchSolver : public Solver
   str_PSS_BSCfg = strLastAlgPar ,  ///< BlockSolverConfig of the heuristic
   strLastAlgParPSS                 ///< first new string parameter of
                                    ///< derived classes
+  };
+
+ /// the double parameters of the PlanningSearchSolver
+ enum dbl_par_type_PSS {
+  dblPSSCartTime = dblLastAlgPar ,  ///< the seconds of the Cartesian ones
+  dblLastAlgParPSS                  ///< first new double parameter of
+                                    ///< derived classes
   };
 
 /*------------------------ CONSTRUCTOR & DESTRUCTOR ------------------------*/
@@ -151,6 +245,12 @@ class PlanningSearchSolver : public Solver
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;
 
+ [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
+  return( idx_type( dblLastAlgParPSS ) );
+  }
+
+ [[nodiscard]] double get_dflt_dbl_par( idx_type par ) const override;
+
  [[nodiscard]] idx_type get_num_str_par( void ) const override {
   return( idx_type( strLastAlgParPSS ) );
   }
@@ -169,6 +269,12 @@ class PlanningSearchSolver : public Solver
   const override;
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
+  const override;
+
+ [[nodiscard]] idx_type dbl_par_str2idx( const std::string & name )
+  const override;
+
+ [[nodiscard]] const std::string & dbl_par_idx2str( idx_type idx )
   const override;
 
  [[nodiscard]] idx_type str_par_str2idx( const std::string & name )
@@ -221,6 +327,15 @@ class PlanningSearchSolver : public Solver
  int f_heur = 0;                         ///< intPSSHeur
  int f_maxpot = 32;                      ///< intPSSMaxPot
  int f_sample = 16;                      ///< intPSSSample
+ int f_stubborn = 1;                     ///< intPSSStubborn
+ int f_scpsize = 2;                      ///< intPSSSCPSize
+ int f_scporders = 1;                    ///< intPSSSCPOrders
+ int f_scpgreedy = 1;                    ///< intPSSSCPGreedy
+ int f_cartstates = 100000;              ///< intPSSCartStates
+ int f_carttrans = 1000000;              ///< intPSSCartTrans
+ int f_cartinit = 1;                     ///< intPSSCartInit
+ int f_deadends = 1;                     ///< intPSSDeadEnds
+ double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit
 
  std::vector< Block::Index > v_plan;     ///< the plan found
  OFValue f_lb = -Inf< OFValue >();       ///< the lower bound

@@ -24,7 +24,10 @@
  * that runs it), the test also runs FastDownwardSolver on both tasks, also
  * after a change of the initial state, and checks its plans.
  * PlanningSearchSolver, with no inner Solver (a uniform-cost search), finds
- * the optimal plans of both tasks by A* and by HDA* on two workers.
+ * the optimal plans of both tasks by A* and by HDA* on two workers, with
+ * the strong stubborn sets and without, and so it does with the saturated
+ * cost partitioning over projections as the heuristic, with one order and
+ * with four.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -59,6 +62,8 @@
 #include "FastDownwardSolver.h"
 
 #include "PlanningRelaxationSolver.h"
+
+#include "PlanningSASTask.h"
 
 #include "PlanningSearchSolver.h"
 
@@ -912,12 +917,59 @@ void test_fast_downward( const char * file , double opt ,
  p.unregister_Solvers( true );
  }
 
-/// the optimal plan of PlanningSearchSolver with h = 0, on threads workers
+/// the fact landmarks: in every task each fact of the goal is one, and in
+/// line.sas the only one is the cell 4, which the jump reaches from any cell
 
-void test_search( const char * file , double opt , int threads )
+void test_landmarks( const char * file )
+{
+ const std::string sn = std::string( file ) + ", PlanningFactLandmarks: ";
+ PlanningBlock p;
+ load( p , file );
+ const PlanningSASTask task( p );
+ const PlanningFactLandmarks lm( task );
+ check( lm.solvable() , sn + "the goal is reached" );
+ const auto & l = lm.landmarks();
+ task.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t d ) {
+  check( std::any_of( l.begin() , l.end() , [ & ]( const auto & f ) {
+	  return( ( f.var == v ) && ( f.value == d ) ); } ) ,
+	 sn + "a fact of the goal is a landmark" );
+  } );
+ for( const auto & o : lm.orderings() )
+  check( ( o.first < l.size() ) && ( o.second < l.size() ) &&
+	 ( o.first != o.second ) && ( ! lm.initially_true( o.second ) ) ,
+	 sn + "an ordering" );
+ if( std::string( file ) == "line.sas" ) {
+  check( ( l.size() == 1 ) && ( l[ 0 ].var == 0 ) && ( l[ 0 ].value == 4 ) &&
+	 ( ! lm.initially_true( 0 ) ) && lm.orderings().empty() &&
+	 ( lm.layer( l[ 0 ] ) == 1 ) , sn + "the landmarks of line.sas" );
+  const auto pb = lm.possibly_before( task , l[ 0 ] );
+  check( ( pb.size() == 1 ) &&
+	 ( pb[ 0 ] == std::vector< char >{ 1 , 1 , 1 , 1 , 0 } ) ,
+	 sn + "the facts possibly before the cell 4" );
+  }
+ }
+
+/// the optimal plan of PlanningSearchSolver on threads workers, with the
+/// strong stubborn sets or without, with h = 0 (scp 0) or the saturated
+/// cost partitioning of scp orders with intPSSHeur heur (over projections
+/// with 3, Cartesian abstractions with 4, both with 5), at most states
+/// Cartesian abstract states (the default if 0), the landmarks from their
+/// facts possibly before them with cartinit 1, from the initial state with
+/// 0, and the dead ends of the abstractions not generated with deadends 1
+
+void test_search( const char * file , double opt , int threads ,
+		  int stubborn , int scp = 0 , int heur = 3 , int states = 0 ,
+		  int cartinit = 1 , int deadends = 1 )
 {
  const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
-                        std::to_string( threads ) + " workers: ";
+                        std::to_string( threads ) + " workers, " +
+                        "intPSSStubborn " + std::to_string( stubborn ) +
+                        ", " + std::to_string( scp ) + " SCP orders, " +
+                        "intPSSHeur " + std::to_string( heur ) + ", " +
+                        std::to_string( states ) + " Cartesian states, " +
+                        "intPSSCartInit " + std::to_string( cartinit ) +
+                        ", intPSSDeadEnds " + std::to_string( deadends ) +
+                        ": ";
  PlanningBlock p;
  load( p , file );
  auto s = dynamic_cast< PlanningSearchSolver * >(
@@ -925,6 +977,15 @@ void test_search( const char * file , double opt , int threads )
  check( s , sn + "the Solver factory" );
  p.register_Solver( s );
  s->set_par( Solver::intMaxThread , threads );
+ s->set_par( PlanningSearchSolver::intPSSStubborn , stubborn );
+ if( scp > 0 ) {
+  s->set_par( PlanningSearchSolver::intPSSHeur , heur );
+  s->set_par( PlanningSearchSolver::intPSSSCPOrders , scp );
+  if( states > 0 )
+   s->set_par( PlanningSearchSolver::intPSSCartStates , states );
+  s->set_par( PlanningSearchSolver::intPSSCartInit , cartinit );
+  s->set_par( PlanningSearchSolver::intPSSDeadEnds , deadends );
+  }
  double cost;
  check( ( s->compute() == Solver::kOK ) &&
 	( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
@@ -971,16 +1032,37 @@ int main( int argc , char ** argv )
   test_future_cost();
   test_state_copy();
   test_groups_labels();
+  test_landmarks( "gripper.sas" );
+  test_landmarks( "line.sas" );
   for( bool transp : { false , true } ) {
    test_relaxation( "gripper.sas" , 7 , transp );
    test_relaxation( "line.sas" , 3 , transp );
    }
   test_fast_downward( "gripper.sas" , 7 , driver , python );
   test_fast_downward( "line.sas" , 3 , driver , python );
-  for( int threads : { 1 , 2 } ) {
-   test_search( "gripper.sas" , 7 , threads );
-   test_search( "line.sas" , 3 , threads );
-   }
+  for( int threads : { 1 , 2 } )
+   for( int stubborn : { 0 , 1 } ) {
+    for( int scp : { 0 , 1 , 4 } ) {
+     test_search( "gripper.sas" , 7 , threads , stubborn , scp );
+     test_search( "line.sas" , 3 , threads , stubborn , scp );
+     }
+    for( int heur : { 4 , 5 } )
+     for( int scp : { 1 , 4 } )
+      for( int states : { 0 , 4 } )
+       for( int cartinit : { 0 , 1 } ) {
+	test_search( "gripper.sas" , 7 , threads , stubborn , scp , heur ,
+		     states , cartinit );
+	test_search( "line.sas" , 3 , threads , stubborn , scp , heur ,
+		     states , cartinit );
+	}
+    for( int heur : { 3 , 4 } )
+     for( int deadends : { 0 , 1 } ) {
+      test_search( "gripper.sas" , 7 , threads , stubborn , 1 , heur , 0 ,
+		   1 , deadends );
+      test_search( "line.sas" , 3 , threads , stubborn , 1 , heur , 0 , 1 ,
+		   deadends );
+      }
+    }
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

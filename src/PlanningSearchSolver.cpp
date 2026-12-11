@@ -3,7 +3,8 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Implementation of the class PlanningSearchSolver, with the domain of the
- * searches of PBeFS over the states of the task of a PlanningBlock.
+ * searches of PBeFS over the packed states of the PlanningSASTask of a
+ * PlanningBlock and the saturated cost partitionings over its abstractions.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -15,22 +16,34 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <random>
+#include <set>
 #include <shared_mutex>
+#include <span>
+#include <string_view>
 #include <thread>
+#include <type_traits>
+#include <vector>
 
 #include "BlockSolverConfig.h"
 #include "CDASolver.h"
+#include "PlanningSASTask.h"
 #include "PlanningSearchSolver.h"
 
 #include "PBeFS/astar/AStar.h"
+#include "PBeFS/astar/CartesianAbstraction.h"
+#include "PBeFS/astar/CostPartitioning.h"
+#include "PBeFS/astar/DeadEndStore.h"
 #include "PBeFS/astar/HDAStar.h"
 
 /*--------------------------------------------------------------------------*/
@@ -59,6 +72,23 @@ namespace {
 
 /// a state: the value of each variable
 using TaskState = std::vector< Index >;
+
+/// a word of a packed state
+using Word = PlanningSASTask::Word;
+
+/// the largest cost of an operator with which the searches have integer
+/// costs, of 64 bits, if all of them are integer: a node of a search is at
+/// the end of a path of the tree of its stored nodes, fewer than 2^44 in
+/// any memory, so that its g is below 2^62
+constexpr double kMaxIntOpCost = double( 1 << 18 );
+
+/// the largest cost of an operator with which the OPEN list of the
+/// searches with integer costs is the bucket queue, whose memory grows with
+/// the values of f and g, the heap otherwise
+constexpr double kMaxBucketOpCost = double( 1 << 10 );
+
+/// the largest finite heuristic value with integer costs
+constexpr std::int64_t kMaxIntCost = std::int64_t( 1 ) << 61;
 
 /// the copy of the PlanningBlock of a worker, with its inner Solver
 struct Worker {
@@ -162,33 +192,493 @@ class Potentials {
  mutable std::shared_mutex f_mutex;
  };
 
-/// the domain of the searches of PBeFS over the states of the task of a
-/// PlanningBlock, whose heuristic is the bound of the inner Solver of a
-/// copy of it per worker
-class TaskDomain {
+/*--------------------------------------------------------------------------*/
+
+/// the PlanningSASTask as a FactoredDomain of PBeFS [see FactoredDomain.h]
+/// over the unpacked states, the cost of an operator being its cost in the
+/// task in units of 2^-k, rounded down [see pbefs::scaled_cost()]
+class SASFactoredView {
  public:
 
  using state_type = TaskState;
- using cost_type = double;
+ using cost_type = std::int64_t;
 
- TaskDomain( PlanningBlock * pb , const std::string & bscfg , double maxtime ,
-	     int heur , int maxpot )
-  : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) , f_heur( heur ) ,
-    f_pots( maxpot ) , f_start( std::chrono::steady_clock::now() ) {
-  f_integer = true;
-  for( Index o = 0 ; o < pb->get_NOps() ; ++o ) {
-   const double c = pb->get_Op( o ).f_cost;
-   f_integer = f_integer && ( c == std::floor( c ) );
+ SASFactoredView( const PlanningSASTask & task , unsigned k )
+  : f_task( task ) , v_cost( task.num_operators() ) {
+  for( std::uint32_t o = 0 ; o < v_cost.size() ; ++o )
+   v_cost[ o ] = pbefs::scaled_cost( task.operator_cost( o ) , k );
+  std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
+  task.initial_state( w.data() );
+  task.unpack( w.data() , v_init );
+  }
+
+ [[nodiscard]] std::size_t num_variables( void ) const {
+  return( f_task.num_variables() );
+  }
+
+ [[nodiscard]] std::size_t range( std::uint32_t v ) const {
+  return( f_task.range( v ) );
+  }
+
+ [[nodiscard]] TaskState initial_state( void ) const { return( v_init ); }
+
+ [[nodiscard]] std::uint32_t value( const TaskState & s , std::uint32_t v )
+  const { return( std::uint32_t( s[ v ] ) ); }
+
+ void values( const TaskState & s , std::span< std::uint32_t > x ) const {
+  for( std::size_t v = 0 ; v < x.size() ; ++v )
+   x[ v ] = std::uint32_t( s[ v ] );
+  }
+
+ [[nodiscard]] std::size_t num_operators( void ) const {
+  return( v_cost.size() );
+  }
+
+ [[nodiscard]] cost_type operator_cost( std::uint32_t o ) const {
+  return( v_cost[ o ] );
+  }
+
+ template< class F >
+ void for_each_precondition( std::uint32_t o , F && f ) const {
+  f_task.for_each_precondition( o , f );
+  }
+
+ template< class F >
+ void for_each_effect( std::uint32_t o , F && f ) const {
+  f_task.for_each_effect( o , f );
+  }
+
+ template< class F >
+ void for_each_goal_fact( F && f ) const { f_task.for_each_goal_fact( f ); }
+
+ [[nodiscard]] std::string_view operator_name( std::uint32_t o ) const {
+  return( f_task.operator_name( o ) );
+  }
+
+ private:
+
+ const PlanningSASTask & f_task;
+ std::vector< cost_type > v_cost;
+ TaskState v_init;
+ };
+
+static_assert( pbefs::BulkFactoredDomain< SASFactoredView > );
+static_assert( pbefs::NamedFactoredDomain< SASFactoredView > );
+
+/*--------------------------------------------------------------------------*/
+
+/// the largest real cost of an operator in the saturated cost
+/// partitioning, in its units of 2^-k
+constexpr double kMaxSCPOpCost = double( 1 << 20 );
+
+/// the most abstract states of a projection, and of all of them
+constexpr std::uint64_t kMaxSCPStates = std::uint64_t( 1 ) << 20;
+constexpr std::uint64_t kMaxSCPTotal = std::uint64_t( 1 ) << 24;
+
+/// the states sampled to choose the orders of the cost partitioning
+constexpr std::size_t kSCPSamples = 1000;
+
+/// the interesting patterns of at most k variables of the task of d
+/// (Pommerening, Röger and Helmert, IJCAI 2013), of at most kMaxSCPStates
+/// abstract states each and kMaxSCPTotal in all: the goal variables, and
+/// each pattern plus a variable that the causal graph links to it, if the
+/// causal graph restricted to the result is weakly connected and each of
+/// its variables reaches a goal variable of it by precondition arcs
+std::vector< std::vector< std::uint32_t > > interesting_patterns(
+				       const SASFactoredView & d , int k )
+{
+ const std::size_t nv = d.num_variables();
+ // the causal graph: the precondition arcs u -> v into each v, and the
+ // variables linked to each by an arc of any kind
+ std::vector< std::vector< std::uint32_t > > pred( nv ) , adj( nv );
+ std::vector< std::uint32_t > pre , eff;
+ for( std::uint32_t o = 0 ; o < d.num_operators() ; ++o ) {
+  pre.clear();
+  eff.clear();
+  d.for_each_precondition( o , [ & ]( std::uint32_t v , std::uint32_t ) {
+   pre.push_back( v );
+   } );
+  d.for_each_effect( o , [ & ]( std::uint32_t v , std::uint32_t ) {
+   eff.push_back( v );
+   } );
+  for( auto v : eff ) {
+   for( auto u : pre )
+    if( u != v ) {
+     pred[ v ].push_back( u );
+     adj[ v ].push_back( u );
+     adj[ u ].push_back( v );
+     }
+   for( auto w : eff )
+    if( w != v )
+     adj[ v ].push_back( w );
+   }
+  }
+ for( auto * g : { & pred , & adj } )
+  for( auto & l : *g ) {
+   std::sort( l.begin() , l.end() );
+   l.erase( std::unique( l.begin() , l.end() ) , l.end() );
+   }
+ std::vector< char > goal( nv , 0 );
+ d.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t ) {
+  goal[ v ] = 1;
+  } );
+
+ const auto in = []( const std::vector< std::uint32_t > & p ,
+		     std::uint32_t v ) {
+  return( std::binary_search( p.begin() , p.end() , v ) );
+  };
+ const auto interesting = [ & ]( const std::vector< std::uint32_t > & p ) {
+  std::vector< std::uint32_t > seen = { p[ 0 ] };
+  for( std::size_t i = 0 ; i < seen.size() ; ++i )
+   for( auto u : adj[ seen[ i ] ] )
+    if( in( p , u ) && ( std::find( seen.begin() , seen.end() , u ) ==
+			 seen.end() ) )
+     seen.push_back( u );
+  if( seen.size() < p.size() )
+   return( false );
+  seen.clear();
+  for( auto v : p )
+   if( goal[ v ] )
+    seen.push_back( v );
+  for( std::size_t i = 0 ; i < seen.size() ; ++i )
+   for( auto u : pred[ seen[ i ] ] )
+    if( in( p , u ) && ( std::find( seen.begin() , seen.end() , u ) ==
+			 seen.end() ) )
+     seen.push_back( u );
+  return( seen.size() == p.size() );
+  };
+ const auto states = [ & ]( const std::vector< std::uint32_t > & p ) {
+  std::uint64_t n = 1;
+  for( auto v : p ) {
+   n *= d.range( v );
+   if( n > kMaxSCPStates )
+    break;
+   }
+  return( n );
+  };
+
+ std::vector< std::vector< std::uint32_t > > all , level;
+ std::set< std::vector< std::uint32_t > > known;
+ std::uint64_t total = 0;
+ const auto add = [ & ]( std::vector< std::uint32_t > && p ,
+			 std::vector< std::vector< std::uint32_t > > & to ) {
+  const auto n = states( p );
+  if( ( n > kMaxSCPStates ) || ( total + n > kMaxSCPTotal ) ||
+      ( ! known.insert( p ).second ) || ( ! interesting( p ) ) )
+   return;
+  total += n;
+  to.push_back( std::move( p ) );
+  };
+ for( std::uint32_t v = 0 ; v < nv ; ++v )
+  if( goal[ v ] )
+   add( { v } , level );
+ for( int size = 1 ; ( size <= k ) && ( ! level.empty() ) ; ++size ) {
+  all.insert( all.end() , level.begin() , level.end() );
+  if( size == k )
+   break;
+  std::vector< std::vector< std::uint32_t > > next;
+  for( const auto & p : level )
+   for( auto u : p )
+    for( auto v : adj[ u ] )
+     if( ! in( p , v ) ) {
+      auto q = p;
+      q.insert( std::upper_bound( q.begin() , q.end() , v ) , v );
+      add( std::move( q ) , next );
+      }
+  level = std::move( next );
+  }
+ return( all );
+ }
+
+/// the subtasks of the Cartesian abstractions of the landmark subtasks of
+/// task (Seipp and Helmert, JAIR 2018): the goal of one fact each, the fact
+/// landmarks of task not true in its initial state and the facts of its
+/// goal, by decreasing layer of the relaxed exploration (the unreached
+/// facts first) and then by variable and value; the initial states are the
+/// initial state of task, or with pbinit, for a landmark l not true in it,
+/// the Cartesian set of the facts possibly before l [see
+/// PlanningFactLandmarks::possibly_before()]
+std::vector< pbefs::CartesianSubtask > subtasks( const PlanningSASTask & task ,
+						 bool pbinit )
+{
+ using Fact = PlanningSASTask::Fact;
+ const PlanningFactLandmarks lm( task );
+ std::vector< Fact > f;
+ for( std::size_t i = 0 ; i < lm.landmarks().size() ; ++i )
+  if( ! lm.initially_true( i ) )
+   f.push_back( lm.landmarks()[ i ] );
+ task.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t d ) {
+  f.push_back( { v , d } );
+  } );
+ std::sort( f.begin() , f.end() , [ & ]( const Fact & a , const Fact & b ) {
+  const auto la = lm.layer( a ) , lb = lm.layer( b );
+  if( la != lb )
+   return( la > lb );
+  return( ( a.var < b.var ) || ( ( a.var == b.var ) &&
+				 ( a.value < b.value ) ) );
+  } );
+ f.erase( std::unique( f.begin() , f.end() , []( const Fact & a ,
+						  const Fact & b ) {
+  return( ( a.var == b.var ) && ( a.value == b.value ) );
+  } ) , f.end() );
+ std::vector< pbefs::CartesianSubtask > g( f.size() );
+ for( std::size_t i = 0 ; i < f.size() ; ++i ) {
+  const pbefs::FactoredFact ff{ f[ i ].var , f[ i ].value };
+  g[ i ].goal = pbefs::CartesianGoal::of_facts(
+		  task.num_variables() ,
+		  std::span< const pbefs::FactoredFact >( & ff , 1 ) );
+  const auto l = lm.layer( f[ i ] );
+  if( ( ! pbinit ) || ( ! lm.solvable() ) || ( l == 0 ) ||
+      ( l == PlanningFactLandmarks::kUnreached ) )
+   continue;                         // from the initial state of task
+  const auto pb = lm.possibly_before( task , f[ i ] );
+  g[ i ].init = pbefs::CartesianSet::any( task.num_variables() );
+  for( std::uint32_t v = 0 ; v < pb.size() ; ++v )
+   if( std::find( pb[ v ].begin() , pb[ v ].end() , 0 ) != pb[ v ].end() )
+    for( std::uint32_t d = 0 ; d < pb[ v ].size() ; ++d )
+     if( pb[ v ][ d ] )
+      g[ i ].init.values[ v ].push_back( d );
+  }
+ return( g );
+ }
+
+/// the saturated cost partitionings over abstractions of a
+/// PlanningSASTask [see the comments of PlanningSearchSolver]: its
+/// projections on its interesting patterns, the Cartesian abstractions of
+/// its landmark and goal subtasks, or both; the store of their tables, with
+/// the factored view and the maps that it reads, the abstractions being
+/// freed once the orders are computed
+class SCPHeuristic {
+ public:
+
+ using Store = pbefs::CostPartitionStore< TaskState >;
+ using Projection = pbefs::ExplicitAbstraction< TaskState >;
+ using Maps = pbefs::ProjectionMaps< SASFactoredView >;
+ using CartMap = pbefs::CartesianMap< SASFactoredView >;
+
+ /// the store of task, with at most orders orders (greedy or random) of
+ /// the projections on the interesting patterns of at most size variables
+ /// (none if size is 0) and, if cartesian, of the Cartesian abstractions
+ /// of the landmark and goal subtasks within the limits, from the facts
+ /// possibly before the landmark if pbinit [see subtasks()]; none added
+ /// once stop() is true
+ template< class Stop >
+ SCPHeuristic( const PlanningSASTask & task , int size , bool cartesian ,
+	       bool pbinit , const pbefs::CartesianLimits & limits ,
+	       int orders , bool greedy , Stop && stop ) {
+  // the integer costs as they are, the real ones in units of 2^-k
+  unsigned k = 0;
+  const double maxc = task.max_cost();
+  if( ( ! task.integer_costs() ) && ( maxc > 0 ) && ( maxc < kMaxSCPOpCost ) )
+   k = unsigned( std::floor( std::log2( kMaxSCPOpCost / maxc ) ) );
+  const double scale = std::ldexp( 1.0 , int( k ) );
+  f_view = std::make_unique< SASFactoredView >( task , k );
+  const SASFactoredView & d = *f_view;
+  const TaskState s0 = d.initial_state();
+
+  // the abstractions that tell something: the projections, then the
+  // Cartesian ones
+  pbefs::ProjectionOptions po;
+  po.reachable_only = true;
+  po.max_states = kMaxSCPStates;
+  std::vector< Projection > proj;
+  std::vector< std::vector< std::uint32_t > > pats;
+  std::vector< std::vector< std::int64_t > > h , scf;
+  std::vector< std::int64_t > cost( d.num_operators() );
+  for( std::uint32_t o = 0 ; o < cost.size() ; ++o )
+   cost[ o ] = d.operator_cost( o );
+  const std::span< const std::int64_t > c( cost );
+  const auto keep = [ & ]( Projection && a ) {
+   auto ha = pbefs::goal_distances( a , c );
+   if( useless( a , ha , s0 ) )
+    return( false );
+   v_dead.push_back( pbefs::dead_ends( a ) );
+   if( std::find( v_dead.back().begin() , v_dead.back().end() , 1 ) !=
+       v_dead.back().end() )
+    f_anydead = true;
+   scf.push_back( pbefs::saturated_costs(
+			 a , std::span< const std::int64_t >( ha ) ) );
+   h.push_back( std::move( ha ) );
+   proj.push_back( std::move( a ) );
+   return( true );
+   };
+  if( size > 0 )
+   for( auto & p : interesting_patterns( d , size ) )
+    if( keep( pbefs::projection( d , p , po ) ) )
+     pats.push_back( std::move( p ) );
+  const std::size_t np = proj.size();
+  if( cartesian ) {
+   const auto sub = subtasks( task , pbinit );
+   auto cart = pbefs::additive_cartesian(
+		  d , std::span< const pbefs::CartesianSubtask >( sub ) , c ,
+		  limits );
+   for( auto & a : cart ) {
+    if( keep( a.explicit_abstraction() ) )
+     v_cart.push_back( a.map() );
+    a.release_transitions();
+    }
+   }
+  if( proj.empty() )
+   return;
+  std::vector< std::uint64_t > sizes;
+  if( np > 0 ) {
+   f_maps = std::make_unique< Maps >( d , pats , kMaxSCPStates );
+   sizes = f_maps->sizes();
+   }
+  for( std::size_t i = np ; i < proj.size() ; ++i )
+   sizes.push_back( proj[ i ].size() );
+  f_store = std::make_unique< Store >(
+	      std::move( sizes ) ,
+	      [ this , np ]( const TaskState & s ,
+			     std::span< std::uint64_t > r ) {
+	       if( f_maps )
+		( *f_maps )( s , r.first( np ) );
+	       for( std::size_t j = 0 ; j < v_cart.size() ; ++j )
+		r[ np + j ] = v_cart[ j ]( s );
+	       } , task.integer_costs() );
+
+  // the tables of the order of a state (none if a distance does not fit)
+  std::mt19937_64 gen( 0 );
+  std::vector< std::uint64_t > at( proj.size() );
+  const auto tables_of = [ & ]( const TaskState & s ) {
+   std::vector< std::uint32_t > order;
+   if( greedy ) {
+    f_store->abstract_states( s , std::span< std::uint64_t >( at ) );
+    order = pbefs::greedy_order(
+		    std::span< const std::vector< std::int64_t > >( h ) ,
+		    std::span< const std::vector< std::int64_t > >( scf ) ,
+		    std::span< const std::uint64_t >( at ) );
+    }
+   else
+    order = pbefs::random_order( proj.size() , gen() );
+   try {
+    return( pbefs::saturated_partition(
+		     std::span< const Projection >( proj ) ,
+		     std::span< const std::uint32_t >( order ) , c ) );
+    }
+   catch( const std::overflow_error & ) {
+    return( std::vector< std::vector< std::int32_t > >() );
+    }
+   };
+
+  auto first = tables_of( s0 );
+  if( first.empty() )
+   return;
+  f_store->add_order( std::move( first ) , scale );
+  const double h0 = f_store->value( s0 );
+  if( ( orders <= 1 ) || ( ! std::isfinite( h0 ) ) )
+   return;
+
+  // the states at the end of random walks from the initial state, of a
+  // length drawn between 1 and twice its heuristic over the mean cost
+  double mean = 0;
+  for( std::uint32_t o = 0 ; o < task.num_operators() ; ++o )
+   mean += task.operator_cost( o );
+  if( task.num_operators() > 0 )
+   mean /= double( task.num_operators() );
+  const int len = std::max( 1 , int( std::ceil( 2 * h0 / std::max( mean ,
+								 1e-9 ) ) ) );
+  std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
+  std::vector< std::uint32_t > ops;
+  const auto walk = [ & ]( void ) {
+   const int l = std::uniform_int_distribution< int >( 1 , len )( gen );
+   task.initial_state( w.data() );
+   for( int t = 0 ; t < l ; ++t ) {
+    task.applicable( w.data() , ops );
+    if( ops.empty() )
+     task.initial_state( w.data() );
+    else
+     task.apply( ops[ std::uniform_int_distribution< std::size_t >(
+			     0 , ops.size() - 1 )( gen ) ] , w.data() );
+    }
+   TaskState x;
+   task.unpack( w.data() , x );
+   return( x );
+   };
+
+  // an order is kept only if it raises the value of some sample
+  std::vector< TaskState > samples( kSCPSamples );
+  for( auto & x : samples )
+   x = walk();
+  pbefs::DiverseOrders< TaskState > diverse(
+		     *f_store , std::span< const TaskState >( samples ) );
+  for( int i = 1 ; ( i < orders ) && ( ! stop() ) ; ++i ) {
+   auto t = tables_of( walk() );
+   if( ! t.empty() )
+    diverse.add_if_improves( std::move( t ) , scale );
    }
   }
 
- [[nodiscard]] TaskState initial_state( void ) const {
-  return( f_pb->get_Init() );
+ SCPHeuristic( const SCPHeuristic & ) = delete;
+
+ SCPHeuristic & operator=( const SCPHeuristic & ) = delete;
+
+ /// the heuristic of s, infinite_cost() for a dead end, 0 with no
+ /// abstraction
+ [[nodiscard]] double operator()( const TaskState & s ) const {
+  return( f_store ? f_store->heuristic< double >( s ) : 0 );
   }
 
- [[nodiscard]] bool is_goal( const TaskState & s ) const {
-  return( f_pb->is_goal( s ) );
+ /// true if some abstraction has an abstract state that reaches no
+ /// abstract goal
+ [[nodiscard]] bool has_dead_ends( void ) const {
+  return( f_store && f_anydead );
   }
+
+ /// true if s maps to an abstract state that reaches no abstract goal
+ [[nodiscard]] bool dead_end( const TaskState & s ) const {
+  thread_local std::vector< std::uint64_t > at;
+  at.resize( v_dead.size() );
+  f_store->abstract_states( s , std::span< std::uint64_t >( at ) );
+  for( std::size_t j = 0 ; j < v_dead.size() ; ++j )
+   if( ( at[ j ] < v_dead[ j ].size() ) && v_dead[ j ][ at[ j ] ] )
+    return( true );
+  return( false );
+  }
+
+ private:
+
+ /// true if the abstraction a, of goal distances h, gives 0 in the image
+ /// of s0 and at both ends of each transition, i.e., for a projection, in
+ /// each of its states reached from the image of s0 [see
+ /// ProjectionOptions::reachable_only]
+ static bool useless( const Projection & a ,
+		      const std::vector< std::int64_t > & h ,
+		      const TaskState & s0 ) {
+  if( h[ a.abstract_state( s0 ) ] != 0 )
+   return( false );
+  bool zero = true;
+  for( std::uint64_t b = 0 ; zero && ( b < a.size() ) ; ++b )
+   a.for_each_labelled_predecessor( b , [ & ]( std::uint64_t x ,
+					       std::uint32_t ) {
+    zero = zero && ( h[ x ] == 0 ) && ( h[ b ] == 0 );
+    } );
+  return( zero );
+  }
+
+ std::unique_ptr< SASFactoredView > f_view;  ///< the factored view
+ std::unique_ptr< Maps > f_maps;             ///< the maps of the patterns
+ std::vector< CartMap > v_cart;              ///< those of the Cartesian ones
+ std::unique_ptr< Store > f_store;           ///< the tables
+ std::vector< std::vector< char > > v_dead;  ///< the dead abstract states
+ bool f_anydead = false;                     ///< some is a dead end
+ };
+
+/*--------------------------------------------------------------------------*/
+
+/// the heuristic of the searches over the states of the task of a
+/// PlanningBlock: the bound of the inner Solver of a copy of it per worker,
+/// the potentials of its dual solutions, or the saturated cost
+/// partitionings over its projections [see the comments of
+/// PlanningSearchSolver]
+class TaskHeuristic {
+ public:
+
+ TaskHeuristic( PlanningBlock * pb , const std::string & bscfg ,
+		double maxtime , int heur , int maxpot , bool integer )
+  : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) , f_heur( heur ) ,
+    f_pots( maxpot ) , f_start( std::chrono::steady_clock::now() ) ,
+    f_integer( integer ) {}
 
  /// the bound of the inner Solver from s, infinite_cost() if it finds no
  /// plan
@@ -201,6 +691,10 @@ class TaskDomain {
    }
   if( f_heur == 2 )
    return( cheap_heuristic( s ) );
+  if( ( f_heur >= 3 ) && ( f_heur <= 5 ) ) {
+   f_evaluated.fetch_add( 1 , std::memory_order_relaxed );
+   return( f_scp ? ( *f_scp )( s ) : 0 );
+   }
   if( f_bscfg.empty() )
    return( 0 );
   return( relaxation( s , f_heur == 1 ) );
@@ -217,7 +711,7 @@ class TaskDomain {
  void sample( int n ) const {
   if( f_bscfg.empty() )
    return;
-  const TaskState s0 = initial_state();
+  const TaskState s0 = f_pb->get_Init();
   const double h0 = relaxation( s0 , true );
   if( h0 == pbefs::infinite_cost< double >() )
    return;
@@ -246,40 +740,49 @@ class TaskDomain {
    }
   }
 
- [[nodiscard]] double heuristic( const TaskState & s ) const {
-  const double h = heuristic_or_dead( s );
-  return( h == pbefs::infinite_cost< double >() ? 0 : h );
-  }
-
- [[nodiscard]] std::uint64_t hash( const TaskState & s ) const {
-  std::uint64_t h = 0x9e3779b97f4a7c15ULL;
-  for( auto x : s ) {
-   h ^= x + 0x9e3779b97f4a7c15ULL + ( h << 6 ) + ( h >> 2 );
-   h *= 0xbf58476d1ce4e5b9ULL;
+ /// with intPSSHeur 3 to 5, the saturated cost partitionings over the
+ /// projections of task on its interesting patterns of at most size
+ /// variables (none if size is 0) and, if cartesian, over the Cartesian
+ /// abstractions of its landmark and goal subtasks, from the facts possibly
+ /// before the landmark if pbinit, of at most states abstract states in
+ /// all, trans transitions each and time seconds in all (0 for no limit)
+ /// within dblMaxTime, with at most orders orders, greedy or random
+ void build_scp( const PlanningSASTask & task , int size , bool cartesian ,
+		 bool pbinit , int states , int trans , double time ,
+		 int orders , bool greedy ) {
+  const auto elapsed = [ & ]( void ) {
+   const std::chrono::duration< double > t =
+                               std::chrono::steady_clock::now() - f_start;
+   return( t.count() );
+   };
+  pbefs::CartesianLimits limits;
+  limits.max_states = std::size_t( std::max( states , 1 ) );
+  limits.max_transitions = std::size_t( std::max( trans , 1 ) );
+  limits.max_time = time > 0 ? time : 0;
+  if( f_maxtime < Inf< double >() ) {
+   const double left = std::max( f_maxtime - elapsed() , 1e-9 );
+   limits.max_time = limits.max_time > 0 ? std::min( limits.max_time , left )
+                                         : left;
    }
-  return( h ^ ( h >> 31 ) );
-  }
-
- /// the successors of s, without their heuristic
- template< class F >
- void for_each_successor_state( const TaskState & s , F && f ) const {
-  for( Index o = 0 ; o < f_pb->get_NOps() ; ++o )
-   if( f_pb->applicable( o , s ) ) {
-    TaskState t = s;
-    f_pb->apply_op( o , t );
-    f( t , f_pb->get_Op( o ).f_cost );
-    }
-  }
-
- /// the successors of s, with their heuristic
- template< class F >
- void for_each_successor( const TaskState & s , double , F && f ) const {
-  for_each_successor_state( s , [ & ]( const TaskState & t , double c ) {
-   f( t , c , heuristic( t ) );
+  f_scp = std::make_unique< SCPHeuristic >( task , size , cartesian ,
+					    pbinit , limits , orders , greedy ,
+					    [ & ]() {
+   return( elapsed() > f_maxtime );
    } );
   }
 
  [[nodiscard]] bool stopped( void ) const { return( f_stopped ); }
+
+ /// true if the abstractions of intPSSHeur 3 to 5 prove some state a dead
+ /// end [see SCPHeuristic::dead_end()]
+ [[nodiscard]] bool has_dead_ends( void ) const {
+  return( f_scp && f_scp->has_dead_ends() );
+  }
+
+ /// true if the abstractions prove s a dead end, has_dead_ends() being true
+ [[nodiscard]] bool dead_end( const TaskState & s ) const {
+  return( f_scp->dead_end( s ) );
+  }
 
  [[nodiscard]] std::uint64_t evaluated( void ) const {
   return( f_evaluated );
@@ -366,10 +869,301 @@ class TaskDomain {
  bool f_integer;
  mutable std::mutex f_mutex;
  mutable std::map< std::thread::id , std::unique_ptr< Worker > > m_workers;
+ std::unique_ptr< SCPHeuristic > f_scp;
  mutable std::atomic< std::uint64_t > f_evaluated = 0;
  mutable std::atomic< bool > f_stopped = false;
  };
 
+/*--------------------------------------------------------------------------*/
+
+/// the strong stubborn sets as the pruning of the successors of a SASDomain
+/// [see SuccessorPruning and PlanningSASTask::strong_stubborn_set()],
+/// given up for good if after kCheck states it has removed less than the
+/// fraction kRatio of the applicable operators [see PruningSwitchOff]
+class StubbornPruning {
+ public:
+
+ static constexpr std::uint64_t kCheck = 1000;  ///< the states checked
+ static constexpr double kRatio = 0.2;          ///< the least pruning
+
+ /// writes into ops the operators of app, those applicable to s, in a
+ /// strong stubborn set of s and returns true, or returns false, ops
+ /// empty, if s is a goal or the pruning has been given up
+ template< class D >
+ bool select( const D & d , const typename D::state_type & s ,
+	      const pbefs::ApplicableOperators< D > & app ,
+	      std::vector< std::uint32_t > & ops ) const {
+  ops.clear();
+  if( f_off.off() || d.task().is_goal( s.data() ) )
+   return( false );
+  const auto all = app.get();
+  ops.assign( all.begin() , all.end() );
+  d.task().strong_stubborn_set( s.data() , ops );
+  if( f_off.counting() )
+   f_off.record( all.size() , ops.size() );
+  return( true );
+  }
+
+ /// the counters
+ [[nodiscard]] pbefs::PruningStats stats( void ) const noexcept {
+  return( f_off.stats() );
+  }
+
+ private:
+
+ pbefs::PruningSwitchOff f_off{ true , kRatio , kCheck , true };
+ };
+
+/*--------------------------------------------------------------------------*/
+
+/// the type in which the nodes of the searches of a SASDomain of costs Cost
+/// store g and h [see pbefs::stored_cost_t]: 32 bits for the integer costs
+template< class Cost >
+struct SASStoredCost {};
+
+template<>
+struct SASStoredCost< std::int64_t > {
+ using stored_cost_type = std::int32_t;
+ };
+
+/*--------------------------------------------------------------------------*/
+
+/// the domain of the searches of PBeFS over the states of a PlanningSASTask,
+/// packed in a State (an array of words, or a vector of them), at the costs
+/// of type Cost (std::int64_t if the costs of the operators are integer,
+/// double otherwise), whose heuristic is that of a TaskHeuristic on the
+/// values of the variables and whose successors the searches prune by the
+/// StubbornPruning, if any [see PruningDomain]
+template< class State , class Cost >
+class SASDomain : public SASStoredCost< Cost > {
+ public:
+
+ using state_type = State;
+ using cost_type = Cost;
+ using operator_type = std::uint32_t;
+
+ SASDomain( const PlanningSASTask & task , const TaskHeuristic & heur ,
+	    const StubbornPruning * pruning )
+  : f_task( task ) , f_heur( heur ) , f_pruning( pruning ) {}
+
+ [[nodiscard]] State initial_state( void ) const {
+  State s = make();
+  f_task.initial_state( s.data() );
+  return( s );
+  }
+
+ [[nodiscard]] bool is_goal( const State & s ) const {
+  return( f_task.is_goal( s.data() ) );
+  }
+
+ [[nodiscard]] Cost heuristic_or_dead( const State & s ) const {
+  return( cost( f_heur.heuristic_or_dead( values( s ) ) ) );
+  }
+
+ [[nodiscard]] Cost heuristic( const State & s ) const {
+  const Cost h = heuristic_or_dead( s );
+  return( h == pbefs::infinite_cost< Cost >() ? Cost( 0 ) : h );
+  }
+
+ [[nodiscard]] Cost cheap_heuristic( const State & s ) const {
+  return( cost( f_heur.cheap_heuristic( values( s ) ) ) );
+  }
+
+ [[nodiscard]] std::uint64_t hash( const State & s ) const {
+  return( f_task.hash( s.data() ) );
+  }
+
+ /// the task
+ [[nodiscard]] const PlanningSASTask & task( void ) const { return( f_task ); }
+
+ /// the pruning of the successors, nullptr if off
+ [[nodiscard]] const StubbornPruning * pruning( void ) const noexcept {
+  return( f_pruning );
+  }
+
+ /// the successors of s, all of them, without their heuristic
+ template< class F >
+ void for_each_successor_state( const State & s , F && f ) const {
+  thread_local std::vector< std::uint32_t > ops;
+  f_task.applicable( s.data() , ops );
+  for( auto o : ops )
+   f( successor( s , o ) , Cost( f_task.operator_cost( o ) ) );
+  }
+
+ /// appends to ops the operators applicable to s, by increasing index
+ void applicable_operators( const State & s ,
+			    std::vector< std::uint32_t > & ops ) const {
+  if( ops.empty() ) {
+   f_task.applicable( s.data() , ops );
+   return;
+   }
+  thread_local std::vector< std::uint32_t > more;
+  f_task.applicable( s.data() , more );
+  ops.insert( ops.end() , more.begin() , more.end() );
+  }
+
+ /// the successors of s by the operators ops, applicable to s, without
+ /// their heuristic
+ template< class F >
+ void for_each_successor_of( const State & s ,
+			     std::span< const std::uint32_t > ops ,
+			     F && f ) const {
+  for( auto o : ops )
+   f( successor( s , o ) , Cost( f_task.operator_cost( o ) ) );
+  }
+
+ /// the successors of s, with their heuristic
+ template< class F >
+ void for_each_successor( const State & s , Cost , F && f ) const {
+  for_each_successor_state( s , [ & ]( const State & t , Cost c ) {
+   f( t , c , heuristic( t ) );
+   } );
+  }
+
+ /// the values of the variables in s
+ [[nodiscard]] TaskState unpack( const State & s ) const {
+  TaskState x;
+  f_task.unpack( s.data() , x );
+  return( x );
+  }
+
+ private:
+
+ /// the state reached from s by the operator o, applicable to s
+ [[nodiscard]] State successor( const State & s , std::uint32_t o ) const {
+  State t = s;
+  f_task.apply( o , t.data() );
+  return( t );
+  }
+
+ /// a state of all zeros, of the words of the task
+ [[nodiscard]] State make( void ) const {
+  if constexpr( std::is_same_v< State , std::vector< Word > > )
+   return( State( f_task.words() , Word( 0 ) ) );
+  else
+   return( State{} );
+  }
+
+ /// the values of the variables in s, in a buffer of the calling thread
+ [[nodiscard]] const TaskState & values( const State & s ) const {
+  thread_local TaskState x;
+  f_task.unpack( s.data() , x );
+  return( x );
+  }
+
+ /// a heuristic value as a Cost, the infinite one kept
+ [[nodiscard]] static Cost cost( double h ) {
+  if( h == pbefs::infinite_cost< double >() )
+   return( pbefs::infinite_cost< Cost >() );
+  if constexpr( std::is_integral_v< Cost > )
+   return( Cost( std::min( h , double( kMaxIntCost ) ) ) );
+  else
+   return( h );
+  }
+
+ const PlanningSASTask & f_task;
+ const TaskHeuristic & f_heur;
+ const StubbornPruning * f_pruning;
+ };
+
+/*--------------------------------------------------------------------------*/
+
+/// what a search returns to compute()
+struct Outcome {
+ bool solved = false;                    ///< an optimal plan has been found
+ bool node_limit = false;                ///< intMaxIter states were stored
+ std::vector< TaskState > path;          ///< the states along the plan
+ std::uint64_t expanded = 0;             ///< the states expanded
+ };
+
+/// A* (HDA* on threads > 1 workers) over the states of task packed in a
+/// State, at the costs of type Cost, with the bucket queue as the OPEN list
+/// if Buckets (integer costs only), the heap otherwise; with deadends, the
+/// states that the abstractions of heur prove dead ends are not generated
+/// [see TaskHeuristic::has_dead_ends()]
+template< class State , class Cost , bool Buckets >
+Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
+		const StubbornPruning * pruning , unsigned threads ,
+		bool lazy , std::size_t limit , bool deadends )
+{
+ using D = SASDomain< State , Cost >;
+ static_assert( std::is_integral_v< Cost > || ( ! Buckets ) ,
+		"search: the bucket queue needs integer costs" );
+ const auto solve = [ & ]< class W >( const W & w ) {
+  using NodeT = pbefs::search_node_t< W >;
+  using Open = std::conditional_t< Buckets ,
+				   pbefs::BucketOpenList< NodeT > ,
+				   pbefs::HeapOpenList< NodeT > >;
+  static_assert( pbefs::PruningDomain< W > ,
+		 "search: the searches do not see the stubborn sets" );
+  if( threads > 1 ) {
+   pbefs::HDAOptions o;
+   o.threads = threads;
+   o.lazy_heuristic = lazy;
+   o.node_limit = limit;
+   const pbefs::StateHashDistribution< W > dist( w );
+   pbefs::HDAStar< W , pbefs::StateHashDistribution< W > , ADS::ThreadPool ,
+		   Open > s( w , dist , o );
+   return( s.solve() );
+   }
+  pbefs::SearchOptions o;
+  o.node_limit = limit;
+  o.lazy_heuristic = lazy;
+  o.goal_at_generation = true;
+  return( pbefs::AStar< W , Open >( w , o ).solve() );
+  };
+
+ const D d( task , heur , pruning );
+ pbefs::Solution< State , Cost > sol;
+ if( deadends && heur.has_dead_ends() ) {
+  // one source: 1 for the states that an abstraction proves dead ends
+  pbefs::DeadEndStore< State > store;
+  store.publish( [ & task , & heur ]( const State & s ) {
+   thread_local TaskState x;
+   task.unpack( s.data() , x );
+   return( std::uint64_t( heur.dead_end( x ) ? 1 : 0 ) );
+   } , std::vector< char >{ 0 , 1 } );
+  const pbefs::DeadEndPruningDomain< D > w( d , store );
+  sol = solve( w );
+  }
+ else
+  sol = solve( d );
+ Outcome r;
+ r.solved = sol.solved();
+ r.node_limit = ( sol.status == pbefs::Status::node_limit );
+ r.expanded = sol.stats.expanded;
+ for( const auto & s : sol.path )
+  r.path.push_back( d.unpack( s ) );
+ return( r );
+ }
+
+/// search() with the State of the words of task, from an array of 1 to 8
+/// words to a vector of them
+template< class Cost , bool Buckets >
+Outcome search_words( const PlanningSASTask & task ,
+		      const TaskHeuristic & heur ,
+		      const StubbornPruning * pruning , unsigned threads ,
+		      bool lazy , std::size_t limit , bool deadends )
+{
+ const auto run = [ & ]< class State >( void ) {
+  return( search< State , Cost , Buckets >( task , heur , pruning , threads ,
+					    lazy , limit , deadends ) );
+  };
+ const auto w = task.words();
+ if( w <= 1 )
+  return( run.template operator()< std::array< Word , 1 > >() );
+ if( w == 2 )
+  return( run.template operator()< std::array< Word , 2 > >() );
+ if( w == 3 )
+  return( run.template operator()< std::array< Word , 3 > >() );
+ if( w == 4 )
+  return( run.template operator()< std::array< Word , 4 > >() );
+ if( w <= 6 )
+  return( run.template operator()< std::array< Word , 6 > >() );
+ if( w <= 8 )
+  return( run.template operator()< std::array< Word , 8 > >() );
+ return( run.template operator()< std::vector< Word > >() );
+ }
 }  // end( namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -397,11 +1191,19 @@ void PlanningSearchSolver::set_Block( Block * block )
 void PlanningSearchSolver::set_par( idx_type par , int value )
 {
  switch( par ) {
-  case( intMaxIter ):   f_maxiter = value; return;
-  case( intMaxThread ): f_maxthread = value; return;
-  case( intPSSHeur ):   f_heur = value; return;
-  case( intPSSMaxPot ): f_maxpot = value; return;
-  case( intPSSSample ): f_sample = value; return;
+  case( intMaxIter ):     f_maxiter = value; return;
+  case( intMaxThread ):   f_maxthread = value; return;
+  case( intPSSHeur ):     f_heur = value; return;
+  case( intPSSMaxPot ):   f_maxpot = value; return;
+  case( intPSSSample ):   f_sample = value; return;
+  case( intPSSStubborn ): f_stubborn = value; return;
+  case( intPSSSCPSize ):  f_scpsize = value; return;
+  case( intPSSSCPOrders ): f_scporders = value; return;
+  case( intPSSSCPGreedy ): f_scpgreedy = value; return;
+  case( intPSSCartStates ): f_cartstates = value; return;
+  case( intPSSCartTrans ): f_carttrans = value; return;
+  case( intPSSCartInit ): f_cartinit = value; return;
+  case( intPSSDeadEnds ): f_deadends = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -412,6 +1214,10 @@ void PlanningSearchSolver::set_par( idx_type par , double value )
 {
  if( par == dblMaxTime ) {
   f_maxtime = value;
+  return;
+  }
+ if( par == dblPSSCartTime ) {
+  f_carttime = value;
   return;
   }
  Solver::set_par( par , value );
@@ -444,11 +1250,19 @@ const std::string & PlanningSearchSolver::get_dflt_str_par( idx_type par )
 int PlanningSearchSolver::get_int_par( idx_type par ) const
 {
  switch( par ) {
-  case( intMaxIter ):   return( f_maxiter );
-  case( intMaxThread ): return( f_maxthread );
-  case( intPSSHeur ):   return( f_heur );
-  case( intPSSMaxPot ): return( f_maxpot );
-  case( intPSSSample ): return( f_sample );
+  case( intMaxIter ):     return( f_maxiter );
+  case( intMaxThread ):   return( f_maxthread );
+  case( intPSSHeur ):     return( f_heur );
+  case( intPSSMaxPot ):   return( f_maxpot );
+  case( intPSSSample ):   return( f_sample );
+  case( intPSSStubborn ): return( f_stubborn );
+  case( intPSSSCPSize ):  return( f_scpsize );
+  case( intPSSSCPOrders ): return( f_scporders );
+  case( intPSSSCPGreedy ): return( f_scpgreedy );
+  case( intPSSCartStates ): return( f_cartstates );
+  case( intPSSCartTrans ): return( f_carttrans );
+  case( intPSSCartInit ): return( f_cartinit );
+  case( intPSSDeadEnds ): return( f_deadends );
   default: return( Solver::get_int_par( par ) );
   }
  }
@@ -458,9 +1272,17 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
 int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
 {
  switch( par ) {
-  case( intPSSHeur ):   return( 0 );
-  case( intPSSMaxPot ): return( 32 );
-  case( intPSSSample ): return( 16 );
+  case( intPSSHeur ):     return( 0 );
+  case( intPSSMaxPot ):   return( 32 );
+  case( intPSSSample ):   return( 16 );
+  case( intPSSStubborn ): return( 1 );
+  case( intPSSSCPSize ):  return( 2 );
+  case( intPSSSCPOrders ): return( 1 );
+  case( intPSSSCPGreedy ): return( 1 );
+  case( intPSSCartStates ): return( 100000 );
+  case( intPSSCartTrans ): return( 1000000 );
+  case( intPSSCartInit ): return( 1 );
+  case( intPSSDeadEnds ): return( 1 );
   default: return( Solver::get_dflt_int_par( par ) );
   }
  }
@@ -476,6 +1298,22 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
   return( intPSSMaxPot );
  if( name == "intPSSSample" )
   return( intPSSSample );
+ if( name == "intPSSStubborn" )
+  return( intPSSStubborn );
+ if( name == "intPSSSCPSize" )
+  return( intPSSSCPSize );
+ if( name == "intPSSSCPOrders" )
+  return( intPSSSCPOrders );
+ if( name == "intPSSSCPGreedy" )
+  return( intPSSSCPGreedy );
+ if( name == "intPSSCartStates" )
+  return( intPSSCartStates );
+ if( name == "intPSSCartTrans" )
+  return( intPSSCartTrans );
+ if( name == "intPSSCartInit" )
+  return( intPSSCartInit );
+ if( name == "intPSSDeadEnds" )
+  return( intPSSDeadEnds );
  return( Solver::int_par_str2idx( name ) );
  }
 
@@ -484,8 +1322,11 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
 const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
  const
 {
- static const std::array< std::string , 3 > names = {
-  "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" };
+ static const std::array< std::string , 11 > names = {
+  "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" ,
+  "intPSSSCPSize" , "intPSSSCPOrders" , "intPSSSCPGreedy" ,
+  "intPSSCartStates" , "intPSSCartTrans" , "intPSSCartInit" ,
+  "intPSSDeadEnds" };
  if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
   return( names[ idx - intPSSHeur ] );
  return( Solver::int_par_idx2str( idx ) );
@@ -497,7 +1338,39 @@ double PlanningSearchSolver::get_dbl_par( idx_type par ) const
 {
  if( par == dblMaxTime )
   return( f_maxtime );
+ if( par == dblPSSCartTime )
+  return( f_carttime );
  return( Solver::get_dbl_par( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double PlanningSearchSolver::get_dflt_dbl_par( idx_type par ) const
+{
+ if( par == dblPSSCartTime )
+  return( 0 );
+ return( Solver::get_dflt_dbl_par( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Solver::idx_type PlanningSearchSolver::dbl_par_str2idx(
+					    const std::string & name ) const
+{
+ if( name == "dblPSSCartTime" )
+  return( dblPSSCartTime );
+ return( Solver::dbl_par_str2idx( name ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+const std::string & PlanningSearchSolver::dbl_par_idx2str( idx_type idx )
+ const
+{
+ static const std::string name = "dblPSSCartTime";
+ if( idx == dblPSSCartTime )
+  return( name );
+ return( Solver::dbl_par_idx2str( idx ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -547,29 +1420,36 @@ int PlanningSearchSolver::compute( bool changedvars )
 
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
- const TaskDomain d( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot );
+ const PlanningSASTask task( *f_pb );
+ TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
+		     task.integer_costs() );
  if( f_heur == 2 )
-  d.sample( f_sample );
- pbefs::Solution< TaskState , double > sol;
- if( threads > 1 ) {
-  pbefs::HDAOptions o;
-  o.threads = threads;
-  o.lazy_heuristic = ( f_heur == 1 );
-  o.node_limit = std::size_t( std::max( f_maxiter , 0 ) );
-  const pbefs::StateHashDistribution< TaskDomain > dist( d );
-  pbefs::HDAStar< TaskDomain > s( d , dist , o );
-  sol = s.solve();
-  }
- else {
-  pbefs::SearchOptions o;
-  o.node_limit = std::size_t( std::max( f_maxiter , 0 ) );
-  o.lazy_heuristic = ( f_heur == 1 );
-  sol = pbefs::astar( d , pbefs::OpenKind::automatic , o );
-  }
- f_expanded = sol.stats.expanded;
- f_evaluated = d.evaluated();
+  heur.sample( f_sample );
+ if( ( f_heur >= 3 ) && ( f_heur <= 5 ) )
+  heur.build_scp( task , f_heur == 4 ? 0 : std::max( f_scpsize , 1 ) ,
+		  f_heur != 3 , f_cartinit != 0 , f_cartstates , f_carttrans ,
+		  f_carttime ,
+		  f_scporders , f_scpgreedy != 0 );
+ StubbornPruning pruning;
+ const StubbornPruning * const pr = f_stubborn ? & pruning : nullptr;
+ const bool lazy = ( f_heur == 1 );
+ const auto limit = std::size_t( std::max( f_maxiter , 0 ) );
+ const bool dead = ( f_deadends != 0 ) && ( f_heur >= 3 ) && ( f_heur <= 5 );
+ Outcome sol;
+ if( ! ( task.integer_costs() && ( task.max_cost() <= kMaxIntOpCost ) ) )
+  sol = search_words< double , false >( task , heur , pr , threads , lazy ,
+					limit , dead );
+ else
+  if( task.max_cost() <= kMaxBucketOpCost )
+   sol = search_words< std::int64_t , true >( task , heur , pr , threads ,
+					      lazy , limit , dead );
+  else
+   sol = search_words< std::int64_t , false >( task , heur , pr , threads ,
+					       lazy , limit , dead );
+ f_expanded = sol.expanded;
+ f_evaluated = heur.evaluated();
 
- if( sol.solved() ) {
+ if( sol.solved ) {
   // the operators along the path: from each state, an applicable operator
   // leading to the next one, the cheapest if there are several
   for( std::size_t i = 0 ; i + 1 < sol.path.size() ; ++i ) {
@@ -596,9 +1476,9 @@ int PlanningSearchSolver::compute( bool changedvars )
   return( kOK );
   }
 
- if( d.stopped() )
+ if( heur.stopped() )
   return( kStopTime );
- if( sol.status == pbefs::Status::node_limit )
+ if( sol.node_limit )
   return( kStopIter );
  return( kInfeasible );
  }

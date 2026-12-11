@@ -104,6 +104,7 @@ target_sources(${modName} PRIVATE
         src/PlanningBlock.cpp
         src/PlanningRelaxationSolver.cpp
         src/FastDownwardSolver.cpp
+        src/PlanningSASTask.cpp
         src/PlanningSearchSolver.cpp)
 
 # When using target_include_directories(), PUBLIC means that any targets

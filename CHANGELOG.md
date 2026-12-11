@@ -9,6 +9,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `PlanningSASTask`, the task of a `PlanningBlock` in the compact form of a
+  search: its states packed in words of bits, the operators applicable to
+  a state found by the successor generator (a decision tree on the
+  preconditions), the goal test on the packed words, and the strong
+  stubborn set of a state computed from the facts (the achievers of an
+  unsatisfied goal, the applicable operators that interfere with an
+  applicable one, the achievers of an unsatisfied precondition of one that
+  does not apply); it also reads as a factored description of the task
+  (variables, ranges, operators with their costs, preconditions and
+  effects, goal facts)
+- `intPSSStubborn` of `PlanningSearchSolver` (1 by default): the successors
+  of a state are only those of the applicable operators of a strong
+  stubborn set of it, the pruning being given up if after 1000 states it
+  has removed less than 20% of their applicable operators
+
+- `intPSSHeur` 3 of `PlanningSearchSolver`: the heuristic is the saturated
+  cost partitioning over the projections of the task on its interesting
+  patterns of at most `intPSSSCPSize` variables (2 by default), the maximum
+  over one greedy order for the initial state and, with `intPSSSCPOrders`
+  greater than 1, the orders of states at the end of random walks that
+  raise the heuristic of some of 1000 sampled states, greedy or random by
+  `intPSSSCPGreedy`; the projections and the orders are those of PBeFS, on
+  the factored description of the `PlanningSASTask`
+
+- `PlanningFactLandmarks`, the fact landmarks of a `PlanningSASTask` by h^m
+  with m = 1, i.e., the greatest fixed point over the delete relaxation in
+  which the landmarks of a fact are the fact and the intersection over its
+  achievers of the union of the landmarks of their preconditions, with the
+  orderings that these sets give (natural, and necessary when the earlier
+  landmark is a precondition of every achiever of the later one) and the
+  layer of each fact in the relaxed exploration, and the facts possibly
+  before a fact (reached in the delete relaxation with no achiever of it)
+
+- `intPSSHeur` 4 of `PlanningSearchSolver`: the saturated cost
+  partitioning over the Cartesian abstractions of the landmark subtasks,
+  one per fact landmark not true in the initial state and one per fact of
+  the goal, refined by the CEGAR of PBeFS one after the other under the
+  costs that the previous ones leave, with the orders of `intPSSHeur` 3;
+  `intPSSHeur` 5 puts the projections of 3 and the Cartesian abstractions
+  of 4 in one store; `intPSSCartStates` (100000 by default) bounds the
+  abstract states of all of them, `intPSSCartTrans` (1000000) the
+  transitions of each, `dblPSSCartTime` (0, no limit) their time; with
+  `intPSSCartInit` 1 (the default) the abstraction of a landmark l is
+  refined from the Cartesian set of the facts possibly before l (reached
+  in the delete relaxation with no achiever of l), with 0 from the initial
+  state alone
+
+- `intPSSDeadEnds` of `PlanningSearchSolver` (1 by default): with
+  `intPSSHeur` 3 to 5 the abstract states that reach no abstract goal are
+  the dead ends of a `DeadEndStore` of PBeFS, and the search does not
+  generate the states that map to them instead of storing them closed
+
 - initial module skeleton generated from ModuleTemplate
 - `PlanningRelaxationSolver`, the RelaxationSolver of an enumeration over
   the prefixes of the plans of a `PlanningBlock` (e.g., by
@@ -197,6 +249,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bound the value of the relaxation where another was computed is an error
 
 ### Changed
+
+- `PlanningSearchSolver` searches the packed states of the
+  `PlanningSASTask` of its `PlanningBlock` instead of the vectors of the
+  values of the variables, and finds the successors of a state by the
+  successor generator instead of a scan of all the operators; its costs are
+  integers of 64 bits when those of the operators are integer and at most
+  2^18 (real otherwise), its OPEN list the bucket queue when they are
+  integer and at most 2^10 (the heap otherwise), and its sequential A*
+  stops as soon as no state in OPEN has an f below the cheapest goal
+  generated; the heuristics of `intPSSHeur` are those as before
+
+- the strong stubborn sets of `PlanningSearchSolver` are the pruning object
+  of its domain, which the searches of PBeFS apply to the states they
+  expand and give up with their switch-off, instead of a pruning inside the
+  successors of the domain; the successors kept are the same
+
+- the nodes of the searches of `PlanningSearchSolver` with integer costs
+  store g and h in 32 bits instead of 64, so that they are smaller (32
+  bytes instead of 40 with a state of one word); a value that does not fit
+  throws `std::overflow_error`
+
+- PBeFS at the commit `7104add`, which has the cost partitionings over
+  abstractions, the Cartesian abstractions refined by counterexamples from
+  a Cartesian set of initial states, the pruning of the successors, the
+  costs stored in fewer bits in the nodes and the store of the dead ends
+  (`PB_PBEFS_COMMIT`)
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see

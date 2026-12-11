@@ -32,6 +32,7 @@
 PBkOBJ = $(PBkSDR)/obj/PlanningBlock.o \
 	$(PBkSDR)/obj/PlanningRelaxationSolver.o \
 	$(PBkSDR)/obj/FastDownwardSolver.o \
+	$(PBkSDR)/obj/PlanningSASTask.o \
 	$(PBkSDR)/obj/PlanningSearchSolver.o
 
 PBkINC = -I$(PBkSDR)/include
@@ -39,6 +40,7 @@ PBkINC = -I$(PBkSDR)/include
 PBkH   = $(PBkSDR)/include/PlanningBlock.h \
 	$(PBkSDR)/include/PlanningRelaxationSolver.h \
 	$(PBkSDR)/include/FastDownwardSolver.h \
+	$(PBkSDR)/include/PlanningSASTask.h \
 	$(PBkSDR)/include/PlanningSearchSolver.h
 
 # the C++20 module [see makefile-mod of SMS++] - - - - - - - - - - - - - - -
@@ -73,9 +75,16 @@ $(PBkSDR)/obj/FastDownwardSolver.o: $(PBkSDR)/src/FastDownwardSolver.cpp \
 	$(CC) -c $(PBkSDR)/src/FastDownwardSolver.cpp -o $@ \
 	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
 
+$(PBkSDR)/obj/PlanningSASTask.o: $(PBkSDR)/src/PlanningSASTask.cpp \
+	$(PBkSDR)/include/PlanningSASTask.h \
+	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
+	$(CC) -c $(PBkSDR)/src/PlanningSASTask.cpp -o $@ \
+	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
+
 $(PBkSDR)/obj/PlanningSearchSolver.o: \
 	$(PBkSDR)/src/PlanningSearchSolver.cpp \
 	$(PBkSDR)/include/PlanningSearchSolver.h \
+	$(PBkSDR)/include/PlanningSASTask.h \
 	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
 	$(CC) -c $(PBkSDR)/src/PlanningSearchSolver.cpp -o $@ \
 	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(libPBeFSINC) $(libADSINC) $(SW)
