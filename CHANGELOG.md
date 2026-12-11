@@ -204,6 +204,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the counts of the operators of kStatic and kGroups have no upper bound
+  (and their arcs no capacity) when the cost gives none, i.e., with no
+  bound on the optimal cost and no soft goal, or for an operator of zero
+  cost: the number of states, used until now, spoiled the numerics of the
+  Solver of the sub-Blocks of the Lagrangian dual (the network simplex of
+  MCFClass reported a bound of 1e7 per variable, and Gurobi, CPLEX and
+  HiGHS gave bounds above the optimal cost), and a Lagrangian function
+  that is unbounded now gives a "vertical" linearization; the number of
+  states is still the big-M of the design rows
 - the unit test closes the netCDF file of the structure of a
   `PlanningBlock` before removing it, which Windows refuses while the file
   is open
