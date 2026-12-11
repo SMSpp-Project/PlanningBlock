@@ -31,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   over one greedy order for the initial state and, with `intPSSSCPOrders`
   greater than 1, the orders of states at the end of random walks that
   raise the heuristic of some of 1000 sampled states, greedy or random by
-  `intPSSSCPGreedy`; the projections and the orders are those of PBeFS, on
-  the factored description of the `PlanningSASTask`
+  `intPSSSCPGreedy`; the projections and the orders are computed on the
+  factored description of the `PlanningSASTask`
 
 - `PlanningFactLandmarks`, the fact landmarks of a `PlanningSASTask` by h^m
   with m = 1, i.e., the greatest fixed point over the delete relaxation in
@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `intPSSHeur` 4 of `PlanningSearchSolver`: the saturated cost
   partitioning over the Cartesian abstractions of the landmark subtasks,
   one per fact landmark not true in the initial state and one per fact of
-  the goal, refined by the CEGAR of PBeFS one after the other under the
+  the goal, refined by CEGAR one after the other under the
   costs that the previous ones leave, with the orders of `intPSSHeur` 3;
   `intPSSHeur` 5 puts the projections of 3 and the Cartesian abstractions
   of 4 in one store; `intPSSCartStates` (100000 by default) bounds the
@@ -59,8 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `intPSSDeadEnds` of `PlanningSearchSolver` (1 by default): with
   `intPSSHeur` 3 to 5 the abstract states that reach no abstract goal are
-  the dead ends of a `DeadEndStore` of PBeFS, and the search does not
-  generate the states that map to them instead of storing them closed
+  the dead ends of the dead-end store, and the search does not generate
+  the states that map to them instead of storing them closed
 
 - `PlanningLMCut` (`PlanningLandmarks.h`), the LM-cut heuristic of Helmert
   and Domshlak of the task of a `PlanningBlock` in any state, with the
@@ -210,8 +210,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a `PlanningBlock` and its copy
 
 - `set_systematic_groups()` makes the default groups of kGroups the
-  interesting patterns of at most k variables, as the systematic generator
-  of Fast Downward builds them (`systematic_groups()`), and
+  interesting patterns of at most k variables, in their systematic order
+  (`systematic_groups()`), and
   `set_label_combination()` combines, in the graph of each factor of
   kStatic and kGroups, the operators that induce the same transitions into
   one label, with one set of arcs and one linking row, which keeps the
@@ -287,7 +287,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `planning-sas` of the project with the status of every task
 
 - `PlanningSearchSolver`, which finds an optimal plan by A* over the states
-  of the task, with the search of PBeFS (HDA* on `intMaxThread` workers
+  of the task (HDA* on `intMaxThread` workers
   when it is greater than 1, on as many as the cores with 0): the
   heuristic of a state is the lower bound, rounded up when the costs are
   integer, of an inner Solver (the BlockSolverConfig of the file
@@ -308,7 +308,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   solution of the relaxation in one state, whose inner Solver is a
   `CDASolver`, bounds the cost from any other by a look-up per `MCFBlock`;
   `intPSSHeur` 1 orders the states by the maximum of these bounds until
-  the lazy A* of PBeFS selects them, 2 uses them alone, from the initial
+  the lazy A* selects them, 2 uses them alone, from the initial
   state and `intPSSSample` states at the end of random walks, keeping at
   most `intPSSMaxPot` dual solutions, and a dual solution that does not
   bound the value of the relaxation where another was computed is an error
@@ -326,7 +326,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generated; the heuristics of `intPSSHeur` are those as before
 
 - the strong stubborn sets of `PlanningSearchSolver` are the pruning object
-  of its domain, which the searches of PBeFS apply to the states they
+  of its domain, which the A* and HDA* searches apply to the states they
   expand and give up with their switch-off, instead of a pruning inside the
   successors of the domain; the successors kept are the same
 
@@ -335,11 +335,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes instead of 40 with a state of one word); a value that does not fit
   throws `std::overflow_error`
 
-- PBeFS at the commit `7104add`, which has the cost partitionings over
-  abstractions, the Cartesian abstractions refined by counterexamples from
-  a Cartesian set of initial states, the pruning of the successors, the
-  costs stored in fewer bits in the nodes and the store of the dead ends
-  (`PB_PBEFS_COMMIT`)
+- PBeFS at the commit `7104add` (`PB_PBEFS_COMMIT`)
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see

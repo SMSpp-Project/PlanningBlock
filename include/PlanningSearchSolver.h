@@ -4,11 +4,10 @@
 /** @file
  * Header file for the class PlanningSearchSolver, the :Solver of a
  * PlanningBlock that finds an optimal plan by the best-first search A*
- * over the states of the task (or its parallel form HDA*), run by the
- * library PBeFS, with the bound of an inner Solver of the PlanningBlock, or
- * a saturated cost partitioning over projections of the task and over
- * Cartesian abstractions of its landmark and goal subtasks, as the
- * heuristic.
+ * over the states of the task (or its parallel form HDA*), with the bound
+ * of an inner Solver of the PlanningBlock, or a saturated cost
+ * partitioning over projections of the task and over Cartesian
+ * abstractions of its landmark and goal subtasks, as the heuristic.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -52,9 +51,8 @@ namespace SMSpp_di_unipi_it
  * available operators applicable to it lead to [see
  * PlanningBlock::applicable() and PlanningBlock::apply_op()], at their
  * costs, and a goal a state that agrees with the goal of the task. The
- * search is that of the library PBeFS: A* with intMaxThread 1 (the
- * default), HDA* on intMaxThread workers with intMaxThread > 1, and on as
- * many as there are cores with 0.
+ * search is A* with intMaxThread 1 (the default), HDA* on intMaxThread
+ * workers with intMaxThread > 1, and on as many as there are cores with 0.
  *
  * The heuristic of a state s is the lower bound, rounded up if the costs of
  * the operators are integer, of the inner Solver of a copy of the
@@ -68,7 +66,7 @@ namespace SMSpp_di_unipi_it
  * and an inner Solver of its own, and the PlanningBlock itself is never
  * changed. A state whose inner Solver finds no plan is a dead end; the
  * heuristic is computed only for the states the search keeps, where the
- * search can tell them [see the DeferredDomain of PBeFS]. With no
+ * search can tell them (a deferred heuristic). With no
  * str_PSS_BSCfg (the default) the heuristic is 0, and the search is a
  * uniform-cost one.
  *
@@ -86,8 +84,8 @@ namespace SMSpp_di_unipi_it
  * MCFBlock, and the maximum of h_P over the dual solutions kept is a bound as
  * well. intPSSHeur chooses how the heuristic is computed: 0 (the default) by
  * the inner Solver in every state; 1 by the inner Solver in the states the
- * search selects, ordering the others by the maximum of h_P until then (the
- * lazy A* of PBeFS), each solve adding its dual solution; 2 by the maximum of
+ * search selects, ordering the others by the maximum of h_P until then (a
+ * lazy A*), each solve adding its dual solution; 2 by the maximum of
  * h_P alone, the dual solutions being those of the initial state and of
  * intPSSSample states (16 by default) at the end of random walks from it. At
  * most intPSSMaxPot dual solutions are kept (32 by default), the first ones;
@@ -99,8 +97,8 @@ namespace SMSpp_di_unipi_it
  *
  * intPSSHeur 3 computes the heuristic without the inner Solver (str_PSS_BSCfg
  * is not used), as the saturated cost partitioning of Seipp, Keller and
- * Helmert (JAIR 2020) over the projections of the task, by the cost
- * partitionings of PBeFS on the factored description of the PlanningSASTask.
+ * Helmert (JAIR 2020) over the projections of the task, on the factored
+ * description of the PlanningSASTask.
  * The projections are on the interesting patterns of Pommerening, Röger and
  * Helmert (IJCAI 2013) of at most intPSSSCPSize variables (2 by default),
  * i.e., the sets of variables that the causal graph connects and in which
@@ -126,7 +124,7 @@ namespace SMSpp_di_unipi_it
  * of Seipp and Helmert (JAIR 2018): one abstraction per fact landmark of
  * the task not true in the initial state [see PlanningFactLandmarks] and
  * one per fact of the goal, each refined by counterexamples towards its
- * fact alone, by the CEGAR of PBeFS. They are refined one after the other,
+ * fact alone, by CEGAR. They are refined one after the other,
  * from the facts of the latest layer of the relaxed exploration to those of
  * the earliest, each under the costs that the previous ones leave (their
  * saturated cost partitioning), the abstract states of all of them being at
@@ -150,11 +148,11 @@ namespace SMSpp_di_unipi_it
  * intPSSHeur 4 in one store, each order being over all of them, and the
  * heuristic is the maximum over the orders. With intPSSDeadEnds 1 (the
  * default) and intPSSHeur 3 to 5, the abstract states of the abstractions
- * that reach no abstract goal are the dead ends of a DeadEndStore of PBeFS,
- * and the search does not generate the states that map to one of them [see
- * DeadEndPruningDomain]: they are dropped before being stored, instead of
- * being stored as closed nodes; with 0, or another intPSSHeur, the search
- * stores them as closed nodes, by their infinite heuristic.
+ * that reach no abstract goal are the dead ends of the dead-end store, and
+ * the search does not generate the states that map to one of them: they
+ * are dropped before being stored, instead of being stored as closed
+ * nodes; with 0, or another intPSSHeur, the search stores them as closed
+ * nodes, by their infinite heuristic.
  *
  * The search runs on the PlanningSASTask of the PlanningBlock [see
  * PlanningSASTask.h]: a state is stored packed in words of bits, the
@@ -165,8 +163,7 @@ namespace SMSpp_di_unipi_it
  * std::overflow_error), the OPEN list is a bucket queue if they are integer
  * and at most 2^10, a heap otherwise, and the sequential A* also keeps the
  * cheapest goal generated and stops as soon as no state in OPEN has a
- * smaller f [see SearchOptions::goal_at_generation of PBeFS], which spares
- * the states of the last f layer. With
+ * smaller f, which spares the states of the last f layer. With
  * intPSSStubborn 1 (the default) the successors of a state are only those
  * of the applicable operators of a strong stubborn set of it [see
  * PlanningSASTask::strong_stubborn_set()], which keeps an optimal plan; the

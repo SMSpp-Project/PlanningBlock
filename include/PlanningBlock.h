@@ -414,7 +414,7 @@ class PlanningBlock : public Block
 
  /// the interesting patterns of at most k variables
  /** Returns the interesting patterns of at most \p k variables, in the
-  * order of the systematic generator of Fast Downward: first the patterns
+  * systematic order of Pommerening, Röger and Helmert: first the patterns
   * whose variables are all ancestors of a goal variable in the pattern (the
   * SGA patterns), grown from each goal variable by the variables that are
   * preconditions of the operators that change the pattern, and then the

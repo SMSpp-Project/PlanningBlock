@@ -43,14 +43,13 @@ time only, which `tools/install_fast_downward.sh` builds under a prefix
 (and `tools/install_fast_downward.ps1` on Windows), called by the
 installation scripts of the umbrella. `PlanningSearchSolver` finds an
 optimal plan by A* over the states of the task (HDA* on several workers),
-with the search of the library PBeFS and, as the heuristic of a state, the
-bound of an inner Solver of a copy of the `PlanningBlock` from that state,
-reoptimized from one state to the next as in `PlanningRelaxationSolver`,
-or the saturated cost partitioning over projections of the task and over
-Cartesian abstractions of its landmark and goal subtasks;
-it stores the states packed in bits, finds the applicable operators by a
-successor generator and prunes the successors by strong stubborn sets
-(`intPSSStubborn`), all held by `PlanningSASTask`.
+with, as the heuristic of a state, the bound of an inner Solver of a copy
+of the `PlanningBlock` from that state, reoptimized from one state to the
+next as in `PlanningRelaxationSolver`, or the saturated cost partitioning
+over projections of the task and over Cartesian abstractions of its
+landmark and goal subtasks; it stores the states packed in bits, finds the
+applicable operators by a successor generator and prunes the successors by
+strong stubborn sets (`intPSSStubborn`), all held by `PlanningSASTask`.
 `PlanningLMCut` computes the LM-cut heuristic and its disjunctive action
 landmarks, which can be rows of the operator-counting linear program of the
 structures with no time index, and `PlanningH2` the h^2 mutexes, by which
@@ -76,8 +75,9 @@ follows is about building the module yourself.
   [ADS](https://github.com/dmeoli/ADS), on which the searches of
   `PlanningSearchSolver` run: CMake downloads their sources, without
   building them, at the commit of PBeFS that `PB_PBEFS_COMMIT` gives [see
-  `cmake/PBeFS.cmake`] and at the commit of ADS that PBeFS pins, unless `FETCHCONTENT_SOURCE_DIR_PBEFS` and
-  `FETCHCONTENT_SOURCE_DIR_ADS` give their sources or installations; the
+  `cmake/PBeFS.cmake`] and at the commit of ADS that PBeFS pins, unless
+  `FETCHCONTENT_SOURCE_DIR_PBEFS` and `FETCHCONTENT_SOURCE_DIR_ADS` give
+  their sources or installations; the
   makefiles find them at `PBeFS_ROOT` and `ADS_ROOT`.
 
 ### Build and install with CMake

@@ -3,7 +3,7 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Implementation of the class PlanningSearchSolver, with the domain of the
- * searches of PBeFS over the packed states of the PlanningSASTask of a
+ * A* and HDA* searches over the packed states of the PlanningSASTask of a
  * PlanningBlock and the saturated cost partitionings over its abstractions.
  *
  * \author Donato Meoli \n
@@ -194,9 +194,9 @@ class Potentials {
 
 /*--------------------------------------------------------------------------*/
 
-/// the PlanningSASTask as a FactoredDomain of PBeFS [see FactoredDomain.h]
-/// over the unpacked states, the cost of an operator being its cost in the
-/// task in units of 2^-k, rounded down [see pbefs::scaled_cost()]
+/// the PlanningSASTask as a factored domain over the unpacked states, the
+/// cost of an operator being its cost in the task in units of 2^-k, rounded
+/// down
 class SASFactoredView {
  public:
 
@@ -917,7 +917,7 @@ class StubbornPruning {
 /*--------------------------------------------------------------------------*/
 
 /// the type in which the nodes of the searches of a SASDomain of costs Cost
-/// store g and h [see pbefs::stored_cost_t]: 32 bits for the integer costs
+/// store g and h: 32 bits for the integer costs
 template< class Cost >
 struct SASStoredCost {};
 
@@ -928,12 +928,12 @@ struct SASStoredCost< std::int64_t > {
 
 /*--------------------------------------------------------------------------*/
 
-/// the domain of the searches of PBeFS over the states of a PlanningSASTask,
-/// packed in a State (an array of words, or a vector of them), at the costs
-/// of type Cost (std::int64_t if the costs of the operators are integer,
-/// double otherwise), whose heuristic is that of a TaskHeuristic on the
-/// values of the variables and whose successors the searches prune by the
-/// StubbornPruning, if any [see PruningDomain]
+/// the domain of the A* and HDA* searches over the states of a
+/// PlanningSASTask, packed in a State (an array of words, or a vector of
+/// them), at the costs of type Cost (std::int64_t if the costs of the
+/// operators are integer, double otherwise), whose heuristic is that of a
+/// TaskHeuristic on the values of the variables and whose successors the
+/// searches prune by the StubbornPruning, if any
 template< class State , class Cost >
 class SASDomain : public SASStoredCost< Cost > {
  public:
