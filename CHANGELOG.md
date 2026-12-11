@@ -213,6 +213,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   HiGHS gave bounds above the optimal cost), and a Lagrangian function
   that is unbounded now gives a "vertical" linearization; the number of
   states is still the big-M of the design rows
+
+- `PlanningSearchSolver` gives its caller the exception of a search that
+  fails, e.g., because the memory is exhausted, instead of ending the
+  program: detaching the inner `Solver` of the copy of a worker while the
+  exception went up threw again, and a worker whose copy failed to load
+  its inner `Solver` (e.g., out of memory in a large model) was kept half
+  built and rebuilt its `Solver` in its destructor
 - the unit test closes the netCDF file of the structure of a
   `PlanningBlock` before removing it, which Windows refuses while the file
   is open

@@ -66,9 +66,19 @@ struct Worker {
  std::unique_ptr< BlockSolverConfig > bsc;
  Solver * solver = nullptr;
 
+ // the clear()-ed BlockSolverConfig only detaches the inner Solver, so that
+ // nothing is built here even if the Worker is destroyed by an exception
+ // thrown before bsc was clear()-ed; a destructor that throws ends the
+ // program, and it runs also while an exception of the search (e.g., the
+ // memory exhausted) is going up, which then has to reach the caller, hence
+ // what the detaching throws is dropped
  ~Worker() {
   if( bsc && pb )
-   bsc->apply( pb.get() );  // the clear()-ed BlockSolverConfig detaches
+   try {
+    bsc->clear();
+    bsc->apply( pb.get() );
+    }
+   catch( ... ) {}
   }
  };
 
@@ -313,12 +323,13 @@ class TaskDomain {
   }
 
  /// the copy and the inner Solver of the calling thread, made at its first
- /// call: the copy has the BlockConfig of the PlanningBlock
+ /// call: the copy has the BlockConfig of the PlanningBlock, and it is kept
+ /// only once complete, so that a call that throws leaves no half Worker
  Worker & worker( void ) const {
   std::lock_guard< std::mutex > lock( f_mutex );
-  auto & w = m_workers[ std::this_thread::get_id() ];
-  if( ! w ) {
-   w = std::make_unique< Worker >();
+  auto & slot = m_workers[ std::this_thread::get_id() ];
+  if( ! slot ) {
+   auto w = std::make_unique< Worker >();
    w->pb.reset( static_cast< PlanningBlock * >( f_pb->get_R3_Block() ) );
    if( auto bc = f_pb->get_BlockConfig() ) {
     std::unique_ptr< BlockConfig > c( bc->clone() );
@@ -341,8 +352,9 @@ class TaskDomain {
     throw( std::invalid_argument( "PlanningSearchSolver: " + f_bscfg +
 				  " attaches no Solver" ) );
    w->solver = w->pb->get_registered_solvers().front();
+   slot = std::move( w );
    }
-  return( *w );
+  return( *slot );
   }
 
  PlanningBlock * f_pb;
