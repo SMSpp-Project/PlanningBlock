@@ -413,6 +413,10 @@ class PlanningSearchSolver : public Solver
   return( f_trowsstate );
   }
 
+/*-------------------------- HANDLING Modification -------------------------*/
+ /// none is kept: compute() reads the PlanningBlock as it is then
+ void add_Modification( sp_Mod & mod ) override {}
+
 /*---------------------- PROTECTED PART OF THE CLASS -----------------------*/
  protected:
 

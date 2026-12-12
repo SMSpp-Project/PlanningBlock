@@ -411,6 +411,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the table of the states of `PlanningRelaxationSolver` (`intPRSTransp`)
+  is emptied after a change of the goal, of the costs or of the operators
+  available, since the costs of the prefixes it holds are no longer
+  comparable with the new ones
+
+- `PlanningSearchSolver` and `FastDownwardSolver` keep no Modification,
+  which they never read, so that a PlanningBlock changed many times with
+  them attached does not fill their queue
+
 - the potential heuristic of `PlanningSearchSolver` with the landmark rows
   of `PlanningBlock`: their duals enter the bound at left-hand side 0, so
   that it stays a bound when the landmarks change with the state

@@ -238,6 +238,35 @@ const std::string & PlanningRelaxationSolver::str_par_idx2str( idx_type idx )
 /*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
 /*--------------------------------------------------------------------------*/
 
+namespace {
+
+/// whether mod, or one inside it, changes the goal, the costs or the
+/// operators available of a PlanningBlock
+bool changes_task( const Modification & mod )
+{
+ if( auto g = dynamic_cast< const GroupModification * >( & mod ) ) {
+  for( const auto & m : g->sub_Modifications() )
+   if( m && changes_task( *m ) )
+    return( true );
+  return( false );
+  }
+ if( auto p = dynamic_cast< const PlanningBlockMod * >( & mod ) )
+  return( p->type() != PlanningBlockMod::eChgInit );
+ return( false );
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningRelaxationSolver::add_Modification( sp_Mod & mod )
+{
+ if( mod && changes_task( *mod ) )
+  f_stale.store( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int PlanningRelaxationSolver::compute( bool changedvars )
 {
  static const std::string _prfx = "PlanningRelaxationSolver::compute: ";
@@ -249,7 +278,10 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  f_ub = Inf< OFValue >();
  const auto & s = f_pb->get_Init();
 
- // a prefix reaching a state seen with a cheaper one is no better
+ // a prefix reaching a state seen with a cheaper one is no better, if
+ // the costs, the goal and the operators have not changed since
+ if( f_stale.exchange( false ) )
+  m_seen.clear();
  if( f_transp ) {
   auto [ it , fresh ] = m_seen.try_emplace( s , f_g );
   if( ! fresh ) {

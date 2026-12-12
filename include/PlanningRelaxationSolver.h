@@ -26,6 +26,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <atomic>
+
 #include <map>
 #include <memory>
 
@@ -276,8 +278,11 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
 
 /*-------------------------- HANDLING Modification -------------------------*/
  /// the Modification of the PlanningBlock are those of the Changes, which
- /// the inner Solver reads: none is kept here
- void add_Modification( sp_Mod & mod ) override {}
+ /// the inner Solver reads: none is kept here, but one of the goal, of the
+ /// costs or of the operators available makes the costs of the prefixes in
+ /// the table of the states (intPRSTransp) no longer comparable with the
+ /// new ones, and the table is emptied at the next compute()
+ void add_Modification( sp_Mod & mod ) override;
 
 /*---------------------- PROTECTED PART OF THE CLASS -----------------------*/
  protected:
@@ -307,6 +312,9 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
 
  /// the least cost of a prefix reaching each state seen (intPRSTransp)
  std::map< std::vector< Block::Index > , double > m_seen;
+
+ /// whether m_seen is to be emptied [see add_Modification()]
+ std::atomic< bool > f_stale = false;
 
 /*------------------------ PRIVATE PART OF THE CLASS -----------------------*/
  private:
