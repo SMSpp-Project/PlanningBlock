@@ -313,7 +313,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   most `intPSSMaxPot` dual solutions, and a dual solution that does not
   bound the value of the relaxation where another was computed is an error
 
+- `intPSSLastPot` of `PlanningSearchSolver` (0 by default): with
+  `intPSSHeur` 1, each worker keeps the last dual solution it has read,
+  whose bound enters the maximum in the states it generates
+
+- `PlanningSearchSolver::get_bytes_nodes()`, `get_bytes_closed()` and
+  `get_bytes_open()`, the memory of the nodes, of CLOSED and of OPEN at its
+  largest in the last `compute()`
+
+- `PlanningBlock::is_landmark_on()`, whether a landmark row has
+  left-hand side 1
+
 ### Changed
+
+- `PlanningBlock::chg_init()` changes the deficits of each factor once,
+  for all the variables changed, from incidence lists of the variables to
+  the factors built with the structure (instead of a copy of the initial
+  state and a scan of the factors per variable), and issues the abstract
+  Modification of the whole change in one channel, new sides of rows only,
+  and the physical ones in another, so that a Solver sees one group of new
+  right-hand sides per state
+
+- the landmark rows of `PlanningBlock` stay once met: a set that is no
+  longer a landmark keeps its row with left-hand side 0 (redundant, the
+  operator counts being non-negative), and only a landmark never met
+  before adds a row, so that the matrix does not change with the state;
+  `get_landmarks()` gives all the sets met
+
+- `PlanningSearchSolver` reads a dual solution from the inner `Solver` only
+  if it is kept, stores the potentials of the dual solutions in one array,
+  finds the node of each factor of a state once for all of them, finds the
+  copy of a worker by a pointer of the thread instead of a map under a
+  lock, and builds the copies outside the lock; its OPEN list with
+  integer costs up to 2^10 is the bucket queue of the indices of the nodes
+  (8 bytes an entry instead of 16, the same order), and `intMaxIter` sizes
+  CLOSED at the start
 
 - `PlanningSearchSolver` searches the packed states of the
   `PlanningSASTask` of its `PlanningBlock` instead of the vectors of the
@@ -342,6 +376,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `lib/makefile-shared` of SMS++]
 
 ### Fixed
+
+- the potential heuristic of `PlanningSearchSolver` with the landmark rows
+  of `PlanningBlock`: their duals enter the bound at left-hand side 0, so
+  that it stays a bound when the landmarks change with the state
 
 - the counts of the operators of kStatic and kGroups have no upper bound
   (and their arcs no capacity) when the cost gives none, i.e., with no

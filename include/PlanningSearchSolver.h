@@ -88,12 +88,18 @@ namespace SMSpp_di_unipi_it
  * lazy A*), each solve adding its dual solution; 2 by the maximum of
  * h_P alone, the dual solutions being those of the initial state and of
  * intPSSSample states (16 by default) at the end of random walks from it. At
- * most intPSSMaxPot dual solutions are kept (32 by default), the first ones;
- * the inner Solver must be a CDASolver that writes the potentials of the nodes
- * [see CDASolver::get_dual_solution()], and a dual solution whose bound is
- * greater than the value of the relaxation in a state where it has been
- * computed is an error (the dual solution and the bound of the inner Solver do
- * not agree), so that h_P is never used when it is not a bound.
+ * most intPSSMaxPot dual solutions are kept (32 by default), the first ones,
+ * and a dual solution is read from the inner Solver only if it is kept; with
+ * intPSSHeur 1 and intPSSLastPot 1 each worker also keeps the last dual
+ * solution it has read, whose bound enters the maximum in the states it
+ * generates (0, the default, for none). The landmark rows of the PlanningBlock
+ * [see PlanningBlock::set_landmark_rows()] enter h_P at their least, i.e.,
+ * with left-hand side 0, so that h_P stays a bound when they change with the
+ * state. The inner Solver must be a CDASolver that writes the potentials of
+ * the nodes [see CDASolver::get_dual_solution()], and a dual solution whose
+ * bound is greater than the value of the relaxation in a state where it has
+ * been computed is an error (the dual solution and the bound of the inner
+ * Solver do not agree), so that h_P is never used when it is not a bound.
  *
  * intPSSHeur 3 computes the heuristic without the inner Solver (str_PSS_BSCfg
  * is not used), as the saturated cost partitioning of Seipp, Keller and
@@ -160,10 +166,11 @@ namespace SMSpp_di_unipi_it
  * are integers of 64 bits if those of the operators are integer and at most
  * 2^18 (which keeps any g below 2^62), real otherwise, the nodes storing the
  * integer ones in 32 bits (a g or a finite h that does not fit throws
- * std::overflow_error), the OPEN list is a bucket queue if they are integer
- * and at most 2^10, a heap otherwise, and the sequential A* also keeps the
- * cheapest goal generated and stops as soon as no state in OPEN has a
- * smaller f, which spares the states of the last f layer. With
+ * std::overflow_error), the OPEN list is a bucket queue of the indices of
+ * the nodes (8 bytes an entry) if they are integer and at most 2^10, a heap
+ * otherwise, and the sequential A* also keeps the cheapest goal generated
+ * and stops as soon as no state in OPEN has a smaller f, which spares the
+ * states of the last f layer. With
  * intPSSStubborn 1 (the default) the successors of a state are only those
  * of the applicable operators of a strong stubborn set of it [see
  * PlanningSASTask::strong_stubborn_set()], which keeps an optimal plan; the
@@ -173,12 +180,14 @@ namespace SMSpp_di_unipi_it
  *
  * With dblMaxTime, after that many seconds every new state is a dead end,
  * the search ends, and compute() returns kStopTime; intMaxIter bounds the
- * number of states stored (in each worker for HDA*), and compute() returns
- * kStopIter when it is reached. compute() returns kOK with an optimal plan
- * [see get_plan()], get_lb() and get_ub() its cost, and kInfeasible if
- * there is none; get_var_solution() writes the plan into the Variable of
- * the structure of the PlanningBlock, if it has one [see
- * PlanningBlock::set_plan_solution()]. */
+ * number of states stored (in each worker for HDA*), CLOSED being sized
+ * for that many at the start, and compute() returns kStopIter when it is
+ * reached; get_bytes_nodes(), get_bytes_closed() and get_bytes_open() give
+ * the memory of the nodes, of CLOSED and of OPEN at its largest. compute()
+ * returns kOK with an optimal plan [see get_plan()], get_lb() and get_ub()
+ * its cost, and kInfeasible if there is none; get_var_solution() writes the
+ * plan into the Variable of the structure of the PlanningBlock, if it has
+ * one [see PlanningBlock::set_plan_solution()]. */
 
 class PlanningSearchSolver : public Solver
 {
@@ -199,6 +208,7 @@ class PlanningSearchSolver : public Solver
   intPSSCartTrans ,             ///< the most transitions of each one
   intPSSCartInit ,              ///< the initial states of the landmarks
   intPSSDeadEnds ,              ///< whether the dead ends are not generated
+  intPSSLastPot ,               ///< whether the last dual solution is kept
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -312,6 +322,21 @@ class PlanningSearchSolver : public Solver
   return( f_evaluated );
   }
 
+ /// the bytes of the nodes stored by the last compute(), in all workers
+ [[nodiscard]] std::size_t get_bytes_nodes( void ) const {
+  return( f_bnodes );
+  }
+
+ /// the bytes of the places of CLOSED of the last compute()
+ [[nodiscard]] std::size_t get_bytes_closed( void ) const {
+  return( f_bclosed );
+  }
+
+ /// the bytes of the entries of OPEN of the last compute(), at its largest
+ [[nodiscard]] std::size_t get_bytes_open( void ) const {
+  return( f_bopen );
+  }
+
 /*---------------------- PROTECTED PART OF THE CLASS -----------------------*/
  protected:
 
@@ -332,6 +357,7 @@ class PlanningSearchSolver : public Solver
  int f_carttrans = 1000000;              ///< intPSSCartTrans
  int f_cartinit = 1;                     ///< intPSSCartInit
  int f_deadends = 1;                     ///< intPSSDeadEnds
+ int f_lastpot = 0;                      ///< intPSSLastPot
  double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit
 
  std::vector< Block::Index > v_plan;     ///< the plan found
@@ -339,6 +365,9 @@ class PlanningSearchSolver : public Solver
  OFValue f_ub = Inf< OFValue >();        ///< the cost of the plan
  std::uint64_t f_expanded = 0;           ///< the states expanded
  std::uint64_t f_evaluated = 0;          ///< the evaluations of h
+ std::size_t f_bnodes = 0;               ///< the bytes of the nodes
+ std::size_t f_bclosed = 0;              ///< those of CLOSED
+ std::size_t f_bopen = 0;                ///< those of OPEN
 
 /*------------------------ PRIVATE PART OF THE CLASS -----------------------*/
  private:

@@ -1060,14 +1060,30 @@ void test_landmark_rows( void )
   // at cell 3 a step of cost 1 is optimal, and the rows say so
   std::vector< int > s3 = { 3 };
   p.chg_init( s3 , Block::Range( 0 , 1 ) );
+  // the rows of cell 0 stay, those not landmarks at cell 3 with left-hand
+  // side 0
+  const auto on = [ & ]( void ) {
+   Index n = 0;
+   for( Index i = 0 ; i < p.get_landmarks().size() ; ++i )
+    n += p.is_landmark_on( i ) ? 1 : 0;
+   return( n );
+   };
   bool ok = ( p.get_landmarks().size() == p.get_landmark_rows().size() ) &&
-            ( ! p.get_landmarks().empty() );
-  for( const auto & L : p.get_landmarks() )
-   ok = ok && std::binary_search( L.begin() , L.end() , Index( 3 ) );
+            ( p.get_landmarks().size() >= 3 ) && ( on() > 0 );
+  auto row = p.get_landmark_rows().begin();
+  for( Index i = 0 ; i < p.get_landmarks().size() ; ++i , ++row ) {
+   const auto & L = p.get_landmarks()[ i ];
+   if( p.is_landmark_on( i ) )
+    ok = ok && std::binary_search( L.begin() , L.end() , Index( 3 ) ) &&
+         ( row->get_lhs() == 1 );
+   else
+    ok = ok && ( row->get_lhs() == 0 );
+   }
   check( ok , sn + "line.sas at cell 3, structure " + std::to_string( st ) );
+  const auto rows = p.get_landmark_rows().size();
   std::vector< int > s0 = { 0 };
   p.chg_init( s0 , Block::Range( 0 , 1 ) );
-  check( p.get_landmarks().size() == 3 ,
+  check( ( on() == 3 ) && ( p.get_landmark_rows().size() == rows ) ,
 	 sn + "line.sas back at cell 0, structure " + std::to_string( st ) );
 
   // gripper.sas: the optimal plan satisfies the rows

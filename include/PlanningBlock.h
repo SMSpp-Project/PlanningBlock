@@ -200,8 +200,9 @@ class PlanningLMCut;  // the LM-cut heuristic [see PlanningLandmarks.h]
  * [see PlanningLMCut], i.e., the operator-counting constraints of the
  * landmarks of Pommerening, R\"oger, Helmert and Bonet (ICAPS 2014), which
  * the state equation ignores; they follow the initial state, the goal, the
- * costs and the availability of the operators, the rows that are no longer
- * landmarks being removed and the new ones added [see chg_init()].
+ * costs and the availability of the operators: a row whose set is no
+ * longer a landmark stays, with left-hand side 0, and only a set never met
+ * before adds a row [see chg_init()].
  *
  * With the pruning by the h^2 mutexes [see prune_task()], the operators
  * that no plan from \f$ s_0 \f$ can use are removed from the task before the
@@ -449,10 +450,13 @@ class PlanningBlock : public Block
   * class comments and get_landmark_rows()]; the other structures have none.
   * The rows are generated with the abstract constraints, and after that
   * they follow the changes of the initial state, of the goal, of the costs
-  * and of the availability of the operators, by removing the rows that are
-  * no longer landmarks and adding the new ones (issuing the Modification of
-  * the dynamic rows of that AbstractBlock with the \p issueAMod of the
-  * method that changes the data). The choice is not saved in netCDF; it
+  * and of the availability of the operators: the row of a set that is no
+  * longer a landmark gets left-hand side 0, redundant since the operator
+  * counts are non-negative, that of a set that is a landmark again gets
+  * back 1, and a landmark never met before adds a row, so that the matrix
+  * changes only when a new landmark is met (the Modification of the rows
+  * are issued with the \p issueAMod of the method that changes the data).
+  * The choice is not saved in netCDF; it
   * can be changed as long as the abstract representation has not been
   * generated, after that it throws std::logic_error. */
 
@@ -466,10 +470,17 @@ class PlanningBlock : public Block
   const { return( v_lmrow ); }
 
  /// the landmarks of the rows, the operators of each ordered by index, in
- /// the order of get_landmark_rows()
+ /// the order of get_landmark_rows(): those met so far, landmarks now or
+ /// not [see is_landmark_on()]
  [[nodiscard]] const std::vector< std::vector< Index > > & get_landmarks(
 						    void ) const {
   return( v_lmset );
+  }
+
+ /// whether the i-th set of get_landmarks() is a landmark of the current
+ /// data, i.e., its row has left-hand side 1 (0 otherwise)
+ [[nodiscard]] bool is_landmark_on( Index i ) const {
+  return( v_lmon.at( i ) != 0 );
   }
 
  /// the LM-cut heuristic of the task, built at the first call [see
@@ -916,7 +927,12 @@ class PlanningBlock : public Block
  /** The initial value of variable v becomes NInit[ v - rng.first ]: in the
   * MCFBlock of each factor of v, the unit of supply moves to the node of
   * the new initial state (at step 0 over a horizon) [see
-  * MCFBlock::chg_dfcts()]. */
+  * MCFBlock::chg_dfcts()], by one change per factor for all its variables.
+  * The abstract Modification, which change only the sides of rows (those
+  * of the landmark rows included, unless a landmark never met before adds
+  * a row [see set_landmark_rows()]), are packed in one channel, and the
+  * physical ones in another, so that a Solver sees the whole change as one
+  * group of new right-hand sides. */
 
  void chg_init( MF_int_sp NInit , Range rng ,
 		ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
@@ -1207,6 +1223,15 @@ class PlanningBlock : public Block
  /// the landmarks of the rows, in the order of v_lmrow
  std::vector< std::vector< Index > > v_lmset;
 
+ /// the position of each landmark in v_lmset
+ std::map< std::vector< Index > , Index > m_lmidx;
+
+ std::vector< FRowConstraint * > v_lmptr;  ///< the rows, as v_lmset
+
+ std::vector< char > v_lmon;  ///< whether each row has left-hand side 1
+
+ std::vector< Index > v_lmact;  ///< the rows with left-hand side 1
+
  AbstractBlock * f_YB;  ///< the AbstractBlock of the operators
  AbstractBlock * f_center = nullptr;  ///< the AbstractBlock of the center
 
@@ -1257,6 +1282,9 @@ class PlanningBlock : public Block
  /// number of a node (a node being an assignment to the variables)
  std::vector< std::vector< Index > > v_fvars;
  std::vector< std::vector< Index > > v_radix;  ///< see v_fvars
+
+ /// the factors of each variable, by increasing index
+ std::vector< std::vector< Index > > v_vfact;
 
  std::vector< MCFBlock * > v_flow;  ///< the MCFBlock, owned by the sub-Block
 

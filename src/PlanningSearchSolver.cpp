@@ -23,7 +23,6 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -31,7 +30,6 @@
 #include <shared_mutex>
 #include <span>
 #include <string_view>
-#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -90,11 +88,25 @@ constexpr double kMaxBucketOpCost = double( 1 << 10 );
 /// the largest finite heuristic value with integer costs
 constexpr std::int64_t kMaxIntCost = std::int64_t( 1 ) << 61;
 
-/// the copy of the PlanningBlock of a worker, with its inner Solver
+/// a dual solution of the relaxation: the constant c_P, the potentials
+/// \pi_i of the nodes of the states, factor by factor in one array [see
+/// Potentials], and the state and the value where it was computed
+struct Pot {
+ double c = 0;
+ std::vector< double > pi;
+ TaskState s;
+ double v = 0;
+ };
+
+/// the copy of the PlanningBlock of a worker, with its inner Solver, the
+/// initial state given to it and the last dual solution read from it
 struct Worker {
  std::unique_ptr< PlanningBlock > pb;
  std::unique_ptr< BlockSolverConfig > bsc;
  Solver * solver = nullptr;
+ std::vector< int > x;   ///< the state given to chg_init()
+ Pot last;               ///< the last dual solution read
+ bool has_last = false;  ///< whether last is one, with intPSSLastPot
 
  // the clear()-ed BlockSolverConfig only detaches the inner Solver, so that
  // nothing is built here even if the Worker is destroyed by an exception
@@ -114,72 +126,108 @@ struct Worker {
 
 /// the dual solutions of the relaxation kept, shared by the workers: each
 /// gives the bound h_P( s ) = c_P - \sum_i \pi_i( s ) in every state s
-/// [see the comments of PlanningSearchSolver]
+/// [see the comments of PlanningSearchSolver]; the potentials of all the
+/// dual solutions are in one array, a dual solution after the other and in
+/// each of them the nodes of a factor after those of the previous one, and
+/// the node of each factor in a state is found once for all of them
 class Potentials {
  public:
 
  explicit Potentials( int maxpot ) : f_max( std::size_t( std::max( maxpot ,
 								  0 ) ) ) {}
 
- /// the maximum of the bounds of the dual solutions kept in s, 0 if none
- [[nodiscard]] double bound( const TaskState & s ) const {
+ /// whether a dual solution added now would be kept
+ [[nodiscard]] bool open( void ) const {
+  return( f_size.load( std::memory_order_acquire ) < f_max );
+  }
+
+ /// the maximum of the bounds in s of the dual solutions kept and of
+ /// last, if not nullptr, 0 if none
+ [[nodiscard]] double bound( const TaskState & s , const Pot * last ) const {
+  if( ! f_ready.load( std::memory_order_acquire ) )
+   return( 0 );
+  thread_local std::vector< Index > idx;
+  places( s , idx );
+  double h = last ? value( last->c , last->pi.data() , idx ) : 0;
   std::shared_lock lock( f_mutex );
-  double h = 0;
-  for( const auto & p : v_pot )
-   h = std::max( h , value( p , s ) );
+  for( std::size_t k = 0 ; k < v_c.size() ; ++k )
+   h = std::max( h , value( v_c[ k ] , v_pi.data() + k * f_n , idx ) );
   return( h );
   }
 
- /// adds the dual solution of the relaxation of pb, of value v, whose
- /// initial state is s, unless intPSSMaxPot are kept; throws if it and
- /// those kept do not bound each other's values
- void add( const PlanningBlock & pb , const TaskState & s , double v ) {
-  std::unique_lock lock( f_mutex );
-  if( v_pot.size() >= f_max )
-   return;
-  if( ! f_map )
+ /// writes into p the dual solution of the relaxation of pb, of value v,
+ /// whose initial state is s; the landmark rows, whose left-hand side
+ /// depends on the state, enter c_P at their least, 0
+ void read( const PlanningBlock & pb , const TaskState & s , double v ,
+	    Pot & p ) const {
+  std::call_once( f_once , [ & ]( void ) {
    f_map = & pb;  // the nodes of the states are the same in every copy
-  Pot p;
+   v_off.assign( pb.get_number_flows() + 1 , 0 );
+   for( Index i = 0 ; i < pb.get_number_flows() ; ++i )
+    v_off[ i + 1 ] = v_off[ i ] + pb.get_state_nodes( i );
+   f_n = v_off.back();
+   f_ready.store( true , std::memory_order_release );
+   } );
   p.s = s;
   p.v = v;
   p.c = v;
-  p.pi.resize( pb.get_number_flows() );
+  p.pi.resize( f_n );
   try {
-   for( Index i = 0 ; i < p.pi.size() ; ++i ) {
-    p.pi[ i ].resize( pb.get_state_nodes( i ) );
-    for( Index n = 0 ; n < p.pi[ i ].size() ; ++n )
-     p.pi[ i ][ n ] = pb.get_flow( i )->get_pi( n );
-    p.c += p.pi[ i ][ pb.get_state_node( i , s ) ];
+   for( Index i = 0 ; i + 1 < v_off.size() ; ++i ) {
+    for( Index n = v_off[ i ] ; n < v_off[ i + 1 ] ; ++n )
+     p.pi[ n ] = pb.get_flow( i )->get_pi( n - v_off[ i ] );
+    p.c += p.pi[ v_off[ i ] + pb.get_state_node( i , s ) ];
     }
    }
   catch( const std::logic_error & ) {
    throw( std::logic_error( "PlanningSearchSolver: the inner Solver gives "
 			    "no potentials of the nodes" ) );
    }
-  for( const auto & q : v_pot )
-   if( ( value( q , s ) > v + tol( v ) ) || ( value( p , q.s ) > q.v +
-					      tol( q.v ) ) )
+  for( const auto & r : pb.get_landmark_rows() ) {
+   const double l = r.get_lhs();
+   if( ( l > 0 ) && ( l < Inf< double >() ) )
+    p.c -= std::abs( r.get_dual() ) * l;
+   }
+  }
+
+ /// keeps p, unless intPSSMaxPot are kept; throws if it and those kept do
+ /// not bound each other's values
+ void add( const Pot & p ) {
+  std::unique_lock lock( f_mutex );
+  if( v_c.size() >= f_max )
+   return;
+  std::vector< Index > is , ip;
+  places( p.s , is );
+  for( std::size_t k = 0 ; k < v_c.size() ; ++k ) {
+   places( v_s[ k ] , ip );
+   if( ( value( v_c[ k ] , v_pi.data() + k * f_n , is ) > p.v + tol( p.v ) )
+       || ( value( p.c , p.pi.data() , ip ) > v_v[ k ] + tol( v_v[ k ] ) ) )
     throw( std::logic_error( "PlanningSearchSolver: the dual solution of "
 			     "the inner Solver does not agree with its "
 			     "bound" ) );
-  v_pot.push_back( std::move( p ) );
+   }
+  v_pi.insert( v_pi.end() , p.pi.begin() , p.pi.end() );
+  v_c.push_back( p.c );
+  v_s.push_back( p.s );
+  v_v.push_back( p.v );
+  f_size.store( v_c.size() , std::memory_order_release );
   }
 
  private:
 
- /// a dual solution: the constant c_P, the potentials \pi_i of the nodes
- /// of the states, and the state and the value where it was computed
- struct Pot {
-  double c;
-  std::vector< std::vector< double > > pi;
-  TaskState s;
-  double v;
-  };
+ /// the place in a dual solution of the node of each factor in s
+ void places( const TaskState & s , std::vector< Index > & idx ) const {
+  idx.resize( v_off.size() - 1 );
+  for( Index i = 0 ; i < idx.size() ; ++i )
+   idx[ i ] = v_off[ i ] + f_map->get_state_node( i , s );
+  }
 
- [[nodiscard]] double value( const Pot & p , const TaskState & s ) const {
-  double h = p.c;
-  for( Index i = 0 ; i < p.pi.size() ; ++i )
-   h -= p.pi[ i ][ f_map->get_state_node( i , s ) ];
+ /// c_P - \sum_i \pi_i at the places idx of the potentials pi
+ static double value( double c , const double * pi ,
+		      const std::vector< Index > & idx ) {
+  double h = c;
+  for( auto n : idx )
+   h -= pi[ n ];
   return( h );
   }
 
@@ -187,8 +235,16 @@ class Potentials {
 							std::abs( v ) ) ); }
 
  std::size_t f_max;
- const PlanningBlock * f_map = nullptr;
- std::vector< Pot > v_pot;
+ std::atomic< std::size_t > f_size = 0;   ///< the dual solutions kept
+ mutable std::once_flag f_once;           ///< sets the layout
+ mutable std::atomic< bool > f_ready = false;
+ mutable const PlanningBlock * f_map = nullptr;
+ mutable std::vector< Index > v_off;      ///< the first node of each factor
+ mutable Index f_n = 0;                   ///< the nodes of all of them
+ std::vector< double > v_pi;              ///< the potentials, as above
+ std::vector< double > v_c;               ///< c_P of each
+ std::vector< TaskState > v_s;            ///< the state of each
+ std::vector< double > v_v;               ///< the value of each
  mutable std::shared_mutex f_mutex;
  };
 
@@ -675,10 +731,11 @@ class TaskHeuristic {
  public:
 
  TaskHeuristic( PlanningBlock * pb , const std::string & bscfg ,
-		double maxtime , int heur , int maxpot , bool integer )
+		double maxtime , int heur , int maxpot , bool lastpot ,
+		bool integer )
   : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) , f_heur( heur ) ,
     f_pots( maxpot ) , f_start( std::chrono::steady_clock::now() ) ,
-    f_integer( integer ) {}
+    f_integer( integer ) , f_lastpot( lastpot && ( heur == 1 ) ) {}
 
  /// the bound of the inner Solver from s, infinite_cost() if it finds no
  /// plan
@@ -700,9 +757,12 @@ class TaskHeuristic {
   return( relaxation( s , f_heur == 1 ) );
   }
 
- /// the maximum of the bounds of the dual solutions kept
+ /// the maximum of the bounds of the dual solutions kept and, with
+ /// intPSSLastPot, of the last one of the calling worker
  [[nodiscard]] double cheap_heuristic( const TaskState & s ) const {
-  return( rounded( f_pots.bound( s ) ) );
+  const Worker * w = f_lastpot ? find_worker() : nullptr;
+  return( rounded( f_pots.bound( s , ( w && w->has_last ) ? & w->last
+				                         : nullptr ) ) );
   }
 
  /// with intPSSHeur 2, the dual solutions of the initial state and of n
@@ -794,8 +854,8 @@ class TaskHeuristic {
  /// plan, its dual solution kept if keep
  double relaxation( const TaskState & s , bool keep ) const {
   auto & w = worker();
-  const std::vector< int > x( s.begin() , s.end() );
-  w.pb->chg_init( x , Block::Range( 0 , x.size() ) );
+  w.x.assign( s.begin() , s.end() );
+  w.pb->chg_init( w.x , Block::Range( 0 , w.x.size() ) );
   ++f_evaluated;
   const int st = w.solver->compute();
   if( ( st == Solver::kInfeasible ) || ( st == Solver::kUnbounded ) )
@@ -806,14 +866,20 @@ class TaskHeuristic {
   const double lb = w.solver->get_lb();
   if( ! ( lb > -Inf< double >() ) )
    return( 0 );
-  if( keep ) {
+  // the dual solution is read only if it is kept
+  const bool arch = keep && f_pots.open();
+  if( arch || ( keep && f_lastpot ) ) {
    auto cda = dynamic_cast< CDASolver * >( w.solver );
    if( ! cda )
     throw( std::invalid_argument( "PlanningSearchSolver: the inner Solver "
 				  "gives no dual solution, it is not a "
 				  "CDASolver" ) );
    cda->get_dual_solution();
-   f_pots.add( *w.pb , s , lb );
+   w.has_last = false;
+   f_pots.read( *w.pb , s , lb , w.last );
+   w.has_last = f_lastpot;
+   if( arch )
+    f_pots.add( w.last );
    }
   return( rounded( lb ) );
   }
@@ -825,39 +891,67 @@ class TaskHeuristic {
   return( std::max( h , 0.0 ) );
   }
 
- /// the copy and the inner Solver of the calling thread, made at its first
- /// call: the copy has the BlockConfig of the PlanningBlock, and it is kept
- /// only once complete, so that a call that throws leaves no half Worker
+ /// the Worker of the calling thread, nullptr if it has none yet
+ [[nodiscard]] Worker * find_worker( void ) const {
+  const auto & c = cache();
+  return( c.first == f_id ? c.second : nullptr );
+  }
+
+ /// the Worker of the calling thread, made at its first call outside the
+ /// lock, which only guards the list of the Worker
  Worker & worker( void ) const {
-  std::lock_guard< std::mutex > lock( f_mutex );
-  auto & slot = m_workers[ std::this_thread::get_id() ];
-  if( ! slot ) {
-   auto w = std::make_unique< Worker >();
-   w->pb.reset( static_cast< PlanningBlock * >( f_pb->get_R3_Block() ) );
-   if( auto bc = f_pb->get_BlockConfig() ) {
-    std::unique_ptr< BlockConfig > c( bc->clone() );
-    c->apply( w->pb.get() );
-    }
-   w->pb->set_structure();
-   w->pb->generate_abstract_variables();
-   w->pb->generate_abstract_constraints();
-   w->pb->generate_objective();
-   auto cfg = Configuration::deserialize( f_bscfg );
-   w->bsc.reset( dynamic_cast< BlockSolverConfig * >( cfg ) );
-   if( ! w->bsc ) {
-    delete cfg;
-    throw( std::invalid_argument( "PlanningSearchSolver: " + f_bscfg +
-				  " is not a BlockSolverConfig" ) );
-    }
-   w->bsc->apply( w->pb.get() );
-   w->bsc->clear();
-   if( w->pb->get_registered_solvers().empty() )
-    throw( std::invalid_argument( "PlanningSearchSolver: " + f_bscfg +
-				  " attaches no Solver" ) );
-   w->solver = w->pb->get_registered_solvers().front();
-   slot = std::move( w );
+  if( auto w = find_worker() )
+   return( *w );
+  auto w = make_worker();
+  auto p = w.get();
+  {
+   std::lock_guard< std::mutex > lock( f_mutex );
+   v_workers.push_back( std::move( w ) );
    }
-  return( *slot );
+  cache() = { f_id , p };
+  return( *p );
+  }
+
+ /// the Worker last made or found by the calling thread, with the identity
+ /// of its TaskHeuristic, which no other one ever has
+ static std::pair< std::uint64_t , Worker * > & cache( void ) {
+  thread_local std::pair< std::uint64_t , Worker * > c( 0 , nullptr );
+  return( c );
+  }
+
+ /// a new identity of a TaskHeuristic
+ static std::uint64_t new_id( void ) {
+  static std::atomic< std::uint64_t > next = 1;
+  return( next.fetch_add( 1 , std::memory_order_relaxed ) );
+  }
+
+ /// a copy and its inner Solver: the copy has the BlockConfig of the
+ /// PlanningBlock, and a call that throws leaves no half Worker
+ [[nodiscard]] std::unique_ptr< Worker > make_worker( void ) const {
+  auto w = std::make_unique< Worker >();
+  w->pb.reset( static_cast< PlanningBlock * >( f_pb->get_R3_Block() ) );
+  if( auto bc = f_pb->get_BlockConfig() ) {
+   std::unique_ptr< BlockConfig > c( bc->clone() );
+   c->apply( w->pb.get() );
+   }
+  w->pb->set_structure();
+  w->pb->generate_abstract_variables();
+  w->pb->generate_abstract_constraints();
+  w->pb->generate_objective();
+  auto cfg = Configuration::deserialize( f_bscfg );
+  w->bsc.reset( dynamic_cast< BlockSolverConfig * >( cfg ) );
+  if( ! w->bsc ) {
+   delete cfg;
+   throw( std::invalid_argument( "PlanningSearchSolver: " + f_bscfg +
+				 " is not a BlockSolverConfig" ) );
+   }
+  w->bsc->apply( w->pb.get() );
+  w->bsc->clear();
+  if( w->pb->get_registered_solvers().empty() )
+   throw( std::invalid_argument( "PlanningSearchSolver: " + f_bscfg +
+				 " attaches no Solver" ) );
+  w->solver = w->pb->get_registered_solvers().front();
+  return( w );
   }
 
  PlanningBlock * f_pb;
@@ -867,8 +961,10 @@ class TaskHeuristic {
  mutable Potentials f_pots;
  std::chrono::steady_clock::time_point f_start;
  bool f_integer;
+ bool f_lastpot;
+ const std::uint64_t f_id = new_id();
  mutable std::mutex f_mutex;
- mutable std::map< std::thread::id , std::unique_ptr< Worker > > m_workers;
+ mutable std::vector< std::unique_ptr< Worker > > v_workers;
  std::unique_ptr< SCPHeuristic > f_scp;
  mutable std::atomic< std::uint64_t > f_evaluated = 0;
  mutable std::atomic< bool > f_stopped = false;
@@ -1074,13 +1170,17 @@ struct Outcome {
  bool node_limit = false;                ///< intMaxIter states were stored
  std::vector< TaskState > path;          ///< the states along the plan
  std::uint64_t expanded = 0;             ///< the states expanded
+ std::size_t bytes_nodes = 0;            ///< the bytes of the nodes
+ std::size_t bytes_closed = 0;           ///< those of CLOSED
+ std::size_t bytes_open = 0;             ///< those of OPEN at its largest
  };
 
 /// A* (HDA* on threads > 1 workers) over the states of task packed in a
-/// State, at the costs of type Cost, with the bucket queue as the OPEN list
-/// if Buckets (integer costs only), the heap otherwise; with deadends, the
-/// states that the abstractions of heur prove dead ends are not generated
-/// [see TaskHeuristic::has_dead_ends()]
+/// State, at the costs of type Cost, with the bucket queue of the indices
+/// of the nodes as the OPEN list if Buckets (integer costs only), the heap
+/// otherwise, and CLOSED sized at the start for limit nodes (per worker) if
+/// limit > 0; with deadends, the states that the abstractions of heur prove
+/// dead ends are not generated [see TaskHeuristic::has_dead_ends()]
 template< class State , class Cost , bool Buckets >
 Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 		const StubbornPruning * pruning , unsigned threads ,
@@ -1092,7 +1192,7 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
  const auto solve = [ & ]< class W >( const W & w ) {
   using NodeT = pbefs::search_node_t< W >;
   using Open = std::conditional_t< Buckets ,
-				   pbefs::BucketOpenList< NodeT > ,
+				   pbefs::IndexBucketOpenList< NodeT > ,
 				   pbefs::HeapOpenList< NodeT > >;
   static_assert( pbefs::PruningDomain< W > ,
 		 "search: the searches do not see the stubborn sets" );
@@ -1101,6 +1201,7 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
    o.threads = threads;
    o.lazy_heuristic = lazy;
    o.node_limit = limit;
+   o.expected_nodes = limit;
    const pbefs::StateHashDistribution< W > dist( w );
    pbefs::HDAStar< W , pbefs::StateHashDistribution< W > , ADS::ThreadPool ,
 		   Open > s( w , dist , o );
@@ -1108,6 +1209,7 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
    }
   pbefs::SearchOptions o;
   o.node_limit = limit;
+  o.expected_nodes = limit;
   o.lazy_heuristic = lazy;
   o.goal_at_generation = true;
   return( pbefs::AStar< W , Open >( w , o ).solve() );
@@ -1132,6 +1234,9 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
  r.solved = sol.solved();
  r.node_limit = ( sol.status == pbefs::Status::node_limit );
  r.expanded = sol.stats.expanded;
+ r.bytes_nodes = sol.stats.bytes_nodes;
+ r.bytes_closed = sol.stats.bytes_closed;
+ r.bytes_open = sol.stats.bytes_open;
  for( const auto & s : sol.path )
   r.path.push_back( d.unpack( s ) );
  return( r );
@@ -1204,6 +1309,7 @@ void PlanningSearchSolver::set_par( idx_type par , int value )
   case( intPSSCartTrans ): f_carttrans = value; return;
   case( intPSSCartInit ): f_cartinit = value; return;
   case( intPSSDeadEnds ): f_deadends = value; return;
+  case( intPSSLastPot ):  f_lastpot = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -1263,6 +1369,7 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
   case( intPSSCartTrans ): return( f_carttrans );
   case( intPSSCartInit ): return( f_cartinit );
   case( intPSSDeadEnds ): return( f_deadends );
+  case( intPSSLastPot ):  return( f_lastpot );
   default: return( Solver::get_int_par( par ) );
   }
  }
@@ -1283,6 +1390,7 @@ int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
   case( intPSSCartTrans ): return( 1000000 );
   case( intPSSCartInit ): return( 1 );
   case( intPSSDeadEnds ): return( 1 );
+  case( intPSSLastPot ):  return( 0 );
   default: return( Solver::get_dflt_int_par( par ) );
   }
  }
@@ -1314,6 +1422,8 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
   return( intPSSCartInit );
  if( name == "intPSSDeadEnds" )
   return( intPSSDeadEnds );
+ if( name == "intPSSLastPot" )
+  return( intPSSLastPot );
  return( Solver::int_par_str2idx( name ) );
  }
 
@@ -1322,11 +1432,11 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
 const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
  const
 {
- static const std::array< std::string , 11 > names = {
+ static const std::array< std::string , 12 > names = {
   "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" ,
   "intPSSSCPSize" , "intPSSSCPOrders" , "intPSSSCPGreedy" ,
   "intPSSCartStates" , "intPSSCartTrans" , "intPSSCartInit" ,
-  "intPSSDeadEnds" };
+  "intPSSDeadEnds" , "intPSSLastPot" };
  if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
   return( names[ idx - intPSSHeur ] );
  return( Solver::int_par_idx2str( idx ) );
@@ -1417,12 +1527,13 @@ int PlanningSearchSolver::compute( bool changedvars )
  f_lb = -Inf< OFValue >();
  f_ub = Inf< OFValue >();
  f_expanded = f_evaluated = 0;
+ f_bnodes = f_bclosed = f_bopen = 0;
 
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
  const PlanningSASTask task( *f_pb );
  TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
-		     task.integer_costs() );
+		     f_lastpot != 0 , task.integer_costs() );
  if( f_heur == 2 )
   heur.sample( f_sample );
  if( ( f_heur >= 3 ) && ( f_heur <= 5 ) )
@@ -1447,6 +1558,9 @@ int PlanningSearchSolver::compute( bool changedvars )
    sol = search_words< std::int64_t , false >( task , heur , pr , threads ,
 					       lazy , limit , dead );
  f_expanded = sol.expanded;
+ f_bnodes = sol.bytes_nodes;
+ f_bclosed = sol.bytes_closed;
+ f_bopen = sol.bytes_open;
  f_evaluated = heur.evaluated();
 
  if( sol.solved ) {

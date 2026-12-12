@@ -2653,9 +2653,14 @@ void PlanningBlock::clear_structure( void )
  v_rows.clear();
  v_lmrow.clear();
  v_lmset.clear();
+ m_lmidx.clear();
+ v_lmptr.clear();
+ v_lmon.clear();
+ v_lmact.clear();
  v_rx.clear();
  v_fvars.clear();
  v_radix.clear();
+ v_vfact.clear();
  v_flow.clear();
  v_x.clear();
  v_xpos.clear();
@@ -2931,27 +2936,46 @@ void PlanningBlock::set_init( MF_int_sp NInit , Subset && nms ,
  if( chg.empty() )  // nothing changes, avoid issuing the Modification
   return;
 
- if( not_dry_run( issueMod ) )
-  for( Index k = 0 ; k < chg.size() ; ++k ) {
-   const auto v = chg[ k ];
-   auto s = v_Init;
-   v_Init[ v ] = val[ k ];
-   // in the graph of each factor of v, the unit of supply moves from the
-   // node of the old initial state to that of the new one (at step 0),
-   // unless the state comes from a source
-   for( Index i = 0 ; ( ! f_source ) && ( i < v_flow.size() ) ; ++i )
-    if( in_factor( i , v ) ) {
-     const std::vector< double > dfct = { 0 , -1 };
-     v_flow[ i ]->chg_dfcts( dfct , Subset{ node_of( i , s ) ,
-					    node_of( i , v_Init ) } ,
-			     false , issueMod , issueAMod );
-     }
-   }
+ if( ! not_dry_run( issueMod ) ) {
+  issue_mod( PlanningBlockMod::eChgInit , std::move( chg ) , rng , issueMod );
+  return;
+  }
 
- if( not_dry_run( issueMod ) )
-  update_landmark_rows( issueAMod );
+ // the factors of the changed variables, each once, and the node of the
+ // old initial state in each of them
+ Subset fct;
+ if( ( ! f_source ) && ( v_vfact.size() == get_NVars() ) )
+  for( auto v : chg )
+   fct.insert( fct.end() , v_vfact[ v ].begin() , v_vfact[ v ].end() );
+ std::sort( fct.begin() , fct.end() );
+ fct.erase( std::unique( fct.begin() , fct.end() ) , fct.end() );
+ std::vector< Index > old( fct.size() );
+ for( Index k = 0 ; k < fct.size() ; ++k )
+  old[ k ] = node_of( fct[ k ] , v_Init );
 
- issue_mod( PlanningBlockMod::eChgInit , std::move( chg ) , rng , issueMod );
+ for( Index k = 0 ; k < chg.size() ; ++k )
+  v_Init[ chg[ k ] ] = val[ k ];
+
+ // the whole change in one channel per representation: the abstract one
+ // holds only new sides of rows, the physical one the MCFBlockMod and the
+ // PlanningBlockMod
+ const auto iAM = open_if_needed( issueAMod , 2 );
+ const Index npm = issue_pmod( issueMod ) ? fct.size() + 1 : 0;
+ const auto iPM = open_if_needed( issueMod , npm );
+
+ // in the graph of each factor, the unit of supply moves from the node of
+ // the old initial state to that of the new one (at step 0)
+ static const std::vector< double > dfct = { 0 , -1 };
+ for( Index k = 0 ; k < fct.size() ; ++k )
+  v_flow[ fct[ k ] ]->chg_dfcts( dfct , Subset{ old[ k ] ,
+					     node_of( fct[ k ] , v_Init ) } ,
+				 false , iPM , iAM );
+
+ update_landmark_rows( iAM );
+ close_if_needed( iAM , 2 );
+
+ issue_mod( PlanningBlockMod::eChgInit , std::move( chg ) , rng , iPM );
+ close_if_needed( iPM , npm );
 
  }  // end( PlanningBlock::set_init )
 
@@ -3342,6 +3366,10 @@ void PlanningBlock::build_structure( void )
    throw( std::invalid_argument( _prfx + "a group has more than 1e6 "
 				 "states" ) );
   }
+ v_vfact.assign( nv , {} );
+ for( Index i = 0 ; i < nf ; ++i )
+  for( auto v : v_fvars[ i ] )
+   v_vfact[ v ].push_back( i );
 
  v_arcs.assign( no , {} );
  v_le.assign( no , {} );
@@ -3530,8 +3558,13 @@ void PlanningBlock::generate_landmark_rows( void )
  v_lmset = landmark_sets( lms );
  std::list< FRowConstraint > rows( v_lmset.size() );
  auto it = rows.begin();
- for( const auto & L : v_lmset )
-  landmark_row( *( it++ ) , L , v_x );
+ for( Index i = 0 ; i < v_lmset.size() ; ++i , ++it ) {
+  landmark_row( *it , v_lmset[ i ] , v_x );
+  m_lmidx.emplace( v_lmset[ i ] , i );
+  v_lmptr.push_back( & *it );
+  v_lmact.push_back( i );
+  }
+ v_lmon.assign( v_lmset.size() , 1 );
  if( ! rows.empty() )
   f_YB->add_dynamic_constraints( v_lmrow , rows , eNoMod );
 
@@ -3549,32 +3582,41 @@ void PlanningBlock::update_landmark_rows( ModParam issueAMod )
  get_lmcut().compute( v_Init , & lms );
  auto sets = landmark_sets( lms );
 
- // the rows whose landmark is not among the new ones go, and the new
- // landmarks that have no row come
- const std::set< std::vector< Index > > nw( sets.begin() , sets.end() );
- const std::set< std::vector< Index > > old( v_lmset.begin() ,
-					     v_lmset.end() );
- Subset rmv;
- std::vector< std::vector< Index > > keep;
- for( Index i = 0 ; i < v_lmset.size() ; ++i )
-  if( nw.count( v_lmset[ i ] ) )
-   keep.push_back( std::move( v_lmset[ i ] ) );
-  else
-   rmv.push_back( i );
+ // the rows of the landmarks met before are kept, with left-hand side 1
+ // if they are landmarks now and 0 otherwise (the operator counts being
+ // non-negative, the row is then redundant), so that the matrix stays the
+ // same; only a landmark never met adds a row
+ const auto iAM = un_ModBlock( issueAMod );
+ std::vector< Index > act;
  std::list< FRowConstraint > rows;
- for( auto & L : sets )
-  if( ! old.count( L ) ) {
+ for( auto & L : sets ) {
+  const auto [ it , nw ] = m_lmidx.try_emplace( L , v_lmset.size() );
+  if( nw ) {
    landmark_row( rows.emplace_back() , L , v_x );
-   keep.push_back( std::move( L ) );
+   v_lmptr.push_back( & rows.back() );
+   v_lmon.push_back( 1 );
+   v_lmset.push_back( std::move( L ) );
    }
- v_lmset = std::move( keep );
+  else
+   if( v_lmon[ it->second ] )
+    v_lmon[ it->second ] = 2;  // on before and now
+   else {
+    v_lmptr[ it->second ]->set_lhs( 1 , iAM );
+    v_lmon[ it->second ] = 1;
+    }
+  act.push_back( it->second );
+  }
+ for( auto i : v_lmact )
+  if( v_lmon[ i ] == 1 ) {  // on before, off now
+   v_lmptr[ i ]->set_lhs( 0 , iAM );
+   v_lmon[ i ] = 0;
+   }
+ for( auto i : act )
+  v_lmon[ i ] = 1;
+ v_lmact = std::move( act );
 
- if( ! rmv.empty() )
-  f_YB->remove_dynamic_constraints( v_lmrow , std::move( rmv ) , true ,
-				    un_ModBlock( issueAMod ) );
  if( ! rows.empty() )
-  f_YB->add_dynamic_constraints( v_lmrow , rows ,
-				 un_ModBlock( issueAMod ) );
+  f_YB->add_dynamic_constraints( v_lmrow , rows , iAM );
 
  }  // end( PlanningBlock::update_landmark_rows )
 
