@@ -34,7 +34,10 @@
  * PlanningH2 against the relevant states, the task pruned by them keeping
  * its optimal cost; on line.sas and gripper.sas, the landmark rows follow
  * the initial state and are satisfied by the optimal plans, also with the
- * options read from BCfg-S-LM.txt and BCfg-Choose.txt.
+ * options read from BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
+ * transport row is violated by the operators of random walks, the optimal
+ * plan without the moves of the robot violates some, and the rows added
+ * follow the initial state.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -1029,6 +1032,104 @@ void test_h2( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the transport rows on gripper.sas: none is violated by the counts of the
+/// operators of random walks from the initial state, those of the optimal
+/// plan without the moves of the robot violate some, and the rows added to
+/// kStatic and kGroups follow the initial state
+
+void test_transport_rows( void )
+{
+ const std::string sn = "transport rows: ";
+ const std::vector< Index > plan = { 2 , 0 , 7 , 1 , 4 , 0 , 9 };
+
+ PlanningBlock p;
+ load( p , "gripper.sas" );
+ const Index no = p.get_NOps();
+
+ // every sequence of applicable operators satisfies every row, a goal
+ // being not needed
+ std::mt19937 gen( 7 );
+ bool ok = true;
+ for( int k = 0 ; ( k < 200 ) && ok ; ++k ) {
+  std::vector< Index > s = p.get_Init();
+  std::vector< double > Y( no , 0 );
+  const int len = std::uniform_int_distribution< int >( 0 , 20 )( gen );
+  for( int t = 0 ; t < len ; ++t ) {
+   std::vector< Index > ops;
+   for( Index o = 0 ; o < no ; ++o )
+    if( p.applicable( o , s ) )
+     ops.push_back( o );
+   if( ops.empty() )
+    break;
+   const auto o = ops[ std::uniform_int_distribution< std::size_t >(
+					 0 , ops.size() - 1 )( gen ) ];
+   p.apply_op( o , s );
+   Y[ o ] += 1;
+   }
+  std::vector< PlanningBlock::TransportCut > cuts;
+  p.separate_transport_rows( Y , cuts );
+  ok = cuts.empty();
+  }
+ check( ok , sn + "the random walks violate none" );
+
+ // the optimal plan without the moves of the robot (variable 0): a ball
+ // picked in one room and dropped in the other needs one
+ std::vector< double > Y( no , 0 );
+ for( auto o : plan ) {
+  bool move = false;
+  for( const auto & e : p.get_Op( o ).f_effect )
+   move = move || ( e.f_var == 0 );
+  if( ! move )
+   Y[ o ] += 1;
+  }
+ std::vector< PlanningBlock::TransportCut > cuts;
+ p.separate_transport_rows( Y , cuts );
+ bool robot = ! cuts.empty();
+ for( const auto & c : cuts )
+  robot = robot && ( c.f_v == 0 );
+ check( robot , sn + "the plan without moves violates rows of the robot" );
+
+ for( int st : { int( PlanningBlock::kStatic ) ,
+		 int( PlanningBlock::kGroups ) } ) {
+  const std::string ss = sn + "structure " + std::to_string( st ) + ", ";
+  PlanningBlock g;
+  load( g , "gripper.sas" );
+  SimpleConfiguration< int > sc( st );
+  g.set_structure( & sc );
+  g.generate_abstract_variables();
+  g.generate_abstract_constraints();
+  g.generate_objective();
+  g.add_transport_rows( cuts );
+  g.add_transport_rows( cuts );  // the second time adds nothing
+  check( ( g.get_transport_rows().size() == cuts.size() ) &&
+	 ( g.get_transport_cuts() == cuts ) , ss + "the rows added once" );
+  g.set_plan_solution( plan );
+  check( g.is_feasible( true ) , ss + "the optimal plan satisfies them" );
+
+  // the right-hand side is [ s( u ) = b ] [ s( v ) \in S ] in every state
+  const auto rhs_ok = [ & ]( void ) {
+   const auto & s = g.get_Init();
+   auto row = g.get_transport_rows().begin();
+   bool r = true;
+   for( const auto & c : g.get_transport_cuts() ) {
+    const bool in = std::binary_search( c.f_S.begin() , c.f_S.end() ,
+					s[ c.f_v ] );
+    r = r && ( row->get_rhs() == ( ( s[ c.f_u ] == c.f_b ) && in ? 1 : 0 ) );
+    ++row;
+    }
+   return( r );
+   };
+  check( rhs_ok() , ss + "the right-hand sides at s_0" );
+  std::vector< Index > s = g.get_Init();
+  for( Index k = 0 ; k < 3 ; ++k )
+   g.apply_op( plan[ k ] , s );
+  std::vector< int > x( s.begin() , s.end() );
+  g.chg_init( x , Block::Range( 0 , x.size() ) );
+  check( rhs_ok() , ss + "the right-hand sides after three steps" );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the landmark rows of kStatic and kGroups, on line.sas and gripper.sas
 
 void test_landmark_rows( void )
@@ -1425,6 +1526,7 @@ int main( int argc , char ** argv )
   test_lmcut();
   test_h2();
   test_landmark_rows();
+  test_transport_rows();
   test_config_options();
   test_landmarks( "gripper.sas" );
   test_landmarks( "line.sas" );

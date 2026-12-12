@@ -55,7 +55,9 @@ then searches only below its cost, proving it optimal or finding a
 cheaper one.
 `PlanningLMCut` computes the LM-cut heuristic and its disjunctive action
 landmarks, which can be rows of the operator-counting linear program of the
-structures with no time index, and `PlanningH2` the h^2 mutexes, by which
+structures with no time index, as can the transport rows that
+`PlanningSearchSolver` separates (`intPSSTRounds`, `intPSSTState`); and
+`PlanningH2` the h^2 mutexes, by which
 the task can be pruned of the operators that no plan uses before the
 structure is built.
 

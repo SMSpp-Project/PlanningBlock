@@ -202,6 +202,20 @@ namespace SMSpp_di_unipi_it
  * evaluations of the heuristic of the satisficing search, which
  * get_elapsed_iterations() and get_evaluations() include.
  *
+ * With intPSSTRounds k > 0 (0, the default, for none) and intPSSHeur 0 to
+ * 2, before the search the relaxation of the initial state is solved at
+ * most k times, each time adding the transport rows that its operator
+ * counts violate [see PlanningBlock::separate_transport_rows()], until none
+ * is; the rows hold in every state, and every copy of the workers has
+ * them, so that the relaxation is the same for all. With intPSSTState
+ * k > 0 (0, the default, for none) the same is done in every state whose
+ * relaxation is solved, at most k more times, the rows going only into
+ * the copy of the worker: the heuristic stays a bound, but it depends on
+ * the states evaluated before and need not be consistent, and the dual
+ * solutions of different workers are no longer checked against each
+ * other's values. get_transport_rows_root() and get_transport_rows_state()
+ * count the rows of the two.
+ *
  * With dblMaxTime, after that many seconds every new state is a dead end,
  * the search ends, and compute() returns kStopTime; intMaxIter bounds the
  * number of states stored (in each worker for HDA*, and in the
@@ -237,6 +251,8 @@ class PlanningSearchSolver : public Solver
   intPSSDeadEnds ,              ///< whether the dead ends are not generated
   intPSSLastPot ,               ///< whether the last dual solution is kept
   intPSSUBSearch ,              ///< the satisficing search of the bound
+  intPSSTRounds ,               ///< the rounds of transport rows at s_0
+  intPSSTState ,                ///< those in every state
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -386,6 +402,17 @@ class PlanningSearchSolver : public Solver
   return( f_ubevaluated );
   }
 
+ /// the transport rows found at the initial state [see intPSSTRounds]
+ [[nodiscard]] std::size_t get_transport_rows_root( void ) const {
+  return( f_trowsroot );
+  }
+
+ /// the transport rows found in the other states, by all the workers [see
+ /// intPSSTState]
+ [[nodiscard]] std::uint64_t get_transport_rows_state( void ) const {
+  return( f_trowsstate );
+  }
+
 /*---------------------- PROTECTED PART OF THE CLASS -----------------------*/
  protected:
 
@@ -408,6 +435,10 @@ class PlanningSearchSolver : public Solver
  int f_deadends = 1;                     ///< intPSSDeadEnds
  int f_lastpot = 0;                      ///< intPSSLastPot
  int f_ubsearch = 0;                     ///< intPSSUBSearch
+ int f_troots = 0;                       ///< intPSSTRounds
+ int f_tstate = 0;                       ///< intPSSTState
+ std::size_t f_trowsroot = 0;            ///< get_transport_rows_root()
+ std::uint64_t f_trowsstate = 0;         ///< get_transport_rows_state()
  double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit
  double f_ubtime = 0;                    ///< dblPSSUBTime, 0 = no limit
  double f_ubweight = 2;                  ///< dblPSSUBWeight

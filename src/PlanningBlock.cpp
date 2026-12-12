@@ -894,6 +894,10 @@ int PlanningBlock::prune_task( double max_time , double max_mbytes )
  v_orig = std::move( orig );
  delete f_lmcut;
  f_lmcut = nullptr;
+ f_tpair = false;
+ v_tpair.clear();
+ m_tpair.clear();
+ v_veff.clear();
  if( built )
   build_structure();
 
@@ -2068,6 +2072,12 @@ void PlanningBlock::map_back_solution( Block * R3B , Configuration * r3bc ,
    for( auto & r : v_lmrow )
     r.set_dual( ( it++ )->get_dual() );
    }
+  // the transport rows, when the two have the same ones
+  if( v_tcut == pb->v_tcut ) {
+   auto it = pb->v_trow.begin();
+   for( auto & r : v_trow )
+    r.set_dual( ( it++ )->get_dual() );
+   }
   }
  }  // end( PlanningBlock::map_back_solution )
 
@@ -2620,6 +2630,8 @@ void PlanningBlock::clear_structure( void )
   obj.clear();
  for( auto & r : v_lmrow )
   r.clear();
+ for( auto & r : v_trow )
+  r.clear();
  reset_static_constraints();
  reset_static_variables();
  reset_objective();
@@ -2657,6 +2669,10 @@ void PlanningBlock::clear_structure( void )
  v_lmptr.clear();
  v_lmon.clear();
  v_lmact.clear();
+ v_trow.clear();
+ v_tcut.clear();
+ v_tptr.clear();
+ s_tcut.clear();
  v_rx.clear();
  v_fvars.clear();
  v_radix.clear();
@@ -2706,6 +2722,10 @@ void PlanningBlock::guts_of_destructor( void )
  f_h2mutex = f_h2unr = 0;
  delete f_lmcut;
  f_lmcut = nullptr;
+ f_tpair = false;
+ v_tpair.clear();
+ m_tpair.clear();
+ v_veff.clear();
 
  }  // end( PlanningBlock::guts_of_destructor )
 
@@ -2972,6 +2992,7 @@ void PlanningBlock::set_init( MF_int_sp NInit , Subset && nms ,
 				 false , iPM , iAM );
 
  update_landmark_rows( iAM );
+ update_transport_rows( iAM );
  close_if_needed( iAM , 2 );
 
  issue_mod( PlanningBlockMod::eChgInit , std::move( chg ) , rng , iPM );
@@ -3422,6 +3443,10 @@ void PlanningBlock::build_structure( void )
    // the list of the landmark rows, filled with the abstract constraints
    if( f_lmrows && ( f_structure != kStar ) )
     f_YB->add_dynamic_constraint( v_lmrow , "Landmark" );
+
+   // the list of the transport rows, filled by add_transport_rows()
+   if( f_structure != kStar )
+    f_YB->add_dynamic_constraint( v_trow , "Transport" );
    }
   else {
    // sum_o x_{o,t} <= 1 for each step t
@@ -3619,6 +3644,273 @@ void PlanningBlock::update_landmark_rows( ModParam issueAMod )
   f_YB->add_dynamic_constraints( v_lmrow , rows , iAM );
 
  }  // end( PlanningBlock::update_landmark_rows )
+
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// the maximum flow from s to t in the graph of the capacities cap, an
+/// n x n matrix by rows, which becomes the residual one; the shortest
+/// augmenting paths (Edmonds and Karp), the graphs being small
+double max_flow( std::vector< double > & cap , std::size_t n ,
+		 std::size_t s , std::size_t t )
+{
+ static constexpr double eps = 1e-12;
+ double flow = 0;
+ std::vector< std::size_t > pred( n );
+ std::vector< std::size_t > queue( n );
+ for( ;; ) {
+  std::fill( pred.begin() , pred.end() , n );
+  pred[ s ] = s;
+  std::size_t head = 0 , tail = 0;
+  queue[ tail++ ] = s;
+  while( ( head < tail ) && ( pred[ t ] == n ) ) {
+   const auto i = queue[ head++ ];
+   for( std::size_t j = 0 ; j < n ; ++j )
+    if( ( pred[ j ] == n ) && ( cap[ i * n + j ] > eps ) ) {
+     pred[ j ] = i;
+     queue[ tail++ ] = j;
+     }
+   }
+  if( pred[ t ] == n )
+   return( flow );
+  double d = Inf< double >();
+  for( auto j = t ; j != s ; j = pred[ j ] )
+   d = std::min( d , cap[ pred[ j ] * n + j ] );
+  for( auto j = t ; j != s ; j = pred[ j ] ) {
+   cap[ pred[ j ] * n + j ] -= d;
+   cap[ j * n + pred[ j ] ] += d;
+   }
+  flow += d;
+  }
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::transport_pairs( void )
+{
+ if( f_tpair )
+  return;
+
+ const Index nv = get_NVars();
+ const Index no = get_NOps();
+
+ // the value of each variable that o fixes after its application, and the
+ // one it requires before, -1 if none; an effect that sets the value it
+ // requires is a prevail condition
+ std::vector< std::vector< std::pair< Index , Index > > > after( no );
+ std::vector< std::vector< std::pair< Index , Index > > > before( no );
+ v_veff.assign( nv , {} );
+ // the producers and the consumers of each fact
+ std::map< std::pair< Index , Index > , std::vector< Index > > prod , cons;
+ for( Index o = 0 ; o < no ; ++o ) {
+  const auto & op = v_Ops[ o ];
+  for( const auto & [ w , d ] : op.f_prevail ) {
+   after[ o ].emplace_back( w , d );
+   before[ o ].emplace_back( w , d );
+   }
+  for( const auto & e : op.f_effect ) {
+   after[ o ].emplace_back( e.f_var , e.f_post );
+   if( e.f_pre >= 0 )
+    before[ o ].emplace_back( e.f_var , Index( e.f_pre ) );
+   if( e.f_pre == int( e.f_post ) )
+    continue;
+   v_veff[ e.f_var ].push_back( { int( o ) , e.f_pre , int( e.f_post ) } );
+   prod[ { e.f_var , e.f_post } ].push_back( o );
+   if( e.f_pre >= 0 )
+    cons[ { e.f_var , Index( e.f_pre ) } ].push_back( o );
+   }
+  std::sort( after[ o ].begin() , after[ o ].end() );
+  std::sort( before[ o ].begin() , before[ o ].end() );
+  }
+
+ auto value = []( const std::vector< std::pair< Index , Index > > & vals ,
+		  Index v ) -> int {
+  auto it = std::lower_bound( vals.begin() , vals.end() ,
+			      std::make_pair( v , Index( 0 ) ) );
+  return( ( ( it != vals.end() ) && ( it->first == v ) ) ?
+	  int( it->second ) : -1 );
+  };
+
+ static const std::vector< Index > none;
+ v_tpair.clear();
+ m_tpair.clear();
+ for( const auto & [ fact , cs ] : cons ) {
+  const auto [ u , b ] = fact;
+  const auto pit = prod.find( fact );
+  const auto & ps = ( pit == prod.end() ) ? none : pit->second;
+  // the variables some consumer requires, and every producer fixes
+  std::set< Index > vs;
+  for( auto o : cs )
+   for( const auto & [ v , a ] : before[ o ] )
+    if( v != u )
+     vs.insert( v );
+  for( auto o : ps )
+   for( auto it = vs.begin() ; it != vs.end() ; )
+    if( value( after[ o ] , *it ) < 0 )
+     it = vs.erase( it );
+    else
+     ++it;
+  for( auto v : vs ) {
+   TransportPair P{ u , b , v , {} , {} };
+   for( auto o : ps )
+    P.v_src.emplace_back( o , Index( value( after[ o ] , v ) ) );
+   for( auto o : cs )
+    if( const int a = value( before[ o ] , v ) ; a >= 0 )
+     P.v_snk.emplace_back( o , Index( a ) );
+   m_tpair.emplace( std::array< Index , 3 >{ u , b , v } , v_tpair.size() );
+   v_tpair.push_back( std::move( P ) );
+   }
+  }
+ f_tpair = true;
+
+ }  // end( PlanningBlock::transport_pairs )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::separate_transport_rows(
+				 const std::vector< double > & Y ,
+				 std::vector< TransportCut > & cuts ,
+				 double eps )
+{
+ if( Y.size() < get_NOps() )
+  throw( std::invalid_argument( "PlanningBlock::separate_transport_rows: "
+				"fewer counts than operators" ) );
+ transport_pairs();
+
+ std::set< TransportCut > found( cuts.begin() , cuts.end() );
+ std::vector< double > w , cap;
+ for( const auto & P : v_tpair ) {
+  const Index nd = v_Domain[ P.f_v ];
+  // w_a = t_a - s_a - [ s( u ) = b ] [ s( v ) = a ], and the effects
+  // ( v , -1 , q ) enter S whenever q is in S, i.e., they are in w too
+  w.assign( nd , 0 );
+  for( const auto & [ o , a ] : P.v_snk )
+   w[ a ] += Y[ o ];
+  for( const auto & [ o , a ] : P.v_src )
+   w[ a ] -= Y[ o ];
+  if( v_Init[ P.f_u ] == P.f_b )
+   w[ v_Init[ P.f_v ] ] -= 1;
+  for( const auto & [ o , p , q ] : v_veff[ P.f_v ] )
+   if( p < 0 )
+    w[ q ] -= Y[ o ];
+  double wp = 0;
+  for( auto x : w )
+   wp += std::max( x , 0.0 );
+  if( wp <= eps )
+   continue;
+
+  // the minimum cut: source -> a of capacity w_a^+, a -> sink of capacity
+  // w_a^-, and q -> p of capacity Y_o for an effect ( v , p , q ), so that
+  // S, the side of the source, pays the entries into it
+  const std::size_t n = nd + 2;
+  const std::size_t s = nd , t = nd + 1;
+  cap.assign( n * n , 0 );
+  for( Index a = 0 ; a < nd ; ++a )
+   if( w[ a ] > 0 )
+    cap[ s * n + a ] = w[ a ];
+   else
+    cap[ a * n + t ] = - w[ a ];
+  for( const auto & [ o , p , q ] : v_veff[ P.f_v ] )
+   if( ( p >= 0 ) && ( Y[ o ] > 0 ) )
+    cap[ std::size_t( q ) * n + std::size_t( p ) ] += Y[ o ];
+  if( wp - max_flow( cap , n , s , t ) <= eps )
+   continue;
+
+  // S: the values reached from the source in the residual graph
+  std::vector< char > in( n , 0 );
+  std::vector< std::size_t > stack = { s };
+  in[ s ] = 1;
+  while( ! stack.empty() ) {
+   const auto i = stack.back();
+   stack.pop_back();
+   for( std::size_t j = 0 ; j < n ; ++j )
+    if( ( ! in[ j ] ) && ( cap[ i * n + j ] > 1e-12 ) ) {
+     in[ j ] = 1;
+     stack.push_back( j );
+     }
+   }
+  TransportCut c{ P.f_u , P.f_b , P.f_v , {} };
+  for( Index a = 0 ; a < nd ; ++a )
+   if( in[ a ] )
+    c.f_S.push_back( a );
+  if( c.f_S.empty() || s_tcut.contains( c ) || ( ! found.insert( c ).second ) )
+   continue;
+  cuts.push_back( std::move( c ) );
+  }
+ }  // end( PlanningBlock::separate_transport_rows )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::transport_row( FRowConstraint & row ,
+				   const TransportCut & c ) const
+{
+ const auto it = m_tpair.find( { c.f_u , c.f_b , c.f_v } );
+ if( it == m_tpair.end() )
+  throw( std::invalid_argument( "PlanningBlock::add_transport_rows: no "
+				"transport row for this fact and variable" ) );
+ const auto & P = v_tpair[ it->second ];
+ auto inS = [ & c ]( Index a ) {
+  return( std::binary_search( c.f_S.begin() , c.f_S.end() , a ) );
+  };
+
+ std::map< Index , double > coef;
+ for( const auto & [ o , a ] : P.v_snk )
+  if( inS( a ) )
+   coef[ o ] += 1;
+ for( const auto & [ o , a ] : P.v_src )
+  if( inS( a ) )
+   coef[ o ] -= 1;
+ for( const auto & [ o , p , q ] : v_veff[ c.f_v ] )
+  if( inS( q ) && ( ( p < 0 ) || ( ! inS( p ) ) ) )
+   coef[ o ] -= 1;
+
+ LinearFunction::v_coeff_pair coeffs;
+ for( const auto & [ o , a ] : coef )
+  if( a != 0 )
+   coeffs.emplace_back( v_x[ o ] , a );
+ row.set_lhs( -Inf< double >() , eNoMod );
+ row.set_rhs( transport_rhs( c ) , eNoMod );
+ row.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
+
+ }  // end( PlanningBlock::transport_row )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::add_transport_rows(
+			    const std::vector< TransportCut > & cuts ,
+			    ModParam issueAMod )
+{
+ if( ( ! f_YB ) || is_timed() || ( f_structure == kStar ) )
+  return;
+ transport_pairs();
+
+ std::list< FRowConstraint > rows;
+ for( const auto & c : cuts ) {
+  if( s_tcut.contains( c ) )
+   continue;
+  transport_row( rows.emplace_back() , c );
+  s_tcut.insert( c );
+  v_tptr.push_back( & rows.back() );
+  v_tcut.push_back( c );
+  }
+ if( ! rows.empty() )
+  f_YB->add_dynamic_constraints( v_trow , rows , un_ModBlock( issueAMod ) );
+
+ }  // end( PlanningBlock::add_transport_rows )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::update_transport_rows( ModParam issueAMod )
+{
+ for( Index i = 0 ; i < v_tcut.size() ; ++i )
+  if( const double r = transport_rhs( v_tcut[ i ] ) ;
+      r != v_tptr[ i ]->get_rhs() )
+   v_tptr[ i ]->set_rhs( r , issueAMod );
+
+ }  // end( PlanningBlock::update_transport_rows )
 
 /*--------------------------------------------------------------------------*/
 

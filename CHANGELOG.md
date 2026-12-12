@@ -342,6 +342,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PlanningSearchSolver` takes the bound of the dual solutions as the
   heuristic itself, which it then does not compute again at the selection
 
+- `PlanningBlock::separate_transport_rows()` and `add_transport_rows()`,
+  the transport rows of kStatic and kGroups: for a fact u = b whose
+  producers all fix the value of a variable v, and a set S of values of v,
+  the operators that consume u = b with v in S are at most those that
+  produce it leaving v in S, plus the entries of v into S, plus 1 if
+  u = b and v is in S in the initial state; they are linear in the operator
+  counts, only their right-hand side follows the initial state, and the
+  most violated of each pair of u = b and v is found by a minimum cut in
+  the domain transition graph of v
+
+- `intPSSTRounds` and `intPSSTState` of `PlanningSearchSolver` (0, none,
+  by default): the rounds of separation of the transport rows at the
+  initial state, whose rows every worker has, and in every state solved,
+  whose rows go to the worker alone; `get_transport_rows_root()` and
+  `get_transport_rows_state()` count them
+
 ### Changed
 
 - `PlanningBlock::chg_init()` changes the deficits of each factor once,

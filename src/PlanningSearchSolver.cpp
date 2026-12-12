@@ -137,6 +137,10 @@ class Potentials {
  explicit Potentials( int maxpot ) : f_max( std::size_t( std::max( maxpot ,
 								  0 ) ) ) {}
 
+ /// whether add() checks that the dual solutions bound each other's
+ /// values, which holds only if all of them are of the same relaxation
+ void set_check( bool check ) { f_check = check; }
+
  /// whether a dual solution added now would be kept
  [[nodiscard]] bool open( void ) const {
   return( f_size.load( std::memory_order_acquire ) < f_max );
@@ -158,7 +162,8 @@ class Potentials {
 
  /// writes into p the dual solution of the relaxation of pb, of value v,
  /// whose initial state is s; the landmark rows, whose left-hand side
- /// depends on the state, enter c_P at their least, 0
+ /// depends on the state, enter c_P at their least, 0, and the transport
+ /// rows, whose right-hand side does, at their greatest, 1
  void read( const PlanningBlock & pb , const TaskState & s , double v ,
 	    Pot & p ) const {
   std::call_once( f_once , [ & ]( void ) {
@@ -189,6 +194,11 @@ class Potentials {
    if( ( l > 0 ) && ( l < Inf< double >() ) )
     p.c -= std::abs( r.get_dual() ) * l;
    }
+  for( const auto & r : pb.get_transport_rows() ) {
+   const double u = r.get_rhs();
+   if( u < 1 )
+    p.c -= std::abs( r.get_dual() ) * ( 1 - u );
+   }
   }
 
  /// keeps p, unless intPSSMaxPot are kept; throws if it and those kept do
@@ -199,7 +209,7 @@ class Potentials {
    return;
   std::vector< Index > is , ip;
   places( p.s , is );
-  for( std::size_t k = 0 ; k < v_c.size() ; ++k ) {
+  for( std::size_t k = 0 ; f_check && ( k < v_c.size() ) ; ++k ) {
    places( v_s[ k ] , ip );
    if( ( value( v_c[ k ] , v_pi.data() + k * f_n , is ) > p.v + tol( p.v ) )
        || ( value( p.c , p.pi.data() , ip ) > v_v[ k ] + tol( v_v[ k ] ) ) )
@@ -236,6 +246,7 @@ class Potentials {
 							std::abs( v ) ) ); }
 
  std::size_t f_max;
+ bool f_check = true;                     ///< see set_check()
  std::atomic< std::size_t > f_size = 0;   ///< the dual solutions kept
  mutable std::once_flag f_once;           ///< sets the layout
  mutable std::atomic< bool > f_ready = false;
@@ -733,10 +744,43 @@ class TaskHeuristic {
 
  TaskHeuristic( PlanningBlock * pb , const std::string & bscfg ,
 		double maxtime , int heur , int maxpot , bool lastpot ,
-		bool integer )
+		bool integer , int tstate )
   : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) , f_heur( heur ) ,
     f_pots( maxpot ) , f_start( std::chrono::steady_clock::now() ) ,
-    f_integer( integer ) , f_lastpot( lastpot && ( heur == 1 ) ) {}
+    f_integer( integer ) , f_lastpot( lastpot && ( heur == 1 ) ) ,
+    f_tstate( std::max( tstate , 0 ) ) {
+  // the rows of a state go into the copy of its worker alone, so that the
+  // dual solutions of two workers are of different relaxations
+  f_pots.set_check( f_tstate == 0 );
+  }
+
+ /// with intPSSTRounds, at most rounds rounds of separation of the
+ /// transport rows at the initial state [see
+ /// PlanningBlock::separate_transport_rows()], each one solving the
+ /// relaxation; the rows are kept, and every copy made afterwards has them
+ void transport_root( int rounds ) {
+  if( f_bscfg.empty() || ( f_heur < 0 ) || ( f_heur > 2 ) )
+   return;
+  auto & w = worker();
+  w.x.assign( f_pb->get_Init().begin() , f_pb->get_Init().end() );
+  w.pb->chg_init( w.x , Block::Range( 0 , w.x.size() ) );
+  for( int k = 0 ; k < rounds ; ++k ) {
+   std::vector< PlanningBlock::TransportCut > cuts;
+   if( ! separate( w , cuts ) )
+    break;
+   v_tpool.insert( v_tpool.end() , cuts.begin() , cuts.end() );
+   }
+  }
+
+ /// the transport rows of transport_root()
+ [[nodiscard]] std::size_t transport_rows_root( void ) const {
+  return( v_tpool.size() );
+  }
+
+ /// the transport rows of intPSSTState
+ [[nodiscard]] std::uint64_t transport_rows_state( void ) const {
+  return( f_trows );
+  }
 
  /// the bound of the inner Solver from s, infinite_cost() if it finds no
  /// plan
@@ -881,12 +925,17 @@ class TaskHeuristic {
   w.x.assign( s.begin() , s.end() );
   w.pb->chg_init( w.x , Block::Range( 0 , w.x.size() ) );
   ++f_evaluated;
-  const int st = w.solver->compute();
+  int st = solve( w );
+  for( int k = 0 ; ( k < f_tstate ) && ( st < Solver::kError ) &&
+	          ( st != Solver::kInfeasible ) ; ++k ) {
+   std::vector< PlanningBlock::TransportCut > cuts;
+   if( ! separate( w , cuts , false ) )
+    break;
+   f_trows.fetch_add( cuts.size() , std::memory_order_relaxed );
+   st = solve( w );
+   }
   if( ( st == Solver::kInfeasible ) || ( st == Solver::kUnbounded ) )
    return( pbefs::infinite_cost< double >() );
-  if( ( st < Solver::kOK ) || ( st >= Solver::kError ) )
-   throw( std::logic_error( "PlanningSearchSolver: the inner Solver has "
-			    "returned " + std::to_string( st ) ) );
   const double lb = w.solver->get_lb();
   if( ! ( lb > -Inf< double >() ) )
    return( 0 );
@@ -906,6 +955,41 @@ class TaskHeuristic {
     f_pots.add( w.last );
    }
   return( rounded( lb ) );
+  }
+
+ /// the status of the inner Solver of w, which throws if it is an error
+ static int solve( Worker & w ) {
+  const int st = w.solver->compute();
+  if( ( st == Solver::kInfeasible ) || ( st == Solver::kUnbounded ) )
+   return( st );
+  if( ( st < Solver::kOK ) || ( st >= Solver::kError ) )
+   throw( std::logic_error( "PlanningSearchSolver: the inner Solver has "
+			    "returned " + std::to_string( st ) ) );
+  return( st );
+  }
+
+ /// if solved (otherwise solves first), the transport rows violated by the
+ /// operator counts of the relaxation of w into cuts, added to its copy;
+ /// false if there are none, or the relaxation has no solution
+ static bool separate( Worker & w ,
+		       std::vector< PlanningBlock::TransportCut > & cuts ,
+		       bool solve_first = true ) {
+  if( solve_first ) {
+   const int st = solve( w );
+   if( ( st == Solver::kInfeasible ) || ( st == Solver::kUnbounded ) )
+    return( false );
+   }
+  w.solver->get_var_solution();
+  const Index no = w.pb->get_NOps();
+  thread_local std::vector< double > Y;
+  Y.resize( no );
+  for( Index o = 0 ; o < no ; ++o )
+   Y[ o ] = w.pb->get_x( o ).get_value();
+  w.pb->separate_transport_rows( Y , cuts );
+  if( cuts.empty() )
+   return( false );
+  w.pb->add_transport_rows( cuts );
+  return( true );
   }
 
  /// a bound rounded up if the costs are integer, and not negative
@@ -975,6 +1059,7 @@ class TaskHeuristic {
    throw( std::invalid_argument( "PlanningSearchSolver: " + f_bscfg +
 				 " attaches no Solver" ) );
   w->solver = w->pb->get_registered_solvers().front();
+  w->pb->add_transport_rows( v_tpool );
   return( w );
   }
 
@@ -992,6 +1077,9 @@ class TaskHeuristic {
  std::unique_ptr< SCPHeuristic > f_scp;
  mutable std::atomic< std::uint64_t > f_evaluated = 0;
  mutable std::atomic< bool > f_stopped = false;
+ int f_tstate;                                         ///< intPSSTState
+ std::vector< PlanningBlock::TransportCut > v_tpool;  ///< transport_root()
+ mutable std::atomic< std::uint64_t > f_trows = 0;     ///< intPSSTState
  mutable double f_slice = Inf< double >();  ///< the end of the slice
  };
 
@@ -1427,6 +1515,8 @@ void PlanningSearchSolver::set_par( idx_type par , int value )
   case( intPSSDeadEnds ): f_deadends = value; return;
   case( intPSSLastPot ):  f_lastpot = value; return;
   case( intPSSUBSearch ): f_ubsearch = value; return;
+  case( intPSSTRounds ):  f_troots = value; return;
+  case( intPSSTState ):   f_tstate = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -1489,6 +1579,8 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
   case( intPSSDeadEnds ): return( f_deadends );
   case( intPSSLastPot ):  return( f_lastpot );
   case( intPSSUBSearch ): return( f_ubsearch );
+  case( intPSSTRounds ):  return( f_troots );
+  case( intPSSTState ):   return( f_tstate );
   default: return( Solver::get_int_par( par ) );
   }
  }
@@ -1511,6 +1603,8 @@ int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
   case( intPSSDeadEnds ): return( 1 );
   case( intPSSLastPot ):  return( 0 );
   case( intPSSUBSearch ): return( 0 );
+  case( intPSSTRounds ):  return( 0 );
+  case( intPSSTState ):   return( 0 );
   default: return( Solver::get_dflt_int_par( par ) );
   }
  }
@@ -1546,6 +1640,10 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
   return( intPSSLastPot );
  if( name == "intPSSUBSearch" )
   return( intPSSUBSearch );
+ if( name == "intPSSTRounds" )
+  return( intPSSTRounds );
+ if( name == "intPSSTState" )
+  return( intPSSTState );
  return( Solver::int_par_str2idx( name ) );
  }
 
@@ -1554,11 +1652,12 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
 const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
  const
 {
- static const std::array< std::string , 13 > names = {
+ static const std::array< std::string , 15 > names = {
   "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" ,
   "intPSSSCPSize" , "intPSSSCPOrders" , "intPSSSCPGreedy" ,
   "intPSSCartStates" , "intPSSCartTrans" , "intPSSCartInit" ,
-  "intPSSDeadEnds" , "intPSSLastPot" , "intPSSUBSearch" };
+  "intPSSDeadEnds" , "intPSSLastPot" , "intPSSUBSearch" , "intPSSTRounds" ,
+  "intPSSTState" };
  if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
   return( names[ idx - intPSSHeur ] );
  return( Solver::int_par_idx2str( idx ) );
@@ -1663,12 +1762,15 @@ int PlanningSearchSolver::compute( bool changedvars )
  f_ubcost = Inf< OFValue >();
  f_ubsecs = 0;
  f_ubexpanded = f_ubevaluated = 0;
+ f_trowsroot = f_trowsstate = 0;
 
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
  const PlanningSASTask task( *f_pb );
  TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
-		     f_lastpot != 0 , task.integer_costs() );
+		     f_lastpot != 0 , task.integer_costs() , f_tstate );
+ if( f_troots > 0 )
+  heur.transport_root( f_troots );
  if( f_heur == 2 )
   heur.sample( f_sample );
  if( ( f_heur >= 3 ) && ( f_heur <= 5 ) )
@@ -1698,6 +1800,8 @@ int PlanningSearchSolver::compute( bool changedvars )
  f_bclosed = sol.bytes_closed;
  f_bopen = sol.bytes_open;
  f_evaluated = heur.evaluated();
+ f_trowsroot = heur.transport_rows_root();
+ f_trowsstate = heur.transport_rows_state();
  f_ubcost = sol.ub_cost;
  f_ubsecs = sol.ub_secs;
  f_ubexpanded = sol.ub_expanded;

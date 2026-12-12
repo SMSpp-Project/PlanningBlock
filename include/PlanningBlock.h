@@ -44,9 +44,17 @@
 
 #include "OneVarConstraint.h"
 
+#include <algorithm>
+
+#include <array>
+
+#include <compare>
+
 #include <list>
 
 #include <map>
+
+#include <set>
 
 #include <string>
 
@@ -204,6 +212,13 @@ class PlanningLMCut;  // the LM-cut heuristic [see PlanningLandmarks.h]
  * longer a landmark stays, with left-hand side 0, and only a set never met
  * before adds a row [see chg_init()].
  *
+ * They can also have there the transport rows [see
+ * separate_transport_rows() and add_transport_rows()], which say that a
+ * variable whose value every producer of a fact fixes must move from where
+ * the fact is produced to where it is consumed; a Solver separates them
+ * from the operator counts of a relaxation, and only their right-hand side
+ * follows the initial state.
+ *
  * With the pruning by the h^2 mutexes [see prune_task()], the operators
  * that no plan from \f$ s_0 \f$ can use are removed from the task before the
  * structure is built [see PlanningH2].
@@ -272,6 +287,18 @@ class PlanningBlock : public Block
   std::vector< Prevail > f_prevail; ///< the prevail conditions
   std::vector< Effect > f_effect;   ///< the effects
   double f_cost = 1;                ///< the cost, nonnegative
+  };
+
+ /// a transport row: the fact u = b, the variable v and the set S of its
+ /// values [see separate_transport_rows()]
+ struct TransportCut {
+  Index f_u;                 ///< the variable of the fact
+  Index f_b;                 ///< the value of the fact
+  Index f_v;                 ///< the variable that carries it
+  std::vector< Index > f_S;  ///< the values of f_v in S, increasing
+
+  auto operator<=>( const TransportCut & ) const = default;
+  bool operator==( const TransportCut & ) const = default;
   };
 
  /// the structures the PlanningBlock can be given [see set_structure()]
@@ -486,6 +513,57 @@ class PlanningBlock : public Block
  /// the LM-cut heuristic of the task, built at the first call [see
  /// PlanningLMCut], valid until a new task is loaded or pruned
  PlanningLMCut & get_lmcut( void );
+
+ /// appends to cuts the transport rows violated by the operator counts Y
+ /** For a fact \f$ u = b \f$ and a variable \f$ v \neq u \f$ whose value
+  * every producer of \f$ u = b \f$ (an operator with an effect
+  * \f$ ( u , p , b ) \f$, \f$ p \neq b \f$) fixes, let \f$ s_a( Y ) \f$
+  * be the sum of the \f$ Y_o \f$ of the producers that leave \f$ v = a \f$
+  * and \f$ t_a( Y ) \f$ that of the operators with an effect
+  * \f$ ( u , b , \cdot ) \f$ that require \f$ v = a \f$ (by a prevail
+  * condition or an effect). Every maximal interval of a plan in which
+  * \f$ u = b \f$ holds starts with a producer, or in the initial state
+  * \f$ s \f$, and ends with at most one such operator, and \f$ v \f$ goes
+  * from its value at the start to its value at the end; hence, for every
+  * \f$ S \subseteq D_v \f$,
+  * \f[
+  *  \sum_{ a \in S } t_a( Y ) - \sum_{ a \in S } s_a( Y ) - e_S( Y )
+  *  \leq [ s( u ) = b ] [ s( v ) \in S ]
+  * \f]
+  * where \f$ e_S( Y ) \f$, the entries of \f$ v \f$ into \f$ S \f$, is the
+  * sum of the \f$ Y_o \f$ of the effects \f$ ( v , p , q ) \f$ with
+  * \f$ p \notin S \f$ and \f$ q \in S \f$, \f$ p = -1 \f$ included. The
+  * row holds for every plan from \f$ s \f$, and only its right-hand side
+  * depends on \f$ s \f$. For each such pair of \f$ u = b \f$ and
+  * \f$ v \f$ the most violated row is found by a minimum cut in the domain
+  * transition graph of \f$ v \f$; it is appended if it is violated by more
+  * than \p eps and is not a row already [see add_transport_rows()].
+  * \p Y has one count per operator, and \f$ s \f$ is the current initial
+  * state. */
+ void separate_transport_rows( const std::vector< double > & Y ,
+			       std::vector< TransportCut > & cuts ,
+			       double eps = 1e-6 );
+
+ /// adds the transport rows of cuts that are not rows already
+ /** Adds to the AbstractBlock of the operator counts of kStatic and
+  * kGroups the rows of \p cuts [see separate_transport_rows()] that are not
+  * rows already, with the right-hand side of the current initial state;
+  * the rows follow the initial state [see chg_init()]. The other
+  * structures have none, and nothing is done. */
+ void add_transport_rows( const std::vector< TransportCut > & cuts ,
+			  ModParam issueAMod = eNoBlck );
+
+ /// the list of the transport rows, empty if there are none
+ [[nodiscard]] const std::list< FRowConstraint > & get_transport_rows(
+						    void ) const {
+  return( v_trow );
+  }
+
+ /// the cuts of the transport rows, in the order of get_transport_rows()
+ [[nodiscard]] const std::vector< TransportCut > & get_transport_cuts(
+						    void ) const {
+  return( v_tcut );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// prunes the task by the h^2 mutexes
@@ -1232,6 +1310,32 @@ class PlanningBlock : public Block
 
  std::vector< Index > v_lmact;  ///< the rows with left-hand side 1
 
+ std::list< FRowConstraint > v_trow;      ///< the transport rows
+ std::vector< TransportCut > v_tcut;      ///< their cuts, as v_trow
+ std::vector< FRowConstraint * > v_tptr;  ///< the rows, as v_tcut
+ std::set< TransportCut > s_tcut;         ///< the cuts of v_tcut
+
+ /// a pair of a fact u = b and a variable v of the transport rows, with
+ /// the operators of s_a and t_a [see separate_transport_rows()]
+ struct TransportPair {
+  Index f_u;  ///< the variable of the fact
+  Index f_b;  ///< the value of the fact
+  Index f_v;  ///< the variable that carries it
+  std::vector< std::pair< Index , Index > > v_src;  ///< ( o , a ) of s_a
+  std::vector< std::pair< Index , Index > > v_snk;  ///< ( o , a ) of t_a
+  };
+
+ /// the pairs of the transport rows, computed at the first separation and
+ /// valid until a new task is loaded or pruned
+ std::vector< TransportPair > v_tpair;
+ bool f_tpair = false;  ///< whether v_tpair has been computed
+
+ /// the place in v_tpair of each ( u , b , v )
+ std::map< std::array< Index , 3 > , Index > m_tpair;
+
+ /// the effects ( o , p , q ) on each variable, for e_S [see v_tpair]
+ std::vector< std::vector< std::array< int , 3 > > > v_veff;
+
  AbstractBlock * f_YB;  ///< the AbstractBlock of the operators
  AbstractBlock * f_center = nullptr;  ///< the AbstractBlock of the center
 
@@ -1399,6 +1503,23 @@ class PlanningBlock : public Block
 
  /// updates the landmark rows after a change of the data
  void update_landmark_rows( ModParam issueAMod );
+
+ /// computes v_tpair and v_veff, if not done yet
+ void transport_pairs( void );
+
+ /// the right-hand side of the transport row of c in the current state
+ [[nodiscard]] double transport_rhs( const TransportCut & c ) const {
+  return( ( ( v_Init[ c.f_u ] == c.f_b ) &&
+	    std::binary_search( c.f_S.begin() , c.f_S.end() ,
+				v_Init[ c.f_v ] ) ) ? 1 : 0 );
+  }
+
+ /// writes into row the transport row of c
+ void transport_row( FRowConstraint & row , const TransportCut & c ) const;
+
+ /// updates the right-hand sides of the transport rows after a change of
+ /// the initial state
+ void update_transport_rows( ModParam issueAMod );
 
  /// reads the options of the f_extra_Configuration [see set_structure()],
  /// the BlockSolverConfig of kChoose into \p bsc
