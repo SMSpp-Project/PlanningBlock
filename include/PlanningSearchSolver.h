@@ -92,7 +92,10 @@ namespace SMSpp_di_unipi_it
  * and a dual solution is read from the inner Solver only if it is kept; with
  * intPSSHeur 1 and intPSSLastPot 1 each worker also keeps the last dual
  * solution it has read, whose bound enters the maximum in the states it
- * generates (0, the default, for none). The landmark rows of the PlanningBlock
+ * generates (0, the default, for none). The lazy A* takes the maximum as
+ * the heuristic itself, and does not compute the heuristic of the state
+ * when it selects it, only when it is provably so, i.e., with no
+ * str_PSS_BSCfg, the heuristic being 0. The landmark rows of the PlanningBlock
  * [see PlanningBlock::set_landmark_rows()] enter h_P at their least, i.e.,
  * with left-hand side 0, so that h_P stays a bound when they change with the
  * state. The inner Solver must be a CDASolver that writes the potentials of
@@ -178,12 +181,36 @@ namespace SMSpp_di_unipi_it
  * states it has removed less than 20% of their applicable operators. With
  * intPSSStubborn 0 every applicable operator gives a successor.
  *
+ * With intPSSUBSearch 1 or 2 (0, the default, for none) a satisficing
+ * search over the same states, with the same heuristic, gives a plan
+ * before A*: with 1 the greedy best-first search, which selects the state
+ * of least h, with 2 the one of least g + w h, w being dblPSSUBWeight (2
+ * by default), i.e., a weighted A* that does not reopen the states; both
+ * evaluate a state only when they select it, the key of a state until
+ * then being that of its parent, and the states that they select after
+ * dblPSSUBTime seconds (0, the default, for no limit but dblMaxTime) are
+ * dead ends to them alone. If it finds a plan, of cost U, A* (or HDA*)
+ * searches below U: it drops the states of g + h >= U (with real costs,
+ * less a relative slack of U) and the successors of g >= U before their
+ * heuristic is computed, and either returns an optimal plan cheaper than
+ * U or proves that none is, in which case the plan of cost U is optimal,
+ * compute() returns kOK with it and get_lb() = get_ub() = U. A* thus
+ * never expands the states of f = U, and none at all if h is at least U
+ * in the initial state. get_ub_phase_cost() gives U (+infinity if no plan
+ * has been found), get_ub_phase_time(), get_ub_phase_expanded() and
+ * get_ub_phase_evaluations() the seconds, the states expanded and the
+ * evaluations of the heuristic of the satisficing search, which
+ * get_elapsed_iterations() and get_evaluations() include.
+ *
  * With dblMaxTime, after that many seconds every new state is a dead end,
  * the search ends, and compute() returns kStopTime; intMaxIter bounds the
- * number of states stored (in each worker for HDA*), CLOSED being sized
- * for that many at the start, and compute() returns kStopIter when it is
- * reached; get_bytes_nodes(), get_bytes_closed() and get_bytes_open() give
- * the memory of the nodes, of CLOSED and of OPEN at its largest. compute()
+ * number of states stored (in each worker for HDA*, and in the
+ * satisficing search too), CLOSED being sized for that many at the start,
+ * and compute() returns kStopIter when it is reached; in both cases the
+ * plan of the satisficing search, if any, is kept, get_ub() being its
+ * cost. get_bytes_nodes(), get_bytes_closed() and get_bytes_open() give
+ * the memory of the nodes, of CLOSED and of OPEN at its largest, in the
+ * search that took the most. compute()
  * returns kOK with an optimal plan [see get_plan()], get_lb() and get_ub()
  * its cost, and kInfeasible if there is none; get_var_solution() writes the
  * plan into the Variable of the structure of the PlanningBlock, if it has
@@ -209,6 +236,7 @@ class PlanningSearchSolver : public Solver
   intPSSCartInit ,              ///< the initial states of the landmarks
   intPSSDeadEnds ,              ///< whether the dead ends are not generated
   intPSSLastPot ,               ///< whether the last dual solution is kept
+  intPSSUBSearch ,              ///< the satisficing search of the bound
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -223,6 +251,8 @@ class PlanningSearchSolver : public Solver
  /// the double parameters of the PlanningSearchSolver
  enum dbl_par_type_PSS {
   dblPSSCartTime = dblLastAlgPar ,  ///< the seconds of the Cartesian ones
+  dblPSSUBTime ,                    ///< the seconds of intPSSUBSearch
+  dblPSSUBWeight ,                  ///< the weight of intPSSUBSearch 2
   dblLastAlgParPSS                  ///< first new double parameter of
                                     ///< derived classes
   };
@@ -337,6 +367,25 @@ class PlanningSearchSolver : public Solver
   return( f_bopen );
   }
 
+ /// the cost of the plan of the satisficing search of the last compute(),
+ /// +infinity if none [see intPSSUBSearch]
+ [[nodiscard]] OFValue get_ub_phase_cost( void ) const {
+  return( f_ubcost );
+  }
+
+ /// the seconds of the satisficing search of the last compute()
+ [[nodiscard]] double get_ub_phase_time( void ) const { return( f_ubsecs ); }
+
+ /// the states expanded by the satisficing search of the last compute()
+ [[nodiscard]] std::uint64_t get_ub_phase_expanded( void ) const {
+  return( f_ubexpanded );
+  }
+
+ /// the evaluations of h by the satisficing search of the last compute()
+ [[nodiscard]] std::uint64_t get_ub_phase_evaluations( void ) const {
+  return( f_ubevaluated );
+  }
+
 /*---------------------- PROTECTED PART OF THE CLASS -----------------------*/
  protected:
 
@@ -358,7 +407,10 @@ class PlanningSearchSolver : public Solver
  int f_cartinit = 1;                     ///< intPSSCartInit
  int f_deadends = 1;                     ///< intPSSDeadEnds
  int f_lastpot = 0;                      ///< intPSSLastPot
+ int f_ubsearch = 0;                     ///< intPSSUBSearch
  double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit
+ double f_ubtime = 0;                    ///< dblPSSUBTime, 0 = no limit
+ double f_ubweight = 2;                  ///< dblPSSUBWeight
 
  std::vector< Block::Index > v_plan;     ///< the plan found
  OFValue f_lb = -Inf< OFValue >();       ///< the lower bound
@@ -368,6 +420,10 @@ class PlanningSearchSolver : public Solver
  std::size_t f_bnodes = 0;               ///< the bytes of the nodes
  std::size_t f_bclosed = 0;              ///< those of CLOSED
  std::size_t f_bopen = 0;                ///< those of OPEN
+ OFValue f_ubcost = Inf< OFValue >();    ///< the plan of intPSSUBSearch
+ double f_ubsecs = 0;                    ///< its seconds
+ std::uint64_t f_ubexpanded = 0;         ///< its states expanded
+ std::uint64_t f_ubevaluated = 0;        ///< its evaluations of h
 
 /*------------------------ PRIVATE PART OF THE CLASS -----------------------*/
  private:

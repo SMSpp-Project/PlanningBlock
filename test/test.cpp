@@ -1337,11 +1337,12 @@ void test_landmarks( const char * file )
 /// with 3, Cartesian abstractions with 4, both with 5), at most states
 /// Cartesian abstract states (the default if 0), the landmarks from their
 /// facts possibly before them with cartinit 1, from the initial state with
-/// 0, and the dead ends of the abstractions not generated with deadends 1
+/// 0, the dead ends of the abstractions not generated with deadends 1, and
+/// the satisficing search of intPSSUBSearch ubsearch before A*
 
 void test_search( const char * file , double opt , int threads ,
 		  int stubborn , int scp = 0 , int heur = 3 , int states = 0 ,
-		  int cartinit = 1 , int deadends = 1 )
+		  int cartinit = 1 , int deadends = 1 , int ubsearch = 0 )
 {
  const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
                         std::to_string( threads ) + " workers, " +
@@ -1351,6 +1352,7 @@ void test_search( const char * file , double opt , int threads ,
                         std::to_string( states ) + " Cartesian states, " +
                         "intPSSCartInit " + std::to_string( cartinit ) +
                         ", intPSSDeadEnds " + std::to_string( deadends ) +
+                        ", intPSSUBSearch " + std::to_string( ubsearch ) +
                         ": ";
  PlanningBlock p;
  load( p , file );
@@ -1368,12 +1370,18 @@ void test_search( const char * file , double opt , int threads ,
   s->set_par( PlanningSearchSolver::intPSSCartInit , cartinit );
   s->set_par( PlanningSearchSolver::intPSSDeadEnds , deadends );
   }
+ s->set_par( PlanningSearchSolver::intPSSUBSearch , ubsearch );
  double cost;
  check( ( s->compute() == Solver::kOK ) &&
 	( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
 	( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
 	p.is_plan( s->get_plan() , & cost ) &&
 	( std::abs( cost - opt ) < 1e-9 ) , sn + "the optimal plan" );
+ // the plan of the satisficing search, if any, is not cheaper than opt
+ check( ( ubsearch > 0 ) ? ( s->get_ub_phase_cost() > opt - 1e-9 )
+	                 : ( ( s->get_ub_phase_cost() == Inf< double >() ) &&
+			     ( s->get_ub_phase_expanded() == 0 ) ) ,
+	sn + "the satisficing search" );
  p.unregister_Solvers( true );
  }
 
@@ -1447,6 +1455,13 @@ int main( int argc , char ** argv )
 		   1 , deadends );
       test_search( "line.sas" , 3 , threads , stubborn , 1 , heur , 0 , 1 ,
 		   deadends );
+      }
+    for( int ubsearch : { 1 , 2 } )
+     for( int scp : { 0 , 1 } ) {
+      test_search( "gripper.sas" , 7 , threads , stubborn , scp , 3 , 0 , 1 ,
+		   1 , ubsearch );
+      test_search( "line.sas" , 3 , threads , stubborn , scp , 3 , 0 , 1 , 1 ,
+		   ubsearch );
       }
     }
   }

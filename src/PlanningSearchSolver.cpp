@@ -43,6 +43,7 @@
 #include "PBeFS/astar/CostPartitioning.h"
 #include "PBeFS/astar/DeadEndStore.h"
 #include "PBeFS/astar/HDAStar.h"
+#include "PBeFS/astar/PortfolioSearch.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -746,6 +747,8 @@ class TaskHeuristic {
    f_stopped = true;
    return( pbefs::infinite_cost< double >() );
    }
+  if( t.count() > f_slice )
+   return( pbefs::infinite_cost< double >() );
   if( f_heur == 2 )
    return( cheap_heuristic( s ) );
   if( ( f_heur >= 3 ) && ( f_heur <= 5 ) ) {
@@ -764,6 +767,27 @@ class TaskHeuristic {
   return( rounded( f_pots.bound( s , ( w && w->has_last ) ? & w->last
 				                         : nullptr ) ) );
   }
+
+ /// true if cheap_heuristic() is heuristic_or_dead() itself: with no inner
+ /// Solver, both being 0, and before dblMaxTime and the end of the slice
+ [[nodiscard]] bool cheap_exact( void ) const {
+  if( ! f_bscfg.empty() )
+   return( false );
+  const std::chrono::duration< double > t =
+                               std::chrono::steady_clock::now() - f_start;
+  return( ( t.count() <= f_maxtime ) && ( t.count() <= f_slice ) );
+  }
+
+ /// the states evaluated more than seconds after now (0 for no limit) are
+ /// dead ends, until end_slice(), without stopping the solve
+ void start_slice( double seconds ) const {
+  const std::chrono::duration< double > t =
+                               std::chrono::steady_clock::now() - f_start;
+  f_slice = seconds > 0 ? t.count() + seconds : Inf< double >();
+  }
+
+ /// the end of start_slice()
+ void end_slice( void ) const { f_slice = Inf< double >(); }
 
  /// with intPSSHeur 2, the dual solutions of the initial state and of n
  /// states at the end of random walks from it, of a length drawn between 1
@@ -968,6 +992,7 @@ class TaskHeuristic {
  std::unique_ptr< SCPHeuristic > f_scp;
  mutable std::atomic< std::uint64_t > f_evaluated = 0;
  mutable std::atomic< bool > f_stopped = false;
+ mutable double f_slice = Inf< double >();  ///< the end of the slice
  };
 
 /*--------------------------------------------------------------------------*/
@@ -1063,6 +1088,15 @@ class SASDomain : public SASStoredCost< Cost > {
 
  [[nodiscard]] Cost cheap_heuristic( const State & s ) const {
   return( cost( f_heur.cheap_heuristic( values( s ) ) ) );
+  }
+
+ /// the cheap heuristic, exact if it is the heuristic itself [see
+ /// TaskHeuristic::cheap_exact()]
+ [[nodiscard]] pbefs::CheapEstimate< Cost > cheap_estimate( const State & s )
+  const {
+  return( pbefs::CheapEstimate< Cost >{
+	   cost( f_heur.cheap_heuristic( values( s ) ) ) ,
+	   f_heur.cheap_exact() } );
   }
 
  [[nodiscard]] std::uint64_t hash( const State & s ) const {
@@ -1164,15 +1198,27 @@ class SASDomain : public SASStoredCost< Cost > {
 
 /*--------------------------------------------------------------------------*/
 
+/// the satisficing search before A* [see intPSSUBSearch]
+struct UBPhase {
+ int search = 0;                         ///< intPSSUBSearch, 0 for none
+ double time = 0;                        ///< dblPSSUBTime, 0 = no limit
+ double weight = 2;                      ///< dblPSSUBWeight
+ };
+
 /// what a search returns to compute()
 struct Outcome {
  bool solved = false;                    ///< an optimal plan has been found
  bool node_limit = false;                ///< intMaxIter states were stored
- std::vector< TaskState > path;          ///< the states along the plan
+ std::vector< TaskState > path;          ///< the states along the plan,
+                                         ///< optimal if solved
  std::uint64_t expanded = 0;             ///< the states expanded
  std::size_t bytes_nodes = 0;            ///< the bytes of the nodes
  std::size_t bytes_closed = 0;           ///< those of CLOSED
  std::size_t bytes_open = 0;             ///< those of OPEN at its largest
+ double ub_cost = Inf< double >();       ///< the plan of the UBPhase
+ double ub_secs = 0;                     ///< its seconds
+ std::uint64_t ub_expanded = 0;          ///< its states expanded
+ std::uint64_t ub_evaluated = 0;         ///< its evaluations of h
  };
 
 /// A* (HDA* on threads > 1 workers) over the states of task packed in a
@@ -1180,43 +1226,108 @@ struct Outcome {
 /// of the nodes as the OPEN list if Buckets (integer costs only), the heap
 /// otherwise, and CLOSED sized at the start for limit nodes (per worker) if
 /// limit > 0; with deadends, the states that the abstractions of heur prove
-/// dead ends are not generated [see TaskHeuristic::has_dead_ends()]
+/// dead ends are not generated [see TaskHeuristic::has_dead_ends()]; with
+/// ub.search > 0, after the satisficing search of ub and below the cost of
+/// its plan, if any
 template< class State , class Cost , bool Buckets >
 Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 		const StubbornPruning * pruning , unsigned threads ,
-		bool lazy , std::size_t limit , bool deadends )
+		bool lazy , std::size_t limit , bool deadends ,
+		const UBPhase & ub )
 {
  using D = SASDomain< State , Cost >;
+ using SolutionT = pbefs::Solution< State , Cost >;
  static_assert( std::is_integral_v< Cost > || ( ! Buckets ) ,
 		"search: the bucket queue needs integer costs" );
- const auto solve = [ & ]< class W >( const W & w ) {
+ Outcome r;
+ bool proven = false;  // the plan of the UBPhase is proven optimal
+ const auto solve = [ & ]< class W >( const W & w ) -> SolutionT {
   using NodeT = pbefs::search_node_t< W >;
   using Open = std::conditional_t< Buckets ,
 				   pbefs::IndexBucketOpenList< NodeT > ,
 				   pbefs::HeapOpenList< NodeT > >;
   static_assert( pbefs::PruningDomain< W > ,
 		 "search: the searches do not see the stubborn sets" );
-  if( threads > 1 ) {
-   pbefs::HDAOptions o;
-   o.threads = threads;
-   o.lazy_heuristic = lazy;
+  // A* or HDA*, below u (if finite) after the UBPhase
+  const auto optimal = [ & ]( double u ) -> SolutionT {
+   const auto bound = [ & ]( pbefs::SearchOptions & o ) {
+    if( ub.search > 0 ) {
+     o.bound_mode = pbefs::BoundMode::prove;
+     o.upper_bound = u;
+     }
+    };
+   if( threads > 1 ) {
+    pbefs::HDAOptions o;
+    o.threads = threads;
+    o.lazy_heuristic = lazy;
+    o.node_limit = limit;
+    o.expected_nodes = limit;
+    bound( o );
+    const pbefs::StateHashDistribution< W > dist( w );
+    pbefs::HDAStar< W , pbefs::StateHashDistribution< W > ,
+		    ADS::ThreadPool , Open > s( w , dist , o );
+    return( s.solve() );
+    }
+   pbefs::SearchOptions o;
    o.node_limit = limit;
    o.expected_nodes = limit;
-   const pbefs::StateHashDistribution< W > dist( w );
-   pbefs::HDAStar< W , pbefs::StateHashDistribution< W > , ADS::ThreadPool ,
-		   Open > s( w , dist , o );
-   return( s.solve() );
+   o.lazy_heuristic = lazy;
+   o.goal_at_generation = true;
+   bound( o );
+   return( pbefs::AStar< W , Open >( w , o ).solve() );
+   };
+  if( ub.search <= 0 )
+   return( optimal( Inf< double >() ) );
+
+  // the UBPhase, then A* given the cost of its plan
+  pbefs::GreedyOptions go;
+  go.evaluation = pbefs::GreedyEvaluation::lazy;
+  if( ub.search == 2 )
+   go.weight = ub.weight;
+  go.node_limit = limit;
+  auto first = pbefs::greedy_step( w , go , "upper bound" );
+  first.run = [ & , run = std::move( first.run ) ]( double u ) {
+   const auto e0 = heur.evaluated();
+   const auto t0 = std::chrono::steady_clock::now();
+   heur.start_slice( ub.time );
+   auto x = run( u );
+   heur.end_slice();
+   const std::chrono::duration< double > t =
+                                   std::chrono::steady_clock::now() - t0;
+   r.ub_secs = t.count();
+   r.ub_expanded = x.stats.expanded;
+   r.ub_evaluated = heur.evaluated() - e0;
+   if( x.solved() )
+    r.ub_cost = double( x.cost );
+   return( x );
+   };
+  std::vector< pbefs::PortfolioStep< State , Cost > > steps;
+  steps.push_back( std::move( first ) );
+  steps.push_back( { "optimal" , optimal , true } );
+  pbefs::PortfolioSearch< State , Cost > p( std::move( steps ) );
+  auto x = p.solve();
+  // A* proves optimal the plan it returns, and that of the UBPhase if it
+  // finds none cheaper, unless dblMaxTime has made its states dead ends
+  const auto & oc = p.outcomes();
+  const auto st = oc.back().status;
+  proven = ( oc.size() == 2 ) &&
+           ( ( st == pbefs::Status::solved ) ||
+             ( ( st == pbefs::Status::bound_optimal ) && ! heur.stopped() ) );
+  r.node_limit = ( st == pbefs::Status::node_limit );
+  // the memory of the search that took the most, each freeing its own
+  x.stats.bytes_nodes = x.stats.bytes_closed = x.stats.bytes_open = 0;
+  for( const auto & o : oc ) {
+   x.stats.bytes_nodes = std::max( x.stats.bytes_nodes ,
+				   o.stats.bytes_nodes );
+   x.stats.bytes_closed = std::max( x.stats.bytes_closed ,
+				    o.stats.bytes_closed );
+   x.stats.bytes_open = std::max( x.stats.bytes_open , o.stats.bytes_open );
    }
-  pbefs::SearchOptions o;
-  o.node_limit = limit;
-  o.expected_nodes = limit;
-  o.lazy_heuristic = lazy;
-  o.goal_at_generation = true;
-  return( pbefs::AStar< W , Open >( w , o ).solve() );
+  return( x );
   };
 
  const D d( task , heur , pruning );
- pbefs::Solution< State , Cost > sol;
+ SolutionT sol;
  if( deadends && heur.has_dead_ends() ) {
   // one source: 1 for the states that an abstraction proves dead ends
   pbefs::DeadEndStore< State > store;
@@ -1230,15 +1341,19 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
   }
  else
   sol = solve( d );
- Outcome r;
- r.solved = sol.solved();
- r.node_limit = ( sol.status == pbefs::Status::node_limit );
+ if( ub.search > 0 )
+  r.solved = proven && sol.solved();
+ else {
+  r.solved = sol.solved();
+  r.node_limit = ( sol.status == pbefs::Status::node_limit );
+  }
  r.expanded = sol.stats.expanded;
  r.bytes_nodes = sol.stats.bytes_nodes;
  r.bytes_closed = sol.stats.bytes_closed;
  r.bytes_open = sol.stats.bytes_open;
- for( const auto & s : sol.path )
-  r.path.push_back( d.unpack( s ) );
+ if( sol.solved() )
+  for( const auto & s : sol.path )
+   r.path.push_back( d.unpack( s ) );
  return( r );
  }
 
@@ -1248,11 +1363,12 @@ template< class Cost , bool Buckets >
 Outcome search_words( const PlanningSASTask & task ,
 		      const TaskHeuristic & heur ,
 		      const StubbornPruning * pruning , unsigned threads ,
-		      bool lazy , std::size_t limit , bool deadends )
+		      bool lazy , std::size_t limit , bool deadends ,
+		      const UBPhase & ub )
 {
  const auto run = [ & ]< class State >( void ) {
   return( search< State , Cost , Buckets >( task , heur , pruning , threads ,
-					    lazy , limit , deadends ) );
+					    lazy , limit , deadends , ub ) );
   };
  const auto w = task.words();
  if( w <= 1 )
@@ -1310,6 +1426,7 @@ void PlanningSearchSolver::set_par( idx_type par , int value )
   case( intPSSCartInit ): f_cartinit = value; return;
   case( intPSSDeadEnds ): f_deadends = value; return;
   case( intPSSLastPot ):  f_lastpot = value; return;
+  case( intPSSUBSearch ): f_ubsearch = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -1322,11 +1439,12 @@ void PlanningSearchSolver::set_par( idx_type par , double value )
   f_maxtime = value;
   return;
   }
- if( par == dblPSSCartTime ) {
-  f_carttime = value;
-  return;
+ switch( par ) {
+  case( dblPSSCartTime ): f_carttime = value; return;
+  case( dblPSSUBTime ):   f_ubtime = value; return;
+  case( dblPSSUBWeight ): f_ubweight = value; return;
+  default: Solver::set_par( par , value );
   }
- Solver::set_par( par , value );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1370,6 +1488,7 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
   case( intPSSCartInit ): return( f_cartinit );
   case( intPSSDeadEnds ): return( f_deadends );
   case( intPSSLastPot ):  return( f_lastpot );
+  case( intPSSUBSearch ): return( f_ubsearch );
   default: return( Solver::get_int_par( par ) );
   }
  }
@@ -1391,6 +1510,7 @@ int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
   case( intPSSCartInit ): return( 1 );
   case( intPSSDeadEnds ): return( 1 );
   case( intPSSLastPot ):  return( 0 );
+  case( intPSSUBSearch ): return( 0 );
   default: return( Solver::get_dflt_int_par( par ) );
   }
  }
@@ -1424,6 +1544,8 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
   return( intPSSDeadEnds );
  if( name == "intPSSLastPot" )
   return( intPSSLastPot );
+ if( name == "intPSSUBSearch" )
+  return( intPSSUBSearch );
  return( Solver::int_par_str2idx( name ) );
  }
 
@@ -1432,11 +1554,11 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
 const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
  const
 {
- static const std::array< std::string , 12 > names = {
+ static const std::array< std::string , 13 > names = {
   "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" ,
   "intPSSSCPSize" , "intPSSSCPOrders" , "intPSSSCPGreedy" ,
   "intPSSCartStates" , "intPSSCartTrans" , "intPSSCartInit" ,
-  "intPSSDeadEnds" , "intPSSLastPot" };
+  "intPSSDeadEnds" , "intPSSLastPot" , "intPSSUBSearch" };
  if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
   return( names[ idx - intPSSHeur ] );
  return( Solver::int_par_idx2str( idx ) );
@@ -1446,20 +1568,25 @@ const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
 
 double PlanningSearchSolver::get_dbl_par( idx_type par ) const
 {
- if( par == dblMaxTime )
-  return( f_maxtime );
- if( par == dblPSSCartTime )
-  return( f_carttime );
- return( Solver::get_dbl_par( par ) );
+ switch( par ) {
+  case( dblMaxTime ):     return( f_maxtime );
+  case( dblPSSCartTime ): return( f_carttime );
+  case( dblPSSUBTime ):   return( f_ubtime );
+  case( dblPSSUBWeight ): return( f_ubweight );
+  default: return( Solver::get_dbl_par( par ) );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
 
 double PlanningSearchSolver::get_dflt_dbl_par( idx_type par ) const
 {
- if( par == dblPSSCartTime )
-  return( 0 );
- return( Solver::get_dflt_dbl_par( par ) );
+ switch( par ) {
+  case( dblPSSCartTime ): return( 0 );
+  case( dblPSSUBTime ):   return( 0 );
+  case( dblPSSUBWeight ): return( 2 );
+  default: return( Solver::get_dflt_dbl_par( par ) );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1469,6 +1596,10 @@ Solver::idx_type PlanningSearchSolver::dbl_par_str2idx(
 {
  if( name == "dblPSSCartTime" )
   return( dblPSSCartTime );
+ if( name == "dblPSSUBTime" )
+  return( dblPSSUBTime );
+ if( name == "dblPSSUBWeight" )
+  return( dblPSSUBWeight );
  return( Solver::dbl_par_str2idx( name ) );
  }
 
@@ -1477,9 +1608,10 @@ Solver::idx_type PlanningSearchSolver::dbl_par_str2idx(
 const std::string & PlanningSearchSolver::dbl_par_idx2str( idx_type idx )
  const
 {
- static const std::string name = "dblPSSCartTime";
- if( idx == dblPSSCartTime )
-  return( name );
+ static const std::array< std::string , 3 > names = {
+  "dblPSSCartTime" , "dblPSSUBTime" , "dblPSSUBWeight" };
+ if( ( idx >= dblPSSCartTime ) && ( idx < dblLastAlgParPSS ) )
+  return( names[ idx - dblPSSCartTime ] );
  return( Solver::dbl_par_idx2str( idx ) );
  }
 
@@ -1528,6 +1660,9 @@ int PlanningSearchSolver::compute( bool changedvars )
  f_ub = Inf< OFValue >();
  f_expanded = f_evaluated = 0;
  f_bnodes = f_bclosed = f_bopen = 0;
+ f_ubcost = Inf< OFValue >();
+ f_ubsecs = 0;
+ f_ubexpanded = f_ubevaluated = 0;
 
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
@@ -1546,24 +1681,29 @@ int PlanningSearchSolver::compute( bool changedvars )
  const bool lazy = ( f_heur == 1 );
  const auto limit = std::size_t( std::max( f_maxiter , 0 ) );
  const bool dead = ( f_deadends != 0 ) && ( f_heur >= 3 ) && ( f_heur <= 5 );
+ const UBPhase ub{ f_ubsearch , f_ubtime , f_ubweight };
  Outcome sol;
  if( ! ( task.integer_costs() && ( task.max_cost() <= kMaxIntOpCost ) ) )
   sol = search_words< double , false >( task , heur , pr , threads , lazy ,
-					limit , dead );
+					limit , dead , ub );
  else
   if( task.max_cost() <= kMaxBucketOpCost )
    sol = search_words< std::int64_t , true >( task , heur , pr , threads ,
-					      lazy , limit , dead );
+					      lazy , limit , dead , ub );
   else
    sol = search_words< std::int64_t , false >( task , heur , pr , threads ,
-					       lazy , limit , dead );
+					       lazy , limit , dead , ub );
  f_expanded = sol.expanded;
  f_bnodes = sol.bytes_nodes;
  f_bclosed = sol.bytes_closed;
  f_bopen = sol.bytes_open;
  f_evaluated = heur.evaluated();
+ f_ubcost = sol.ub_cost;
+ f_ubsecs = sol.ub_secs;
+ f_ubexpanded = sol.ub_expanded;
+ f_ubevaluated = sol.ub_evaluated;
 
- if( sol.solved ) {
+ if( ! sol.path.empty() ) {
   // the operators along the path: from each state, an applicable operator
   // leading to the next one, the cheapest if there are several
   for( std::size_t i = 0 ; i + 1 < sol.path.size() ; ++i ) {
@@ -1586,8 +1726,11 @@ int PlanningSearchSolver::compute( bool changedvars )
   double cost = 0;
   for( auto o : v_plan )
    cost += f_pb->get_Op( o ).f_cost;
-  f_lb = f_ub = cost;
-  return( kOK );
+  f_ub = cost;
+  if( sol.solved ) {
+   f_lb = cost;
+   return( kOK );
+   }
   }
 
  if( heur.stopped() )

@@ -49,7 +49,10 @@ next as in `PlanningRelaxationSolver`, or the saturated cost partitioning
 over projections of the task and over Cartesian abstractions of its
 landmark and goal subtasks; it stores the states packed in bits, finds the
 applicable operators by a successor generator and prunes the successors by
-strong stubborn sets (`intPSSStubborn`), all held by `PlanningSASTask`.
+strong stubborn sets (`intPSSStubborn`), all held by `PlanningSASTask`;
+with `intPSSUBSearch` a satisficing search first finds a plan, and A*
+then searches only below its cost, proving it optimal or finding a
+cheaper one.
 `PlanningLMCut` computes the LM-cut heuristic and its disjunctive action
 landmarks, which can be rows of the operator-counting linear program of the
 structures with no time index, and `PlanningH2` the h^2 mutexes, by which

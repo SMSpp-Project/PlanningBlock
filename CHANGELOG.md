@@ -324,6 +324,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PlanningBlock::is_landmark_on()`, whether a landmark row has
   left-hand side 1
 
+- `intPSSUBSearch` of `PlanningSearchSolver` (0, none, by default): a
+  satisficing search over the same states and heuristic gives a plan
+  before A*, the greedy best-first search with 1 and the best-first search
+  by g + w h with 2, w being `dblPSSUBWeight` (2 by default), each
+  evaluating a state when it selects it and stopping after `dblPSSUBTime`
+  seconds (0, the default, for no limit but `dblMaxTime`); A* (or HDA*)
+  then searches below the cost U of its plan, dropping the states of
+  g + h >= U, and either returns an optimal plan cheaper than U or proves
+  the plan of cost U optimal, without expanding the states of f = U;
+  `get_ub_phase_cost()`, `get_ub_phase_time()`, `get_ub_phase_expanded()`
+  and `get_ub_phase_evaluations()` give what the satisficing search found
+  and spent, and a `compute()` stopped by `dblMaxTime` or `intMaxIter`
+  keeps its plan
+
+- with `intPSSHeur` 1 and no `str_PSS_BSCfg`, the lazy A* of
+  `PlanningSearchSolver` takes the bound of the dual solutions as the
+  heuristic itself, which it then does not compute again at the selection
+
 ### Changed
 
 - `PlanningBlock::chg_init()` changes the deficits of each factor once,
@@ -369,7 +387,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes instead of 40 with a state of one word); a value that does not fit
   throws `std::overflow_error`
 
-- PBeFS at the commit `7104add` (`PB_PBEFS_COMMIT`)
+- PBeFS at the commit `c8128f0` (`PB_PBEFS_COMMIT`)
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
