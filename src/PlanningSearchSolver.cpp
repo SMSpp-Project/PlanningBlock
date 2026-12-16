@@ -1338,9 +1338,12 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 				   pbefs::HeapOpenList< NodeT > >;
   static_assert( pbefs::PruningDomain< W > ,
 		 "search: the searches do not see the stubborn sets" );
-  // A* or HDA*, below u (if finite) after the UBPhase
-  const auto optimal = [ & ]( double u ) -> SolutionT {
+  // A* or HDA*, below u (if finite) after the UBPhase, within t seconds
+  // (0: no limit) and until stop is set, if given
+  const auto optimal = [ & ]( double u , double t ,
+			      const std::atomic< bool > * stop ) -> SolutionT {
    const auto bound = [ & ]( pbefs::SearchOptions & o ) {
+    o.time_limit = t;
     if( ub.search > 0 ) {
      o.bound_mode = pbefs::BoundMode::prove;
      o.upper_bound = u;
@@ -1356,6 +1359,7 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
     const pbefs::StateHashDistribution< W > dist( w );
     pbefs::HDAStar< W , pbefs::StateHashDistribution< W > ,
 		    ADS::ThreadPool , Open > s( w , dist , o );
+    s.set_stop( stop );
     return( s.solve() );
     }
    pbefs::SearchOptions o;
@@ -1364,10 +1368,12 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
    o.lazy_heuristic = lazy;
    o.goal_at_generation = true;
    bound( o );
-   return( pbefs::AStar< W , Open >( w , o ).solve() );
+   pbefs::AStar< W , Open > s( w , o );
+   s.set_stop( stop );
+   return( s.solve() );
    };
   if( ub.search <= 0 )
-   return( optimal( Inf< double >() ) );
+   return( optimal( Inf< double >() , 0 , nullptr ) );
 
   // the UBPhase, then A* given the cost of its plan
   pbefs::GreedyOptions go;
@@ -1376,15 +1382,16 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
    go.weight = ub.weight;
   go.node_limit = limit;
   auto first = pbefs::greedy_step( w , go , "upper bound" );
-  first.run = [ & , run = std::move( first.run ) ]( double u ) {
+  first.run = [ & , run = std::move( first.run ) ]( double u , double t ,
+				const std::atomic< bool > * stop ) {
    const auto e0 = heur.evaluated();
    const auto t0 = std::chrono::steady_clock::now();
    heur.start_slice( ub.time );
-   auto x = run( u );
+   auto x = run( u , t , stop );
    heur.end_slice();
-   const std::chrono::duration< double > t =
+   const std::chrono::duration< double > dt =
                                    std::chrono::steady_clock::now() - t0;
-   r.ub_secs = t.count();
+   r.ub_secs = dt.count();
    r.ub_expanded = x.stats.expanded;
    r.ub_evaluated = heur.evaluated() - e0;
    if( x.solved() )
