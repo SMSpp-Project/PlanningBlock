@@ -45,6 +45,7 @@ namespace SMSpp_di_unipi_it
 /** A FastDownwardSolver writes the task of its PlanningBlock, as it is when
  * compute() is called, in the output.sas format [see
  * PlanningBlock::write_sas()], runs on it the driver of Fast Downward
+ * (Helmert, JAIR 2006)
  *
  *     <strFDPython> <strFDDriver> --plan-file <dir>/sas_plan
  *                   --overall-time-limit <dblMaxTime>s <strFDOptions>
@@ -61,7 +62,8 @@ namespace SMSpp_di_unipi_it
  * back the plan that the planner writes (sas_plan), whose operators are
  * named o<o> by the index o of the PlanningBlock. The driver can be that
  * of any planner built on Fast Downward (e.g., Scorpion), and the search
- * any of its configurations: A* with LM-cut, astar(lmcut()), by default.
+ * any of its configurations: A* with LM-cut (Helmert and Domshlak, ICAPS
+ * 2009), astar(lmcut()), by default.
  * Nothing is linked to the planner, which only has to be installed.
  *
  * The status comes from the messages that the search writes in its log,
@@ -71,9 +73,9 @@ namespace SMSpp_di_unipi_it
  * proven that there is no plan; kStopTime if it has run out of time;
  * kError otherwise (memory, a wrong configuration, the driver
  * not found). The costs written are those of the operators times
- * dblFDScale, which must give integers, and the values returned are divided
- * by it. get_var_solution() writes the plan into the Variable of the
- * structure of the PlanningBlock, if there is one [see
+ * dblFDScale (1 by default), which must give integers, and the values
+ * returned are divided by it. get_var_solution() writes the plan into the
+ * Variable of the structure of the PlanningBlock, if there is one [see
  * PlanningBlock::set_plan_solution()], and get_plan() returns it. With
  * intLogVerb > 0 the command and the output of the driver go to the log. */
 

@@ -51,8 +51,10 @@ namespace SMSpp_di_unipi_it
  * available operators applicable to it lead to [see
  * PlanningBlock::applicable() and PlanningBlock::apply_op()], at their
  * costs, and a goal a state that agrees with the goal of the task. The
- * search is A* with intMaxThread 1 (the default), HDA* on intMaxThread
- * workers with intMaxThread > 1, and on as many as there are cores with 0.
+ * search is A* (Hart, Nilsson and Raphael, IEEE Trans. SSC 1968) with
+ * intMaxThread 1 (the default), HDA* (Kishimoto, Fukunaga and Botea, ICAPS
+ * 2009) on intMaxThread workers with intMaxThread > 1, and on as many as
+ * there are cores with 0.
  *
  * The heuristic of a state s is the lower bound, rounded up if the costs of
  * the operators are integer, of the inner Solver of a copy of the
@@ -73,23 +75,26 @@ namespace SMSpp_di_unipi_it
  * uniform-cost one.
  *
  * The initial state enters the relaxation only by the deficits of the nodes of
- * the states [see PlanningBlock::get_state_node()], so that a dual solution P
- * of the relaxation in a state s, of value v_P, is feasible in any other state
- * s' and gives the bound
- *
- *     h_P( s' ) = v_P + \sum_i ( \pi_i( s ) - \pi_i( s' ) )
- *
- * where \pi_i( s ) is the potential of the node of s in the i-th MCFBlock [see
- * MCFBlock::get_pi()], i.e., minus the dual of its flow conservation row,
- * whose right-hand side is the deficit of the node [see RowConstraint for the
- * sign of the duals]: this is a potential heuristic, computed by a look-up per
- * MCFBlock, and the maximum of h_P over the dual solutions kept is a bound as
- * well. intPSSHeur chooses how the heuristic is computed: 0 (the default) by
- * the inner Solver in every state; 1 by the inner Solver in the states the
- * search selects, ordering the others by the maximum of h_P until then (a
- * lazy A*), each solve adding its dual solution; 2 by the maximum of
- * h_P alone, the dual solutions being those of the initial state and of
- * intPSSSample states (16 by default) at the end of random walks from it. At
+ * the states [see PlanningBlock::get_state_node()], so that a dual solution
+ * \f$ P \f$ of the relaxation in a state \f$ s \f$, of value \f$ v_P \f$, is
+ * feasible in any other state \f$ s' \f$ and gives the bound
+ * \f[
+ *   h_P( s' ) = v_P + \sum_i \bigl( \pi_i( s ) - \pi_i( s' ) \bigr)
+ * \f]
+ * where \f$ \pi_i( s ) \f$ is the potential of the node of \f$ s \f$ in the
+ * \f$ i \f$-th MCFBlock [see MCFBlock::get_pi()], i.e., minus the dual of
+ * its flow conservation row, whose right-hand side is the deficit of the
+ * node [see RowConstraint for the sign of the duals]: this is a potential
+ * heuristic (Pommerening, Helmert, Röger and Seipp, AAAI 2015), computed by
+ * a look-up per MCFBlock, and the maximum of \f$ h_P \f$ over the dual
+ * solutions kept is a bound as well. intPSSHeur chooses how the heuristic
+ * is computed: 0 (the default) by the inner Solver in every state; 1 by
+ * the inner Solver in the states the search selects, ordering the others
+ * by the maximum of \f$ h_P \f$ until then (a lazy A*, after Tolpin, Beja,
+ * Shimony, Felner and Karpas, IJCAI 2013), each solve adding its dual
+ * solution; 2 by the maximum of \f$ h_P \f$ alone, the dual solutions
+ * being those of the initial state and of intPSSSample states (16 by
+ * default) at the end of random walks from it. At
  * most intPSSMaxPot dual solutions are kept (32 by default), the first ones,
  * and a dual solution is read from the inner Solver only if it is kept; with
  * intPSSHeur 1 and intPSSLastPot 1 each worker also keeps the last dual

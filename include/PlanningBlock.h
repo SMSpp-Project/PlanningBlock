@@ -651,13 +651,14 @@ class PlanningBlock : public Block
 /*--------------------------------------------------------------------------*/
  /// asks for the copy of the state, as a stage of SDDiP
  /** With \p sc, a PlanningBlock with the future cost [see
-  * set_future_cost()] has the form of a stage of SDDiP: its only sub-Block
-  * is a PlanningBlock of the same task and structure, with the future cost,
-  * whose initial state is no longer the data but the flow on an arc from a
-  * source to the node of each value of each variable at step 0 [see
-  * get_source_var()], and this PlanningBlock holds the rows that copy the
-  * state into these flows, z_{v,d} = 0, one per value of each variable but
-  * the last, in the order of get_end_state_var(), whose sides the
+  * set_future_cost()] has the form of a stage of SDDiP (Zou, Ahmed and
+  * Sun, Math. Program. 2019): its only sub-Block is a PlanningBlock of the
+  * same task and structure, with the future cost, whose initial state is
+  * no longer the data but the flow on an arc from a source to the node of
+  * each value of each variable at step 0 [see get_source_var()], and this
+  * PlanningBlock holds the rows that copy the state into these flows,
+  * \f$ z_{v,d} = 0 \f$, one per value of each variable but the last, in
+  * the order of get_end_state_var(), whose sides the
   * BendersBFunction of the stage writes [see get_state_row()]; that of the
   * last value is implied, the flows out of the source and the components
   * of the state of a variable summing to 1, and with it the multipliers of
