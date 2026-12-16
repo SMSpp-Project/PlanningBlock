@@ -957,10 +957,12 @@ class TaskHeuristic {
   return( rounded( lb ) );
   }
 
- /// the status of the inner Solver of w, which throws if it is an error
+ /// the status of the inner Solver of w, which throws if it is an error;
+ /// kLowPrecision is not, since its lower bound is still a bound
  static int solve( Worker & w ) {
   const int st = w.solver->compute();
-  if( ( st == Solver::kInfeasible ) || ( st == Solver::kUnbounded ) )
+  if( ( st == Solver::kInfeasible ) || ( st == Solver::kUnbounded ) ||
+      ( st == Solver::kLowPrecision ) )
    return( st );
   if( ( st < Solver::kOK ) || ( st >= Solver::kError ) )
    throw( std::logic_error( "PlanningSearchSolver: the inner Solver has "

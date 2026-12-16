@@ -64,7 +64,9 @@ namespace SMSpp_di_unipi_it
  * variables, which goes from a state to the next by the change of the
  * initial state, i.e., it reoptimizes. Each worker of the search has a copy
  * and an inner Solver of its own, and the PlanningBlock itself is never
- * changed. A state whose inner Solver finds no plan is a dead end; the
+ * changed. A state whose inner Solver finds no plan is a dead end, and
+ * one where it returns kLowPrecision (e.g., a bundle method that does not
+ * reach its accuracy) takes its lower bound, which is still a bound; the
  * heuristic is computed only for the states the search keeps, where the
  * search can tell them (a deferred heuristic). With no
  * str_PSS_BSCfg (the default) the heuristic is 0, and the search is a

@@ -411,6 +411,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PlanningSearchSolver` takes the lower bound of an inner Solver that
+  returns `kLowPrecision` (e.g., the bundle method of the Lagrangian dual
+  in a state where it does not reach its accuracy), which is still a
+  bound, instead of throwing
+
 - the table of the states of `PlanningRelaxationSolver` (`intPRSTransp`)
   is emptied after a change of the goal, of the costs or of the operators
   available, since the costs of the prefixes it holds are no longer
