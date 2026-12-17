@@ -360,6 +360,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `PlanningSearchSolver`: the length of a random walk, from which the
+  orders with `intPSSSCPOrders` and the dual solutions with `intPSSHeur` 2
+  are sampled, is drawn from the binomial distribution of
+  mean the bound of the initial state over the mean cost of the operators
+  (Haslum, Botea, Helmert, Bonet and Koenig, AAAI 2007), instead of
+  uniformly between 1 and twice that, and a walk that reaches a state with
+  no successor goes on from the initial state
+
 - `PlanningBlock::chg_init()` changes the deficits of each factor once,
   for all the variables changed, from incidence lists of the variables to
   the factors built with the structure (instead of a copy of the initial
@@ -403,7 +411,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes instead of 40 with a state of one word); a value that does not fit
   throws `std::overflow_error`
 
-- PBeFS at the commit `c8128f0` (`PB_PBEFS_COMMIT`)
+- PBeFS at the commit `10a6897` (`PB_PBEFS_COMMIT`)
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see

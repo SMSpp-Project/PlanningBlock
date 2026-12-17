@@ -94,7 +94,10 @@ namespace SMSpp_di_unipi_it
  * Shimony, Felner and Karpas, IJCAI 2013), each solve adding its dual
  * solution; 2 by the maximum of \f$ h_P \f$ alone, the dual solutions
  * being those of the initial state and of intPSSSample states (16 by
- * default) at the end of random walks from it. At
+ * default) at the end of random walks from it, of a length drawn from the
+ * binomial distribution of mean \f$ \lceil h_0 / \bar c \rceil \f$ (Haslum,
+ * Botea, Helmert, Bonet and Koenig, AAAI 2007), \f$ h_0 \f$ being the bound
+ * of the initial state and \f$ \bar c \f$ the mean cost of the operators. At
  * most intPSSMaxPot dual solutions are kept (32 by default), the first ones,
  * and a dual solution is read from the inner Solver only if it is kept; with
  * intPSSHeur 1 and intPSSLastPot 1 each worker also keeps the last dual
@@ -126,8 +129,10 @@ namespace SMSpp_di_unipi_it
  * the sums of their goal distances under the saturated costs, a state being
  * a dead end if one of them is infinite. The first order is that of the
  * initial state; each of the other intPSSSCPOrders - 1 (0 by default) is that
- * of a state at the end of a random walk from the initial state, and is kept
- * only if it raises the heuristic of one of 1000 states sampled the same way.
+ * of a state at the end of a random walk from the initial state (drawn as
+ * with intPSSHeur 2, \f$ h_0 \f$ being the heuristic of the first order),
+ * and is kept only if it raises the heuristic of one of 1000 states sampled
+ * the same way.
  * With intPSSSCPGreedy 1 (the default) the order of a state is the greedy one
  * by the score h / stolen of Seipp, Keller and Helmert, with 0 a random one.
  * The costs are those of the operators if they are integer; real ones are

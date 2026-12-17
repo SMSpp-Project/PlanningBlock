@@ -26,7 +26,6 @@
 #include <memory>
 #include <mutex>
 #include <random>
-#include <set>
 #include <shared_mutex>
 #include <span>
 #include <string_view>
@@ -346,118 +345,6 @@ constexpr std::uint64_t kMaxSCPTotal = std::uint64_t( 1 ) << 24;
 /// the states sampled to choose the orders of the cost partitioning
 constexpr std::size_t kSCPSamples = 1000;
 
-/// the interesting patterns of at most k variables of the task of d
-/// (Pommerening, Röger and Helmert, IJCAI 2013), of at most kMaxSCPStates
-/// abstract states each and kMaxSCPTotal in all: the goal variables, and
-/// each pattern plus a variable that the causal graph links to it, if the
-/// causal graph restricted to the result is weakly connected and each of
-/// its variables reaches a goal variable of it by precondition arcs
-std::vector< std::vector< std::uint32_t > > interesting_patterns(
-				       const SASFactoredView & d , int k )
-{
- const std::size_t nv = d.num_variables();
- // the causal graph: the precondition arcs u -> v into each v, and the
- // variables linked to each by an arc of any kind
- std::vector< std::vector< std::uint32_t > > pred( nv ) , adj( nv );
- std::vector< std::uint32_t > pre , eff;
- for( std::uint32_t o = 0 ; o < d.num_operators() ; ++o ) {
-  pre.clear();
-  eff.clear();
-  d.for_each_precondition( o , [ & ]( std::uint32_t v , std::uint32_t ) {
-   pre.push_back( v );
-   } );
-  d.for_each_effect( o , [ & ]( std::uint32_t v , std::uint32_t ) {
-   eff.push_back( v );
-   } );
-  for( auto v : eff ) {
-   for( auto u : pre )
-    if( u != v ) {
-     pred[ v ].push_back( u );
-     adj[ v ].push_back( u );
-     adj[ u ].push_back( v );
-     }
-   for( auto w : eff )
-    if( w != v )
-     adj[ v ].push_back( w );
-   }
-  }
- for( auto * g : { & pred , & adj } )
-  for( auto & l : *g ) {
-   std::sort( l.begin() , l.end() );
-   l.erase( std::unique( l.begin() , l.end() ) , l.end() );
-   }
- std::vector< char > goal( nv , 0 );
- d.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t ) {
-  goal[ v ] = 1;
-  } );
-
- const auto in = []( const std::vector< std::uint32_t > & p ,
-		     std::uint32_t v ) {
-  return( std::binary_search( p.begin() , p.end() , v ) );
-  };
- const auto interesting = [ & ]( const std::vector< std::uint32_t > & p ) {
-  std::vector< std::uint32_t > seen = { p[ 0 ] };
-  for( std::size_t i = 0 ; i < seen.size() ; ++i )
-   for( auto u : adj[ seen[ i ] ] )
-    if( in( p , u ) && ( std::find( seen.begin() , seen.end() , u ) ==
-			 seen.end() ) )
-     seen.push_back( u );
-  if( seen.size() < p.size() )
-   return( false );
-  seen.clear();
-  for( auto v : p )
-   if( goal[ v ] )
-    seen.push_back( v );
-  for( std::size_t i = 0 ; i < seen.size() ; ++i )
-   for( auto u : pred[ seen[ i ] ] )
-    if( in( p , u ) && ( std::find( seen.begin() , seen.end() , u ) ==
-			 seen.end() ) )
-     seen.push_back( u );
-  return( seen.size() == p.size() );
-  };
- const auto states = [ & ]( const std::vector< std::uint32_t > & p ) {
-  std::uint64_t n = 1;
-  for( auto v : p ) {
-   n *= d.range( v );
-   if( n > kMaxSCPStates )
-    break;
-   }
-  return( n );
-  };
-
- std::vector< std::vector< std::uint32_t > > all , level;
- std::set< std::vector< std::uint32_t > > known;
- std::uint64_t total = 0;
- const auto add = [ & ]( std::vector< std::uint32_t > && p ,
-			 std::vector< std::vector< std::uint32_t > > & to ) {
-  const auto n = states( p );
-  if( ( n > kMaxSCPStates ) || ( total + n > kMaxSCPTotal ) ||
-      ( ! known.insert( p ).second ) || ( ! interesting( p ) ) )
-   return;
-  total += n;
-  to.push_back( std::move( p ) );
-  };
- for( std::uint32_t v = 0 ; v < nv ; ++v )
-  if( goal[ v ] )
-   add( { v } , level );
- for( int size = 1 ; ( size <= k ) && ( ! level.empty() ) ; ++size ) {
-  all.insert( all.end() , level.begin() , level.end() );
-  if( size == k )
-   break;
-  std::vector< std::vector< std::uint32_t > > next;
-  for( const auto & p : level )
-   for( auto u : p )
-    for( auto v : adj[ u ] )
-     if( ! in( p , v ) ) {
-      auto q = p;
-      q.insert( std::upper_bound( q.begin() , q.end() , v ) , v );
-      add( std::move( q ) , next );
-      }
-  level = std::move( next );
-  }
- return( all );
- }
-
 /// the subtasks of the Cartesian abstractions of the landmark subtasks of
 /// task (Seipp and Helmert, JAIR 2018): the goal of one fact each, the fact
 /// landmarks of task not true in its initial state and the facts of its
@@ -529,11 +416,11 @@ class SCPHeuristic {
  /// (none if size is 0) and, if cartesian, of the Cartesian abstractions
  /// of the landmark and goal subtasks within the limits, from the facts
  /// possibly before the landmark if pbinit [see subtasks()]; none added
- /// once stop() is true
- template< class Stop >
+ /// once left(), the seconds left, is not > 0
+ template< class Left >
  SCPHeuristic( const PlanningSASTask & task , int size , bool cartesian ,
 	       bool pbinit , const pbefs::CartesianLimits & limits ,
-	       int orders , bool greedy , Stop && stop ) {
+	       int orders , bool greedy , Left && left ) {
   // the integer costs as they are, the real ones in units of 2^-k
   unsigned k = 0;
   const double maxc = task.max_cost();
@@ -570,8 +457,12 @@ class SCPHeuristic {
    proj.push_back( std::move( a ) );
    return( true );
    };
+  pbefs::PatternOptions pat;
+  pat.max_size = std::size_t( std::max( size , 0 ) );
+  pat.max_states = kMaxSCPStates;
+  pat.max_total = kMaxSCPTotal;
   if( size > 0 )
-   for( auto & p : interesting_patterns( d , size ) )
+   for( auto & p : pbefs::interesting_patterns( d , pat ) )
     if( keep( pbefs::projection( d , p , po ) ) )
      pats.push_back( std::move( p ) );
   const std::size_t np = proj.size();
@@ -605,20 +496,47 @@ class SCPHeuristic {
 		r[ np + j ] = v_cart[ j ]( s );
 	       } , task.integer_costs() );
 
-  // the tables of the order of a state (none if a distance does not fit)
-  std::mt19937_64 gen( 0 );
-  std::vector< std::uint64_t > at( proj.size() );
-  const auto tables_of = [ & ]( const TaskState & s ) {
-   std::vector< std::uint32_t > order;
-   if( greedy ) {
-    f_store->abstract_states( s , std::span< std::uint64_t >( at ) );
-    order = pbefs::greedy_order(
-		    std::span< const std::vector< std::int64_t > >( h ) ,
-		    std::span< const std::vector< std::int64_t > >( scf ) ,
-		    std::span< const std::uint64_t >( at ) );
+  // the state at the end of a random walk from s0 of mean length
+  // walk_length( h0 , mean cost ) [see pbefs::random_walk_state()]
+  double mean = 0;
+  for( std::uint32_t o = 0 ; o < task.num_operators() ; ++o )
+   mean += task.operator_cost( o );
+  if( task.num_operators() > 0 )
+   mean /= double( task.num_operators() );
+  std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
+  std::vector< Word > wt( w.size() );
+  std::vector< std::uint32_t > ops;
+  const auto successors = [ & ]( const TaskState & s , auto && f ) {
+   task.pack( s , w.data() );
+   task.applicable( w.data() , ops );
+   TaskState t;
+   for( auto o : ops ) {
+    std::copy( w.begin() , w.end() , wt.begin() );
+    task.apply( o , wt.data() );
+    task.unpack( wt.data() , t );
+    f( t , task.operator_cost( o ) );
     }
-   else
-    order = pbefs::random_order( proj.size() , gen() );
+   };
+  const auto sample = [ & ]( std::mt19937_64 & gen , double h0 ) {
+   return( pbefs::random_walk_state( s0 , successors ,
+				     pbefs::walk_length( h0 , mean ) , gen ) );
+   };
+
+  if( greedy ) {
+   pbefs::DiverseOrdersOptions opt;
+   opt.samples = kSCPSamples;
+   opt.max_candidates = std::size_t( std::max( orders - 1 , 0 ) );
+   opt.max_time = std::isfinite( left() ) ? std::max( left() , 1e-9 ) : 0;
+   opt.scale = scale;
+   pbefs::diversify( *f_store , std::span< const Projection >( proj ) , c ,
+		     s0 , sample , opt );
+   return;
+   }
+
+  // random orders: the tables of one (none if a distance does not fit)
+  std::mt19937_64 gen( 1 );
+  const auto tables_of = [ & ]( void ) {
+   const auto order = pbefs::random_order( proj.size() , gen() );
    try {
     return( pbefs::saturated_partition(
 		     std::span< const Projection >( proj ) ,
@@ -628,8 +546,7 @@ class SCPHeuristic {
     return( std::vector< std::vector< std::int32_t > >() );
     }
    };
-
-  auto first = tables_of( s0 );
+  auto first = tables_of();
   if( first.empty() )
    return;
   f_store->add_order( std::move( first ) , scale );
@@ -637,41 +554,14 @@ class SCPHeuristic {
   if( ( orders <= 1 ) || ( ! std::isfinite( h0 ) ) )
    return;
 
-  // the states at the end of random walks from the initial state, of a
-  // length drawn between 1 and twice its heuristic over the mean cost
-  double mean = 0;
-  for( std::uint32_t o = 0 ; o < task.num_operators() ; ++o )
-   mean += task.operator_cost( o );
-  if( task.num_operators() > 0 )
-   mean /= double( task.num_operators() );
-  const int len = std::max( 1 , int( std::ceil( 2 * h0 / std::max( mean ,
-								 1e-9 ) ) ) );
-  std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
-  std::vector< std::uint32_t > ops;
-  const auto walk = [ & ]( void ) {
-   const int l = std::uniform_int_distribution< int >( 1 , len )( gen );
-   task.initial_state( w.data() );
-   for( int t = 0 ; t < l ; ++t ) {
-    task.applicable( w.data() , ops );
-    if( ops.empty() )
-     task.initial_state( w.data() );
-    else
-     task.apply( ops[ std::uniform_int_distribution< std::size_t >(
-			     0 , ops.size() - 1 )( gen ) ] , w.data() );
-    }
-   TaskState x;
-   task.unpack( w.data() , x );
-   return( x );
-   };
-
   // an order is kept only if it raises the value of some sample
   std::vector< TaskState > samples( kSCPSamples );
   for( auto & x : samples )
-   x = walk();
+   x = sample( gen , h0 );
   pbefs::DiverseOrders< TaskState > diverse(
 		     *f_store , std::span< const TaskState >( samples ) );
-  for( int i = 1 ; ( i < orders ) && ( ! stop() ) ; ++i ) {
-   auto t = tables_of( walk() );
+  for( int i = 1 ; ( i < orders ) && ( left() > 0 ) ; ++i ) {
+   auto t = tables_of();
    if( ! t.empty() )
     diverse.add_if_improves( std::move( t ) , scale );
    }
@@ -834,8 +724,8 @@ class TaskHeuristic {
  void end_slice( void ) const { f_slice = Inf< double >(); }
 
  /// with intPSSHeur 2, the dual solutions of the initial state and of n
- /// states at the end of random walks from it, of a length drawn between 1
- /// and twice the bound of the initial state over the mean cost
+ /// states at the end of random walks from it, of mean length the bound of
+ /// the initial state over the mean cost [see pbefs::random_walk_state()]
  void sample( int n ) const {
   if( f_bscfg.empty() )
    return;
@@ -847,25 +737,19 @@ class TaskHeuristic {
   for( Index o = 0 ; o < f_pb->get_NOps() ; ++o )
    mean += f_pb->get_Op( o ).f_cost;
   mean = f_pb->get_NOps() ? mean / f_pb->get_NOps() : 1;
-  const int len = std::max( 1 , int( std::ceil( 2 * h0 / std::max( mean ,
-								 1e-9 ) ) ) );
-  std::mt19937 gen( 0 );
-  std::vector< Index > ops;
-  for( int k = 0 ; k < n ; ++k ) {
-   TaskState s = s0;
-   const int l = std::uniform_int_distribution< int >( 1 , len )( gen );
-   for( int t = 0 ; t < l ; ++t ) {
-    ops.clear();
-    for( Index o = 0 ; o < f_pb->get_NOps() ; ++o )
-     if( f_pb->applicable( o , s ) )
-      ops.push_back( o );
-    if( ops.empty() )
-     break;
-    f_pb->apply_op( ops[ std::uniform_int_distribution< std::size_t >(
-			  0 , ops.size() - 1 )( gen ) ] , s );
-    }
-   ( void ) relaxation( s , true );
-   }
+  const auto successors = [ & ]( const TaskState & s , auto && f ) {
+   for( Index o = 0 ; o < f_pb->get_NOps() ; ++o )
+    if( f_pb->applicable( o , s ) ) {
+     TaskState t = s;
+     f_pb->apply_op( o , t );
+     f( t , f_pb->get_Op( o ).f_cost );
+     }
+   };
+  std::mt19937_64 gen( 1 );
+  for( int k = 0 ; k < n ; ++k )
+   ( void ) relaxation( pbefs::random_walk_state(
+			 s0 , successors , pbefs::walk_length( h0 , mean ) ,
+			 gen ) , true );
   }
 
  /// with intPSSHeur 3 to 5, the saturated cost partitionings over the
@@ -895,7 +779,7 @@ class TaskHeuristic {
   f_scp = std::make_unique< SCPHeuristic >( task , size , cartesian ,
 					    pbinit , limits , orders , greedy ,
 					    [ & ]() {
-   return( elapsed() > f_maxtime );
+   return( f_maxtime - elapsed() );
    } );
   }
 
