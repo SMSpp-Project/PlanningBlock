@@ -411,7 +411,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes instead of 40 with a state of one word); a value that does not fit
   throws `std::overflow_error`
 
-- PBeFS at the commit `10a6897` (`PB_PBEFS_COMMIT`)
+- PBeFS at the commit `233d76b` (`PB_PBEFS_COMMIT`)
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
