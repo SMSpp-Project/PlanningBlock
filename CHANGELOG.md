@@ -411,6 +411,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the library is compiled with `/bigobj` where the compiler takes it,
+  since with MSVC its objects have more sections than the default allows
+
 - `PlanningSearchSolver` takes the lower bound of an inner Solver that
   returns `kLowPrecision` (e.g., the bundle method of the Lagrangian dual
   in a state where it does not reach its accuracy), which is still a
