@@ -411,7 +411,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes instead of 40 with a state of one word); a value that does not fit
   throws `std::overflow_error`
 
-- PBeFS at the commit `233d76b` (`PB_PBEFS_COMMIT`)
+- PBeFS at the commit `5fa1d02` (`PB_PBEFS_COMMIT`), whose PA*SE breaks
+  the ties of f by the order of creation of the nodes, so that with one
+  worker its search no longer depends on their addresses
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
