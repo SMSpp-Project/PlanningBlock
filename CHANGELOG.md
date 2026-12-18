@@ -360,6 +360,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- with `intLogVerb` > 0 `FastDownwardSolver` also writes in the log the
+  return code of the driver, whose outcome is still read from the messages
+  of the search
+
 - `PlanningSearchSolver`: the length of a random walk, from which the
   orders with `intPSSSCPOrders` and the dual solutions with `intPSSHeur` 2
   are sampled, is drawn from the binomial distribution of
