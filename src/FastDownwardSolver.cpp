@@ -313,11 +313,13 @@ int FastDownwardSolver::compute( bool changedvars )
    cmd << " " << path_arg( dir / "output.sas" ) << " --search "
        << quoted( f_search ) << " > " << path_arg( log ) << " 2>&1";
 
-   std::system( cmd.str().c_str() );
+   // the outcome is read from the log, the return code only reported
+   const int rc = std::system( cmd.str().c_str() );
 
    if( f_log && ( f_logverb > 0 ) ) {
     std::ifstream lg( log );
-    *f_log << cmd.str() << std::endl << lg.rdbuf() << std::endl;
+    *f_log << cmd.str() << std::endl << "return code " << rc << std::endl
+	   << lg.rdbuf() << std::endl;
     }
    };
 

@@ -77,7 +77,8 @@ namespace SMSpp_di_unipi_it
  * returned are divided by it. get_var_solution() writes the plan into the
  * Variable of the structure of the PlanningBlock, if there is one [see
  * PlanningBlock::set_plan_solution()], and get_plan() returns it. With
- * intLogVerb > 0 the command and the output of the driver go to the log. */
+ * intLogVerb > 0 the command, its return code and the output of the driver
+ * go to the log. */
 
 class FastDownwardSolver : public Solver
 {
