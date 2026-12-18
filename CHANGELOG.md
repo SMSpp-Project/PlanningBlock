@@ -360,6 +360,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_fast_downward.sh` and `.ps1` build the latest release of
+  Fast Downward, the highest tag `release-<version>` of its repository, in
+  place of `release-26.6.0`, which stays as the fallback when the tags
+  cannot be read (`--version` and `-Version` still choose another one); the
+  `.ps1` takes the compiler of Visual Studio 2022 or later (or of its Build
+  Tools) only
+
 - `PlanningBlock::chg_init()` changes the deficits of each factor once,
   for all the variables changed, from incidence lists of the variables to
   the factors built with the structure (instead of a copy of the initial

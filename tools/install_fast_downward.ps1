@@ -2,8 +2,9 @@
 #    Install the planner of FastDownwardSolver, on Windows                    #
 #                                                                             #
 #    The counterpart of install_fast_downward.sh: Fast Downward, built from   #
-#    its release by its own build.py with the compiler of Visual Studio, in   #
-#    the prefix (C:\fast-downward by default). It is idempotent:              #
+#    its latest release (-Version for another one) by its own build.py with   #
+#    the compiler of Visual Studio, in the prefix (C:\fast-downward by        #
+#    default). It is idempotent:                                              #
 #                                                                             #
 #        .\install_fast_downward.ps1 [-Prefix <dir>] [-Version <release>]     #
 #                                    [-EnvFile <file>]                        #
@@ -22,7 +23,7 @@
 # --------------------------------------------------------------------------- #
 param(
     [string]$Prefix = "C:\fast-downward",
-    [string]$Version = "release-26.6.0",
+    [string]$Version = "",
     [int]$Jobs = 0,
     [string]$EnvFile = "",
     [string]$Backend = ""
@@ -104,20 +105,47 @@ function Write-Env
 }
 # ----- END smspp installer helpers ----------------------------------------- #
 
+# the latest release, the highest tag release-<version>, as the task in
+# SAS+ and the search astar(lmcut()) that FastDownwardSolver gives have not
+# changed in years; the one built, or release-26.6.0, if the tags cannot be
+# read
+$url = "https://github.com/aibasel/downward.git"
+if (-not $Version) {
+    $tags = git ls-remote --tags --refs $url 'release-*' 2>$null
+    $Version = $tags | ForEach-Object { ($_ -split 'refs/tags/')[-1] } |
+        Where-Object { $_ -match '^release-[0-9]+(\.[0-9]+)+$' } |
+        Sort-Object { [version]($_ -replace '^release-', '') } -Descending |
+        Select-Object -First 1
+}
+if (-not $Version) {
+    $marker = Join-Path $Prefix ".smspp-version"
+    $Version = if (Test-Path $marker) {
+        (Get-Content $marker -Raw).Trim()
+    } else {
+        "release-26.6.0"
+    }
+}
+
 if (Test-VersionDiffers -Root $Prefix -Version $Version) {
     Write-Host "Building Fast Downward $Version in $Prefix..."
     Set-Aside -Root $Prefix
     try {
-        git clone --quiet --branch $Version https://github.com/aibasel/downward.git $Prefix
+        git clone --quiet --branch $Version $url $Prefix
         if ($LASTEXITCODE -ne 0) { throw "the clone of Fast Downward failed" }
         # build.py builds with NMake, which needs the environment of the
-        # compiler of Visual Studio: entered here, if cl is not there yet
+        # compiler of Visual Studio (2022 or later, Visual Studio or its
+        # Build Tools): entered here, if cl is not there yet
         if (-not (Get-Command cl -ErrorAction SilentlyContinue)) {
-            $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-            $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} `
+                "Microsoft Visual Studio\Installer\vswhere.exe"
+            $vs = & $vswhere -latest -products * -version "[17.0," `
+                -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+                -property installationPath
             if (-not $vs) { throw "no Visual Studio with the C++ tools" }
-            Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
-            Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
+            Import-Module (Join-Path $vs `
+                "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+            Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation `
+                -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
         }
         Push-Location $Prefix
         python build.py release
@@ -134,4 +162,5 @@ if (Test-VersionDiffers -Root $Prefix -Version $Version) {
 }
 Write-Env FASTDOWNWARD_ROOT $Prefix
 Write-Env BINDIR $Prefix
-Write-Host "For FastDownwardSolver: strFDPython python, strFDDriver $Prefix\fast-downward.py"
+Write-Host ("For FastDownwardSolver: strFDPython python, strFDDriver " +
+    "$Prefix\fast-downward.py")

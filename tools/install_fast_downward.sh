@@ -4,10 +4,10 @@
 #                                                                             #
 #    FastDownwardSolver runs the driver of Fast Downward on the task of a     #
 #    PlanningBlock [see include/FastDownwardSolver.h]. This script builds     #
-#    Fast Downward from its release, and with --with-scorpion also Scorpion   #
-#    (a planner built on it, from a fixed commit), under a prefix and with no #
-#    root; it is idempotent, building again only a planner whose version has  #
-#    changed:                                                                 #
+#    Fast Downward from its latest release (--version for another one), and   #
+#    with --with-scorpion also Scorpion (a planner built on it, from a fixed  #
+#    commit), under a prefix and with no root; it is idempotent, building     #
+#    again only a planner whose version has changed:                          #
 #                                                                             #
 #        ./install_fast_downward.sh [--prefix=<dir>] [--version=<release>]    #
 #                                   [--with-scorpion] [--jobs=<n>]            #
@@ -160,9 +160,22 @@ for arg in "${rest[@]+"${rest[@]}"}"; do
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
-version=${version:-release-26.6.0}
 scorpion_commit=1fe247a09e2b
 prefix=${prefix:-$HOME/.local/fast-downward}
+# the latest release, the highest tag release-<version>, as the task in
+# SAS+ and the search astar(lmcut()) that FastDownwardSolver gives have not
+# changed in years; the one built, or release-26.6.0, if the tags cannot be
+# read
+if [ -z "$version" ]; then
+  version=$(git ls-remote --tags --refs --sort=-v:refname \
+              https://github.com/aibasel/downward.git 'release-*' \
+            | sed -n 's|^.*refs/tags/||p' \
+            | grep -E '^release-[0-9]+(\.[0-9]+)+$' | head -1 || true)
+  if [ -z "$version" ] && [ -f "${prefix}/downward/.smspp-version" ]; then
+    version=$(cat "${prefix}/downward/.smspp-version")
+  fi
+  version=${version:-release-26.6.0}
+fi
 
 # Build the repository $1 at the reference $2 in the directory $3, unless it
 # is there at that reference already
