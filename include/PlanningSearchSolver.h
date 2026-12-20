@@ -109,7 +109,9 @@ namespace SMSpp_di_unipi_it
  * [see PlanningBlock::set_landmark_rows()] enter h_P at their least, i.e.,
  * with left-hand side 0, so that h_P stays a bound when they change with the
  * state. The inner Solver must be a CDASolver that writes the potentials of
- * the nodes [see CDASolver::get_dual_solution()], and a dual solution whose
+ * the nodes [see CDASolver::get_dual_solution()]; in a state where it has
+ * no dual solution [see CDASolver::has_dual_solution()] none is kept, and
+ * the value of the relaxation is used alone. A dual solution whose
  * bound is greater than the value of the relaxation in a state where it has
  * been computed is an error (the dual solution and the bound of the inner
  * Solver do not agree), so that h_P is never used when it is not a bound.

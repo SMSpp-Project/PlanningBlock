@@ -94,6 +94,14 @@ set_target_properties(${modName} PROPERTIES
 # that forces the module in [see SMSppModule.cmake of SMS++].
 smspp_keep_module(${modName})
 
+# The objects of the module have more sections than a compiler allows by
+# default where it has an option for more (e.g., /bigobj of MSVC)
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(/bigobj PlanningBlock_BIGOBJ)
+if (PlanningBlock_BIGOBJ)
+    target_compile_options(${modName} PRIVATE /bigobj)
+endif ()
+
 # When adding source files with target_sources(), PRIVATE means that the files
 # should only be added to this library, whereas PUBLIC means they should be
 # added to this library and to any target that links to it.

@@ -831,12 +831,16 @@ class TaskHeuristic {
     throw( std::invalid_argument( "PlanningSearchSolver: the inner Solver "
 				  "gives no dual solution, it is not a "
 				  "CDASolver" ) );
-   cda->get_dual_solution();
+   // with no dual solution (e.g., a relaxation solved as a MIP) there is
+   // no potential to keep, the bound lb being valid all the same
    w.has_last = false;
-   f_pots.read( *w.pb , s , lb , w.last );
-   w.has_last = f_lastpot;
-   if( arch )
-    f_pots.add( w.last );
+   if( cda->has_dual_solution() ) {
+    cda->get_dual_solution();
+    f_pots.read( *w.pb , s , lb , w.last );
+    w.has_last = f_lastpot;
+    if( arch )
+     f_pots.add( w.last );
+    }
    }
   return( rounded( lb ) );
   }
