@@ -35,7 +35,7 @@ set -Eeuo pipefail
 # ----- BEGIN smspp installer helpers --------------------------------------- #
 # The same in every tools/install_*.sh of the modules of SMS++, as the CI of  #
 # the umbrella checks: the version marker, the set-aside of an installation   #
-# replaced, and the clone that follows a repository.                          #
+# replaced, and the clone at a pinned reference.                              #
 # --------------------------------------------------------------------------- #
 
 # the installation that an error puts back [see set_aside], and the one that
@@ -98,12 +98,11 @@ mark_version() {
   SMSPP_NEW=""
 }
 
-# Clone the repository $1 into $2, or bring the clone up to date, and say
-# whether there is something new to build (0) or not (1): with a pattern $3
-# (an extended regular expression) the clone goes to the latest tag that
-# matches it, otherwise it follows its branch
-git_latest() {
-  local url=$1 dir=$2 pattern=${3:-} fresh=0 before after tag
+# Clone the repository $1 into $2, or bring the clone to the reference $3 (a
+# tag or a commit, the pin of the installer, which --version overrides),
+# and say whether there is something new to build (0) or not (1)
+git_at() {
+  local url=$1 dir=$2 ref=$3 fresh=0 before after
   read_only "$dir" && return 1
   if [ ! -d "$dir/.git" ]; then
     SMSPP_NEW=$dir
@@ -111,13 +110,11 @@ git_latest() {
     fresh=1
   fi
   before=$(git -C "$dir" rev-parse HEAD)
-  if [ -n "$pattern" ]; then
+  if ! git -C "$dir" rev-parse -q --verify "${ref}^{commit}" > /dev/null
+  then
     git -C "$dir" fetch -q --tags --force origin
-    tag=$(git -C "$dir" tag --sort=-v:refname | grep -E "$pattern" | head -1)
-    [ -n "$tag" ] && git -C "$dir" checkout -q "$tag"
-  elif [ "$fresh" -eq 0 ]; then
-    git -C "$dir" pull -q --ff-only
   fi
+  git -C "$dir" checkout -q --detach "${ref}^{commit}"
   git -C "$dir" submodule update -q --init --recursive
   after=$(git -C "$dir" rev-parse HEAD)
   SMSPP_NEW=""
