@@ -35,7 +35,7 @@ set -Eeuo pipefail
 # ----- BEGIN smspp installer helpers --------------------------------------- #
 # The same in every tools/install_*.sh of the modules of SMS++, as the CI of  #
 # the umbrella checks: the version marker, the set-aside of an installation   #
-# replaced, and the clone at a pinned reference.                              #
+# replaced, and the clone at a reference.                                     #
 # --------------------------------------------------------------------------- #
 
 # the installation that an error puts back [see set_aside], and the one that
@@ -99,7 +99,7 @@ mark_version() {
 }
 
 # Clone the repository $1 into $2, or bring the clone to the reference $3 (a
-# tag or a commit, the pin of the installer, which --version overrides),
+# tag or a commit, the version of deps.tsv or the one of --version),
 # and say whether there is something new to build (0) or not (1)
 git_at() {
   local url=$1 dir=$2 ref=$3 fresh=0 before after
@@ -150,6 +150,172 @@ env_out() {
 }
 # ----- END smspp installer helpers ----------------------------------------- #
 
+# ----- BEGIN smspp deps helpers -------------------------------------------- #
+# The same in INSTALL.sh and in every tools/install_*.sh of the modules of    #
+# SMS++, as the CI of the umbrella checks: the version and the file of a      #
+# dependency, read from deps.tsv of the umbrella [see its head].              #
+# --------------------------------------------------------------------------- #
+
+# deps.tsv: $SMSPP_DEPS, the one of the checkout that this script is in, or
+# the one of the develop of the umbrella, downloaded
+if [ -z "${SMSPP_DEPS:-}" ] || [ ! -f "${SMSPP_DEPS:-}" ]; then
+  SMSPP_DEPS=""
+  smspp_here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2> /dev/null && pwd)
+  for smspp_f in "${smspp_here}/deps.tsv" "${smspp_here}/../../deps.tsv"; do
+    if [ -f "$smspp_f" ]; then
+      SMSPP_DEPS="$(cd "$(dirname "$smspp_f")" && pwd)/deps.tsv"
+      break
+    fi
+  done
+  if [ -z "$SMSPP_DEPS" ]; then
+    SMSPP_DEPS=$(mktemp)
+    curl -fsL -o "$SMSPP_DEPS" \
+         https://gitlab.com/smspp/smspp-project/-/raw/develop/deps.tsv ||
+      { rm -f "$SMSPP_DEPS"; SMSPP_DEPS=""; }
+  fi
+  export SMSPP_DEPS
+fi
+
+# The field $2 (name, kind, source, tag, cap, fallback, linux, macos or
+# windows) of the record $1 of deps.tsv, nothing if it is "-"
+dep_field() {
+  local n
+  case "$2" in
+    name) n=1 ;; kind) n=2 ;; source) n=3 ;; tag) n=4 ;; cap) n=5 ;;
+    fallback) n=6 ;; linux) n=7 ;; macos) n=8 ;; windows) n=9 ;;
+    *) return 1 ;;
+  esac
+  [ -n "${SMSPP_DEPS:-}" ] || return 0
+  awk -v d="$1" -v n="$n" '
+    sub( /\\$/ , "" ) { line = line $0 " " ; next }
+    { $0 = line $0 ; line = "" }
+    $1 == d { if( $n != "-" ) print $n ; exit }' "$SMSPP_DEPS"
+}
+
+# The system: linux, macos or windows
+dep_os() {
+  case "$(uname -s)" in
+    Darwin) echo macos ;;
+    MINGW* | MSYS* | CYGWIN*) echo windows ;;
+    *) echo linux ;;
+  esac
+}
+
+# The template $2 of the record $1 for the version $3, with the other
+# {<key>} given as key=value by the arguments after it [see deps.tsv]
+dep_expand() {
+  local d=$1 s=$2 v=${3:-} re cap tag kv key
+  shift 2
+  [ $# -gt 0 ] && shift
+  re=$(dep_field "$d" tag)
+  cap=$(dep_field "$d" cap)
+  tag=$v
+  if [ -n "$re" ] && [ -n "$v" ]; then
+    tag=${re#^}
+    tag=${tag%\$}
+    tag="${tag%%(*}${v}${tag#*)}"
+    tag=${tag//\\/}
+  fi
+  s=${s//\{v\}/$v}
+  s=${s//\{tag\}/$tag}
+  s=${s//\{cap\}/$cap}
+  s=${s//\{vnodot\}/${v//./}}
+  for kv in "$@"; do
+    s=${s//\{${kv%%=*}\}/${kv#*=}}
+  done
+  re='\{([a-z0-9-]+)\}'
+  while [[ $s =~ $re ]]; do
+    key=${BASH_REMATCH[1]}
+    s=${s//\{$key\}/$(dep_field "$key" source)}
+  done
+  echo "$s"
+}
+
+# The repository or the address of the record $1
+dep_source() {
+  dep_expand "$1" "$(dep_field "$1" source)" ""
+}
+
+# The address of the file of the record $1 at the version $2 for this
+# system, with the {<key>} given as key=value by the arguments after it
+dep_url() {
+  local d=$1 v=$2 t
+  shift 2
+  t=$(dep_field "$d" "$(dep_os)")
+  [ -n "$t" ] || return 0
+  dep_expand "$d" "$t" "$v" "$@"
+}
+
+# Whether the address $1 answers
+dep_answers() {
+  curl -fsIL --max-time 60 -o /dev/null "$1" 2> /dev/null
+}
+
+# The version of the record $1 to install: the latest [see deps.tsv], or
+# its fallback if the latest cannot be read or has no file for this system;
+# the arguments after $1 are the {<key>} of its file, as key=value, and
+# $DEP_CAP, if set, is the cap in place of that of the record
+dep_version() {
+  local d=$1 kind src re cap fb v="" t n
+  shift
+  kind=$(dep_field "$d" kind)
+  src=$(dep_source "$d")
+  re=$(dep_field "$d" tag)
+  cap=${DEP_CAP:-$(dep_field "$d" cap)}
+  fb=$(dep_field "$d" fallback)
+  case "$kind" in
+    release)
+      t=$(curl -fsSIL --max-time 60 -o /dev/null -w '%{url_effective}' \
+               "https://github.com/${src}/releases/latest" 2> /dev/null ||
+          true)
+      t=${t##*/tag/}
+      if [[ $t =~ $re ]]; then
+        v=${BASH_REMATCH[1]:-$t}
+      fi
+      ;;
+    tag)
+      for t in $(git ls-remote --tags --refs --sort=-v:refname "$src" \
+                   2> /dev/null | sed 's|^.*refs/tags/||' |
+                   grep -E "$re" || true); do
+        [[ $t =~ $re ]] || continue
+        t=${BASH_REMATCH[1]:-$t}
+        if [ -z "$cap" ] || [ "${t#"$cap".}" != "$t" ]; then
+          v=$t
+          break
+        fi
+      done
+      ;;
+    probe)
+      v=$fb
+      n=0
+      if [ "${fb%.*}" = "$cap" ]; then
+        n=${fb##*.}
+      fi
+      while dep_answers "$(dep_url "$d" "${cap}.$((n + 1))" "$@")"; do
+        n=$((n + 1))
+        v="${cap}.${n}"
+      done
+      ;;
+    text)
+      t=$(curl -fsSL --max-time 60 "$src" 2> /dev/null | tr -d '[:space:]' ||
+          true)
+      if [ "${t%.*}" = "$cap" ]; then
+        v=$t
+      fi
+      ;;
+    commit) v=$fb ;;
+  esac
+  # a version whose file for this system is not there is not taken
+  if [ -n "$v" ] && [ "$v" != "$fb" ] && [ "$kind" != probe ]; then
+    t=$(dep_url "$d" "$v" "$@")
+    if [ -n "$t" ] && ! dep_answers "$t"; then
+      v=""
+    fi
+  fi
+  echo "${v:-$fb}"
+}
+# ----- END smspp deps helpers ---------------------------------------------- #
+
 scorpion=0
 for arg in "${rest[@]+"${rest[@]}"}"; do
   case "$arg" in
@@ -157,8 +323,8 @@ for arg in "${rest[@]+"${rest[@]}"}"; do
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
-version=${version:-release-26.6.0}
-scorpion_commit=1fe247a09e2b
+version=${version:-$(dep_version fast-downward)}
+scorpion_commit=$(dep_version scorpion)
 prefix=${prefix:-$HOME/.local/fast-downward}
 
 # Build the repository $1 at the reference $2 in the directory $3, unless it
