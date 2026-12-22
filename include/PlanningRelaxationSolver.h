@@ -187,6 +187,10 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
 
 /*-------------------- MANAGING THE PARAMETERS OF THE Solver ---------------*/
 
+ using Solver::set_par;  // restore the hidden overloaded methods
+ using Solver::get_int_par;
+ using Solver::get_str_par;
+
  void set_par( idx_type par , int value ) override;
 
  void set_par( idx_type par , std::string && value ) override;

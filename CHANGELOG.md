@@ -428,6 +428,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PlanningSearchSolver`, `PlanningRelaxationSolver` and
+  `FastDownwardSolver` keep in view all the `set_par()` and `get_*_par()` of
+  their base, by index and by name, which those they redefine hid when the
+  class is the static type of the call (e.g., `set_par( "intMaxIter" , 5 )`
+  did not compile)
+
 - the library is compiled with `/bigobj` where the compiler takes it,
   since with MSVC its objects have more sections than the default allows
 - `PlanningSearchSolver` keeps no dual solution in a state where its
