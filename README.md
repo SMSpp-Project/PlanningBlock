@@ -41,7 +41,8 @@ such as Scorpion) as an external program on the task as it is, written by
 `write_sas()`, and reads back its plan; the planner is a dependency of run
 time only, which `tools/install_fast_downward.sh` builds under a prefix
 (and `tools/install_fast_downward.ps1` on Windows), called by the
-installation scripts of the umbrella. `PlanningSearchSolver` finds an
+installation scripts of the umbrella with `--toolchain`, a record of
+`toolchains.tsv` of the umbrella, whose compiler builds the planner. `PlanningSearchSolver` finds an
 optimal plan by A* over the states of the task (HDA* on several workers),
 with, as the heuristic of a state, the bound of an inner Solver of a copy
 of the `PlanningBlock` from that state, reoptimized from one state to the
