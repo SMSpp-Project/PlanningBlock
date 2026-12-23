@@ -45,14 +45,15 @@ installation scripts of the umbrella. `PlanningSearchSolver` finds an
 optimal plan by A* over the states of the task (HDA* on several workers),
 with, as the heuristic of a state, the bound of an inner Solver of a copy
 of the `PlanningBlock` from that state, reoptimized from one state to the
-next as in `PlanningRelaxationSolver`, or the saturated cost partitioning
-over projections of the task and over Cartesian abstractions of its
-landmark and goal subtasks; it stores the states packed in bits, finds the
-applicable operators by a successor generator and prunes the successors by
-strong stubborn sets (`intPSSStubborn`), all held by `PlanningSASTask`;
-with `intPSSUBSearch` a satisficing search first finds a plan, and A*
-then searches only below its cost, proving it optimal or finding a
-cheaper one.
+next as in `PlanningRelaxationSolver`, or the bounds of its dual solutions
+(reweighted into tables by `intPSSDualTables`), or the saturated cost
+partitioning over projections of the task and over Cartesian abstractions
+of its landmark and goal subtasks; it stores the states packed in bits,
+finds the applicable operators by a successor generator and prunes the
+successors by strong stubborn sets (`intPSSStubborn`), all held by
+`PlanningSASTask`; with `intPSSUBSearch` a satisficing search first finds
+a plan, and A* then searches only below its cost, proving it optimal or
+finding a cheaper one.
 `PlanningLMCut` computes the LM-cut heuristic and its disjunctive action
 landmarks, which can be rows of the operator-counting linear program of the
 structures with no time index, as can the transport rows that

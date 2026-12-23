@@ -815,6 +815,45 @@ class PlanningBlock : public Block
  [[nodiscard]] Index get_state_node( Index i , const std::vector< Index > & s )
   const { return( node_of( i , s ) ); }
 
+ /// the distances to the sink of factor i under the reduced costs
+ /** For kStatic and kGroups, writes into \p d, of size get_state_nodes( i ),
+  * the distance of each state node \f$ n \f$ of the i-th MCFBlock to its
+  * sink \f$ \tau_i \f$ under the reduced costs of the dual solution written
+  * in the PlanningBlock [see MCFBlock::get_pi() and
+  * RowConstraint::get_dual()], i.e., for the arc \f$ a = ( p , q ) \f$ of
+  * the label \f$ \ell \f$ [see get_labels()], of cost \f$ C_a \f$,
+  * \f[
+  *   d_a = C_a + \pi_i( p ) - \pi_i( q ) + \kappa_\ell \; ,
+  * \f]
+  * \f$ \kappa_\ell \f$ being the dual of the linking row of \f$ \ell \f$
+  * in factor i (0 for the arcs into the sink). The length of an open arc of
+  * positive capacity is \f$ \max\{ d_a , 0 \} \f$, the closed ones and those
+  * of capacity 0 are left out, and the distances \f$ \bar{d}_i \f$ are
+  * found by Dijkstra from the sink on the reversed graph. An arc of
+  * infinite capacity has \f$ d_a \geq -\delta \f$ in a dual solution of
+  * tolerance \f$ \delta \f$: with \f$ \delta_i \f$ the largest such
+  * violation in factor i and \f$ N_i \f$ the nodes of its MCFBlock,
+  * \f$ d( n ) = \max\{ 0 , \bar{d}_i( n ) - |N_i| \delta_i \} \f$, and
+  * \f$ d( n ) = +\infty \f$ if the sink is not reached from \f$ n \f$.
+  *
+  * With the duals \f$ w_a = \min\{ d_a , 0 \} \f$ of the capacities, the
+  * potentials \f$ \pi_i - \bar{d}_i \f$ are dual feasible as well (by the
+  * triangle inequality of the distances), with the same value at the sink,
+  * so that the bound of the dual solution in a state \f$ s \f$ [see the
+  * comments of PlanningSearchSolver] rises from \f$ h_P( s ) \f$ to
+  * \f[
+  *   h_T( s ) = h_P( s ) + \sum_i \bar{d}_i( n_i( s ) ) \; ,
+  * \f]
+  * \f$ n_i( s ) \f$ being get_state_node( i , s ), with \f$ h_P( s ) \leq
+  * h_T( s ) \leq h_{LP}( s ) \f$, the value of the continuous relaxation in
+  * \f$ s \f$; an infinite distance proves the relaxation infeasible in
+  * \f$ s \f$. Throws std::logic_error for the other structures, if the
+  * abstract constraints have not been generated, and if an arc of infinite
+  * capacity has \f$ d_a < -10^{-6} \max\{ 1 , |C_a| + |\pi_i( p )| +
+  * |\pi_i( q )| + |\kappa_\ell| \} \f$. */
+
+ void get_dual_distances( Index i , std::vector< double > & d ) const;
+
  /// whether kTimeExpanded has the future cost [see set_future_cost()]
  [[nodiscard]] bool has_future_cost( void ) const { return( f_future ); }
 

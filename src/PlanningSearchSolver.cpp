@@ -160,11 +160,12 @@ class Potentials {
   }
 
  /// writes into p the dual solution of the relaxation of pb, of value v,
- /// whose initial state is s; the landmark rows, whose left-hand side
- /// depends on the state, enter c_P at their least, 0, and the transport
- /// rows, whose right-hand side does, at their greatest, 1
+ /// whose initial state is s, reweighted into its tables if tables [see
+ /// reweight()]; the landmark rows, whose left-hand side depends on the
+ /// state, enter c_P at their least, 0, and the transport rows, whose
+ /// right-hand side does, at their greatest, 1
  void read( const PlanningBlock & pb , const TaskState & s , double v ,
-	    Pot & p ) const {
+	    Pot & p , bool tables = false ) const {
   std::call_once( f_once , [ & ]( void ) {
    f_map = & pb;  // the nodes of the states are the same in every copy
    v_off.assign( pb.get_number_flows() + 1 , 0 );
@@ -197,6 +198,26 @@ class Potentials {
    const double u = r.get_rhs();
    if( u < 1 )
     p.c -= std::abs( r.get_dual() ) * ( 1 - u );
+   }
+  if( tables )
+   reweight( pb , p );
+  }
+
+ /// the potentials of p, read from pb, less the distances of their nodes
+ /// to the sinks [see PlanningBlock::get_dual_distances()], c_P being the
+ /// same: h_P becomes h_T, and a node from which no sink is reached gets
+ /// -infinity, i.e., h = +infinity, a dead end; p is left as it is with
+ /// the structures other than kStatic and kGroups
+ void reweight( const PlanningBlock & pb , Pot & p ) const {
+  if( ( pb.get_structure_type() != PlanningBlock::kStatic ) &&
+      ( pb.get_structure_type() != PlanningBlock::kGroups ) )
+   return;
+  thread_local std::vector< double > d;
+  for( Index i = 0 ; i + 1 < v_off.size() ; ++i ) {
+   pb.get_dual_distances( i , d );
+   for( Index n = v_off[ i ] ; n < v_off[ i + 1 ] ; ++n )
+    p.pi[ n ] = d[ n - v_off[ i ] ] < Inf< double >() ?
+                p.pi[ n ] - d[ n - v_off[ i ] ] : - Inf< double >();
    }
   }
 
@@ -634,11 +655,11 @@ class TaskHeuristic {
 
  TaskHeuristic( PlanningBlock * pb , const std::string & bscfg ,
 		double maxtime , int heur , int maxpot , bool lastpot ,
-		bool integer , int tstate )
+		bool integer , int tstate , int tables )
   : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) , f_heur( heur ) ,
     f_pots( maxpot ) , f_start( std::chrono::steady_clock::now() ) ,
     f_integer( integer ) , f_lastpot( lastpot && ( heur == 1 ) ) ,
-    f_tstate( std::max( tstate , 0 ) ) {
+    f_tstate( std::max( tstate , 0 ) ) , f_tables( tables ) {
   // the rows of a state go into the copy of its worker alone, so that the
   // dual solutions of two workers are of different relaxations
   f_pots.set_check( f_tstate == 0 );
@@ -832,14 +853,20 @@ class TaskHeuristic {
 				  "gives no dual solution, it is not a "
 				  "CDASolver" ) );
    // with no dual solution (e.g., a relaxation solved as a MIP) there is
-   // no potential to keep, the bound lb being valid all the same
+   // no potential to keep, the bound lb being valid all the same; with
+   // intPSSDualTables, the dual solutions kept (bit 0) and the last one
+   // (bit 1) are reweighted into their tables
    w.has_last = false;
    if( cda->has_dual_solution() ) {
     cda->get_dual_solution();
-    f_pots.read( *w.pb , s , lb , w.last );
+    const bool tarch = f_tables & 1;
+    const bool tlast = f_tables & 2;
+    f_pots.read( *w.pb , s , lb , w.last , arch ? tarch : tlast );
     w.has_last = f_lastpot;
     if( arch )
      f_pots.add( w.last );
+    if( arch && f_lastpot && tlast && ( ! tarch ) )
+     f_pots.reweight( *w.pb , w.last );
     }
    }
   return( rounded( lb ) );
@@ -968,6 +995,7 @@ class TaskHeuristic {
  mutable std::atomic< std::uint64_t > f_evaluated = 0;
  mutable std::atomic< bool > f_stopped = false;
  int f_tstate;                                         ///< intPSSTState
+ int f_tables;                                         ///< intPSSDualTables
  std::vector< PlanningBlock::TransportCut > v_tpool;  ///< transport_root()
  mutable std::atomic< std::uint64_t > f_trows = 0;     ///< intPSSTState
  mutable double f_slice = Inf< double >();  ///< the end of the slice
@@ -1414,6 +1442,7 @@ void PlanningSearchSolver::set_par( idx_type par , int value )
   case( intPSSUBSearch ): f_ubsearch = value; return;
   case( intPSSTRounds ):  f_troots = value; return;
   case( intPSSTState ):   f_tstate = value; return;
+  case( intPSSDualTables ): f_dualtables = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -1478,6 +1507,7 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
   case( intPSSUBSearch ): return( f_ubsearch );
   case( intPSSTRounds ):  return( f_troots );
   case( intPSSTState ):   return( f_tstate );
+  case( intPSSDualTables ): return( f_dualtables );
   default: return( Solver::get_int_par( par ) );
   }
  }
@@ -1502,6 +1532,7 @@ int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
   case( intPSSUBSearch ): return( 0 );
   case( intPSSTRounds ):  return( 0 );
   case( intPSSTState ):   return( 0 );
+  case( intPSSDualTables ): return( 0 );
   default: return( Solver::get_dflt_int_par( par ) );
   }
  }
@@ -1541,6 +1572,8 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
   return( intPSSTRounds );
  if( name == "intPSSTState" )
   return( intPSSTState );
+ if( name == "intPSSDualTables" )
+  return( intPSSDualTables );
  return( Solver::int_par_str2idx( name ) );
  }
 
@@ -1549,12 +1582,12 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
 const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
  const
 {
- static const std::array< std::string , 15 > names = {
+ static const std::array< std::string , 16 > names = {
   "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" ,
   "intPSSSCPSize" , "intPSSSCPOrders" , "intPSSSCPGreedy" ,
   "intPSSCartStates" , "intPSSCartTrans" , "intPSSCartInit" ,
   "intPSSDeadEnds" , "intPSSLastPot" , "intPSSUBSearch" , "intPSSTRounds" ,
-  "intPSSTState" };
+  "intPSSTState" , "intPSSDualTables" };
  if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
   return( names[ idx - intPSSHeur ] );
  return( Solver::int_par_idx2str( idx ) );
@@ -1665,7 +1698,8 @@ int PlanningSearchSolver::compute( bool changedvars )
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
  const PlanningSASTask task( *f_pb );
  TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
-		     f_lastpot != 0 , task.integer_costs() , f_tstate );
+		     f_lastpot != 0 , task.integer_costs() , f_tstate ,
+		     f_dualtables );
  if( f_troots > 0 )
   heur.transport_root( f_troots );
  if( f_heur == 2 )

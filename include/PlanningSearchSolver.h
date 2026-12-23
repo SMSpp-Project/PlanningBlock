@@ -116,6 +116,27 @@ namespace SMSpp_di_unipi_it
  * been computed is an error (the dual solution and the bound of the inner
  * Solver do not agree), so that h_P is never used when it is not a bound.
  *
+ * With intPSSDualTables, a bit mask (0, the default, for none), the
+ * potentials of a dual solution are replaced by \f$ \pi_i - \bar{d}_i \f$,
+ * \f$ \bar{d}_i \f$ being the distances to the sink of the i-th MCFBlock
+ * under the reduced costs of the same dual solution [see
+ * PlanningBlock::get_dual_distances()], with kStatic and kGroups (the
+ * other structures keeping \f$ h_P \f$), so that the bound becomes
+ * \f[
+ *   h_T( s ) = h_P( s ) + \sum_i \bar{d}_i( n_i( s ) ) \; , \qquad
+ *   h_P( s ) \leq h_T( s ) \leq h_{LP}( s ) \; ,
+ * \f]
+ * at the same cost of a look-up per MCFBlock, a state from whose node some
+ * \f$ \bar{d}_i \f$ is infinite being a dead end: bit 0 does it for the
+ * dual solutions kept, bit 1 for the last one of intPSSLastPot, at one
+ * Dijkstra per MCFBlock each time a dual solution is read. The check of the
+ * dual solutions kept against each other's values then applies to
+ * \f$ h_T \f$. \f$ h_T \f$ is consistent if the duals of the bounds of the
+ * operator counts are 0 and every other row \f$ k \f$ of the operators has
+ * \f$ a_{ko} y_k \geq 0 \f$ for every operator \f$ o \f$, \f$ y_k \f$ being
+ * its dual (as the landmark rows have, not necessarily the transport rows),
+ * and it need not be otherwise.
+ *
  * intPSSHeur 3 computes the heuristic without the inner Solver (str_PSS_BSCfg
  * is not used), as the saturated cost partitioning of Seipp, Keller and
  * Helmert (JAIR 2020) over the projections of the task, on the factored
@@ -267,6 +288,7 @@ class PlanningSearchSolver : public Solver
   intPSSUBSearch ,              ///< the satisficing search of the bound
   intPSSTRounds ,               ///< the rounds of transport rows at s_0
   intPSSTState ,                ///< those in every state
+  intPSSDualTables ,            ///< the tables of the dual solutions
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -460,6 +482,7 @@ class PlanningSearchSolver : public Solver
  int f_ubsearch = 0;                     ///< intPSSUBSearch
  int f_troots = 0;                       ///< intPSSTRounds
  int f_tstate = 0;                       ///< intPSSTState
+ int f_dualtables = 0;                   ///< intPSSDualTables
  std::size_t f_trowsroot = 0;            ///< get_transport_rows_root()
  std::uint64_t f_trowsstate = 0;         ///< get_transport_rows_state()
  double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit

@@ -32,9 +32,13 @@
  * heuristic of PlanningLMCut is checked against the optimal cost in every
  * state, each of its landmarks against the plans, and the h^2 mutexes of
  * PlanningH2 against the relevant states, the task pruned by them keeping
- * its optimal cost; on line.sas and gripper.sas, the landmark rows follow
- * the initial state and are satisfied by the optimal plans, also with the
- * options read from BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
+ * its optimal cost; on them and on line.sas and gripper.sas, the tables of
+ * a dual solution written here [see PlanningBlock::get_dual_distances()]
+ * bound the optimal cost from below in every state (on line.sas they are
+ * equal to it), do not depend on the potentials of the dual solution, and
+ * give bounds h_P <= h_T. On line.sas and gripper.sas, the landmark rows
+ * follow the initial state and are satisfied by the optimal plans, also with
+ * the options read from BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
  * transport row is violated by the operators of random walks, the optimal
  * plan without the moves of the robot violates some, and the rows added
  * follow the initial state.
@@ -61,6 +65,8 @@
 
 #include <iostream>
 
+#include <map>
+
 #include <numeric>
 
 #include <queue>
@@ -70,6 +76,8 @@
 #include <set>
 
 #include <sstream>
+
+#include "LinearFunction.h"
 
 #include "PlanningBlock.h"
 
@@ -944,6 +952,152 @@ void test_lmcut( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the tables of a dual solution of p [see
+/// PlanningBlock::get_dual_distances()], written here: the cost of each
+/// operator split evenly among its linking rows, with the potentials 0,
+/// whose bound h_P is 0 and h_T the sum of the distances; h_T is at most the
+/// optimal cost in every state (equal to it if exact), and the potentials
+/// minus half the distances (at most 1000) give h_P = h_T / 2 and the same
+/// h_T; a potential that makes the reduced cost of an arc into the sink
+/// negative is refused
+
+void dual_tables( PlanningBlock & p , const std::string & sn , bool exact )
+{
+ p.generate_abstract_variables();
+ p.generate_abstract_constraints();
+ p.generate_objective();
+ auto link = p.get_static_constraint_v< FRowConstraint >( "Link" );
+ check( link , sn + "the linking rows" );
+ if( ! link )
+  return;
+
+ // the operators of each row, those with coefficient -1, and the rows of
+ // each operator
+ std::map< const Variable * , Index > op_of;
+ for( Index o = 0 ; o < p.get_NOps() ; ++o )
+  op_of[ & p.get_x( o ) ] = o;
+ std::vector< std::vector< Index > > ops( link->size() );
+ std::vector< Index > nrows( p.get_NOps() , 0 );
+ for( Index k = 0 ; k < link->size() ; ++k ) {
+  auto lf = static_cast< LinearFunction * >( ( *link )[ k ].get_function() );
+  for( Index j = 0 ; j < lf->get_num_active_var() ; ++j )
+   if( lf->get_coefficient( j ) < 0 ) {
+    const auto o = op_of.at( lf->get_active_var( j ) );
+    ops[ k ].push_back( o );
+    ++nrows[ o ];
+    }
+  }
+ for( Index k = 0 ; k < link->size() ; ++k ) {
+  double y = Inf< double >();
+  for( auto o : ops[ k ] )
+   y = std::min( y , p.get_Op( o ).f_cost / double( nrows[ o ] ) );
+  ( *link )[ k ].set_dual( y );
+  }
+
+ const Index nf = p.get_number_flows();
+ const auto set_pi = [ & ]( const std::vector< std::vector< double > > & pi ) {
+  for( Index i = 0 ; i < nf ; ++i ) {
+   auto mcf = p.get_flow( i );
+   for( Index n = 0 ; n < mcf->get_NNodes() ; ++n )
+    mcf->set_pi( n < pi[ i ].size() ? pi[ i ][ n ] : 0.0 , n );
+   }
+  };
+ const auto tables = [ & ]( void ) {
+  std::vector< std::vector< double > > d( nf );
+  for( Index i = 0 ; i < nf ; ++i )
+   p.get_dual_distances( i , d[ i ] );
+  return( d );
+  };
+ const auto sum = [ & ]( const std::vector< std::vector< double > > & t ,
+			 const std::vector< Index > & s ) {
+  double h = 0;
+  for( Index i = 0 ; i < nf ; ++i )
+   h += t[ i ][ p.get_state_node( i , s ) ];
+  return( h );
+  };
+
+ std::vector< std::vector< double > > pi( nf );
+ set_pi( pi );
+ const auto d0 = tables();
+ for( Index i = 0 ; i < nf ; ++i ) {
+  pi[ i ].resize( d0[ i ].size() );
+  for( Index n = 0 ; n < d0[ i ].size() ; ++n )
+   pi[ i ][ n ] = - std::min( d0[ i ][ n ] , 1000.0 ) / 2;
+  }
+ set_pi( pi );
+ const auto d1 = tables();
+
+ StateSpace ss( p );
+ bool ok = true;
+ for( Index k = 0 ; k < ss.f_n ; ++k ) {
+  const auto s = ss.state( k );
+  const double hs = ss.hstar( k );
+  const double h0 = sum( d0 , s );
+  if( ( h0 > hs + 1e-9 ) || ( exact && ( ( h0 < hs - 1e-9 ) ||
+					  ( ( hs == Inf< double >() ) !=
+					    ( h0 == Inf< double >() ) ) ) ) )
+   ok = false;
+  if( h0 == Inf< double >() ) {
+   ok = ok && ( sum( d1 , s ) == Inf< double >() );
+   continue;
+   }
+  double hp = 0;
+  for( Index i = 0 ; i < nf ; ++i )
+   hp -= pi[ i ][ p.get_state_node( i , s ) ];
+  const double h1 = hp + sum( d1 , s );
+  ok = ok && ( hp <= h1 + 1e-9 ) &&
+       ( std::abs( h1 - h0 ) <= 1e-9 * ( 1 + h0 ) ) &&
+       ( ( h0 > 1000 ) || ( std::abs( 2 * hp - h0 ) <= 1e-9 * ( 1 + h0 ) ) );
+  }
+ check( ok , sn + "h_P <= h_T <= h^* in every state" );
+
+ for( auto & v : pi[ 0 ] )
+  v = -1;
+ set_pi( pi );
+ bool thrown = false;
+ try {
+  ( void ) tables();
+  }
+ catch( std::logic_error & ) {
+  thrown = true;
+  }
+ check( thrown , sn + "a negative reduced cost refused" );
+ }
+
+/// the tables of the dual solutions on line.sas, gripper.sas and random
+/// tasks, for kStatic and kGroups, with the labels combined and not
+
+void test_dual_tables( void )
+{
+ const std::string sn = "PlanningBlock::get_dual_distances, ";
+ using SC = SimpleConfiguration< std::pair< int , double > >;
+ for( const char * file : { "line.sas" , "gripper.sas" } )
+  for( int st : { PlanningBlock::kStatic , PlanningBlock::kGroups } )
+   for( bool lc : { false , true } ) {
+    PlanningBlock p;
+    load( p , file );
+    p.set_label_combination( lc );
+    SC sc( { st , 10 } );
+    p.set_structure( & sc );
+    dual_tables( p , sn + file + ", " + struct_name( st ) +
+		 ( lc ? " with labels: " : ": " ) ,
+		 std::string( file ) == "line.sas" );
+    }
+
+ std::mt19937 rng( 20261223 );
+ for( int t = 0 ; t < 100 ; ++t ) {
+  PlanningBlock p;
+  random_task( p , rng , 2 + t % 3 , 3 , 4 + t % 7 );
+  p.set_label_combination( t % 2 );
+  SC sc( { t % 4 < 2 ? PlanningBlock::kStatic : PlanningBlock::kGroups ,
+	   10 } );
+  p.set_structure( & sc );
+  dual_tables( p , sn + "random task " + std::to_string( t ) + ": " ,
+	       false );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the h^2 mutexes against the relevant states on random tasks, and the
 /// optimal cost of the pruned task
 
@@ -1524,6 +1678,7 @@ int main( int argc , char ** argv )
   test_state_copy();
   test_groups_labels();
   test_lmcut();
+  test_dual_tables();
   test_h2();
   test_landmark_rows();
   test_transport_rows();
