@@ -234,7 +234,8 @@ namespace SMSpp_di_unipi_it
  * the search ends, and compute() returns kStopTime; intMaxIter bounds the
  * number of states stored (in each worker for HDA*, and in the
  * satisficing search too), CLOSED being sized for that many at the start,
- * and compute() returns kStopIter when it is reached; in both cases the
+ * and compute() returns kStopIter when it is reached (there is no bound
+ * with Inf< int >(), the default of Solver, or 0); in both cases the
  * plan of the satisficing search, if any, is kept, get_ub() being its
  * cost. get_bytes_nodes(), get_bytes_closed() and get_bytes_open() give
  * the memory of the nodes, of CLOSED and of OPEN at its largest, in the
@@ -443,7 +444,7 @@ class PlanningSearchSolver : public Solver
 
  std::string f_bscfg;                    ///< str_PSS_BSCfg
  double f_maxtime = Inf< double >();     ///< dblMaxTime
- int f_maxiter = 0;                      ///< intMaxIter, 0 = no limit
+ int f_maxiter = Inf< int >();           ///< intMaxIter, none if Inf or 0
  int f_maxthread = 1;                    ///< intMaxThread
  int f_heur = 0;                         ///< intPSSHeur
  int f_maxpot = 32;                      ///< intPSSMaxPot
