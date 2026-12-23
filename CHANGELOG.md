@@ -428,6 +428,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PlanningRelaxationSolver` reports the lower bound +INF of an empty node
+  (no operator applies to its state, the inner Solver finds no plan from
+  it, or a cheaper prefix has reached it with `intPRSTransp`), rather than
+  -INF, with which `BranchAndXSolver` takes the `kInfeasible` as one that
+  proves nothing and stops with `kError` at the first empty node
+
+- the unit test reads its `PlanningRelaxationSolver`, `FastDownwardSolver`
+  and `PlanningSearchSolver` from the `BlockSolverConfig` files
+  `PRSBSCfg.txt`, `FDBSCfg.txt` and `PSSBSCfg.txt`, one Solver per
+  variant, rather than setting their parameters in the code; the driver of
+  Fast Downward and its interpreter, which CMake finds, are written by
+  CMake from `FDBSCfg.txt.in` into the `FDBSCfg.txt` of the build
+  directory, whose path is the argument of the test
+
 - `PlanningSearchSolver`, `PlanningRelaxationSolver` and
   `FastDownwardSolver` keep in view all the `set_par()` and `get_*_par()` of
   their base, by index and by name, which those they redefine hid when the

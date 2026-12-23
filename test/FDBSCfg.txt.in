@@ -1,0 +1,70 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - FDBSCfg.txt - - - - - - - - - - - - - - - -
+#
+# BlockSolverConfig of the unit test of PlanningBlock (test.cpp) for the
+# FastDownwardSolver, written by CMake from FDBSCfg.txt.in when it finds the
+# driver of Fast Downward, with the driver and, if found, the interpreter
+# that runs it (Windows does not run a script by its first line). The test
+# runs FastDownwardSolver only if given this file as its first argument, and
+# gives it a log only when the plan is not the optimal one, to show the
+# command and the output of the planner.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one
+
+1  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+FastDownwardSolver    # 1st: A* with LM-cut, the default search
+
+1  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# 1: A* with LM-cut, the default search
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intLogVerb    1   # the command, if a log is given
+
+1  # number of double parameters
+
+# now all the double parameters
+dblMaxTime    60  # far more than the tasks need
+
+@FD_NSTR@  # number of string parameters
+
+# now all the string parameters
+@FD_STRS@
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# end of BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - END FDBSCfg.txt - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

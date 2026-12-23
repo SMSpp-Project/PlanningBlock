@@ -1,0 +1,4944 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - PSSBSCfg.txt  - - - - - - - - - - - - - - - -
+#
+# BlockSolverConfig of the unit test of PlanningBlock (test.cpp) for the
+# PlanningSearchSolver, one Solver per variant: A* and HDA* on two workers,
+# with the strong stubborn sets and without, with no heuristic (h = 0) or the
+# saturated cost partitioning (SCP) over the projections, over the Cartesian
+# abstractions of the landmark subtasks or over both (intPSSHeur 3 to 5),
+# with one order or four, at most 4 abstract states or the default, the
+# landmarks from their facts possibly before them or from the initial state,
+# the dead ends of the abstractions generated or not, and the satisficing
+# search of intPSSUBSearch before A*. Each finds the optimal plans of
+# gripper.sas and line.sas.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one
+
+104  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+PlanningSearchSolver  # 1st: A*, h = 0
+PlanningSearchSolver  # 2nd: A*, SCP over projections, 1 order
+PlanningSearchSolver  # 3rd: A*, SCP over projections, 4 orders
+# 4th: A*, SCP over Cartesian abstractions, 1 order, landmarks from the
+# initial state
+PlanningSearchSolver
+# 5th: A*, SCP over Cartesian abstractions, 1 order, landmarks from the facts
+# before them
+PlanningSearchSolver
+# 6th: A*, SCP over Cartesian abstractions, 1 order, 4 abstract states,
+# landmarks from the initial state
+PlanningSearchSolver
+# 7th: A*, SCP over Cartesian abstractions, 1 order, 4 abstract states,
+# landmarks from the facts before them
+PlanningSearchSolver
+# 8th: A*, SCP over Cartesian abstractions, 4 orders, landmarks from the
+# initial state
+PlanningSearchSolver
+# 9th: A*, SCP over Cartesian abstractions, 4 orders, landmarks from the
+# facts before them
+PlanningSearchSolver
+# 10th: A*, SCP over Cartesian abstractions, 4 orders, 4 abstract states,
+# landmarks from the initial state
+PlanningSearchSolver
+# 11th: A*, SCP over Cartesian abstractions, 4 orders, 4 abstract states,
+# landmarks from the facts before them
+PlanningSearchSolver
+# 12th: A*, SCP over projections and Cartesian abstractions, 1 order,
+# landmarks from the initial state
+PlanningSearchSolver
+# 13th: A*, SCP over projections and Cartesian abstractions, 1 order,
+# landmarks from the facts before them
+PlanningSearchSolver
+# 14th: A*, SCP over projections and Cartesian abstractions, 1 order, 4
+# abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 15th: A*, SCP over projections and Cartesian abstractions, 1 order, 4
+# abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 16th: A*, SCP over projections and Cartesian abstractions, 4 orders,
+# landmarks from the initial state
+PlanningSearchSolver
+# 17th: A*, SCP over projections and Cartesian abstractions, 4 orders,
+# landmarks from the facts before them
+PlanningSearchSolver
+# 18th: A*, SCP over projections and Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 19th: A*, SCP over projections and Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 20th: A*, SCP over projections, 1 order, dead ends generated
+PlanningSearchSolver
+# 21st: A*, SCP over Cartesian abstractions, 1 order, landmarks from the
+# facts before them, dead ends generated
+PlanningSearchSolver
+# 22nd: A*, SCP over Cartesian abstractions, 1 order, landmarks from the
+# facts before them
+PlanningSearchSolver
+PlanningSearchSolver  # 23rd: A*, h = 0, intPSSUBSearch 1
+# 24th: A*, SCP over projections, 1 order, intPSSUBSearch 1
+PlanningSearchSolver
+PlanningSearchSolver  # 25th: A*, h = 0, intPSSUBSearch 2
+# 26th: A*, SCP over projections, 1 order, intPSSUBSearch 2
+PlanningSearchSolver
+PlanningSearchSolver  # 27th: A*, stubborn sets, h = 0
+# 28th: A*, stubborn sets, SCP over projections, 1 order
+PlanningSearchSolver
+# 29th: A*, stubborn sets, SCP over projections, 4 orders
+PlanningSearchSolver
+# 30th: A*, stubborn sets, SCP over Cartesian abstractions, 1 order,
+# landmarks from the initial state
+PlanningSearchSolver
+# 31st: A*, stubborn sets, SCP over Cartesian abstractions, 1 order,
+# landmarks from the facts before them
+PlanningSearchSolver
+# 32nd: A*, stubborn sets, SCP over Cartesian abstractions, 1 order, 4
+# abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 33rd: A*, stubborn sets, SCP over Cartesian abstractions, 1 order, 4
+# abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 34th: A*, stubborn sets, SCP over Cartesian abstractions, 4 orders,
+# landmarks from the initial state
+PlanningSearchSolver
+# 35th: A*, stubborn sets, SCP over Cartesian abstractions, 4 orders,
+# landmarks from the facts before them
+PlanningSearchSolver
+# 36th: A*, stubborn sets, SCP over Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 37th: A*, stubborn sets, SCP over Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 38th: A*, stubborn sets, SCP over projections and Cartesian abstractions, 1
+# order, landmarks from the initial state
+PlanningSearchSolver
+# 39th: A*, stubborn sets, SCP over projections and Cartesian abstractions, 1
+# order, landmarks from the facts before them
+PlanningSearchSolver
+# 40th: A*, stubborn sets, SCP over projections and Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 41st: A*, stubborn sets, SCP over projections and Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 42nd: A*, stubborn sets, SCP over projections and Cartesian abstractions, 4
+# orders, landmarks from the initial state
+PlanningSearchSolver
+# 43rd: A*, stubborn sets, SCP over projections and Cartesian abstractions, 4
+# orders, landmarks from the facts before them
+PlanningSearchSolver
+# 44th: A*, stubborn sets, SCP over projections and Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 45th: A*, stubborn sets, SCP over projections and Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 46th: A*, stubborn sets, SCP over projections, 1 order, dead ends generated
+PlanningSearchSolver
+# 47th: A*, stubborn sets, SCP over Cartesian abstractions, 1 order,
+# landmarks from the facts before them, dead ends generated
+PlanningSearchSolver
+# 48th: A*, stubborn sets, SCP over Cartesian abstractions, 1 order,
+# landmarks from the facts before them
+PlanningSearchSolver
+PlanningSearchSolver  # 49th: A*, stubborn sets, h = 0, intPSSUBSearch 1
+# 50th: A*, stubborn sets, SCP over projections, 1 order, intPSSUBSearch 1
+PlanningSearchSolver
+PlanningSearchSolver  # 51st: A*, stubborn sets, h = 0, intPSSUBSearch 2
+# 52nd: A*, stubborn sets, SCP over projections, 1 order, intPSSUBSearch 2
+PlanningSearchSolver
+PlanningSearchSolver  # 53rd: HDA* on 2 workers, h = 0
+# 54th: HDA* on 2 workers, SCP over projections, 1 order
+PlanningSearchSolver
+# 55th: HDA* on 2 workers, SCP over projections, 4 orders
+PlanningSearchSolver
+# 56th: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order,
+# landmarks from the initial state
+PlanningSearchSolver
+# 57th: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order,
+# landmarks from the facts before them
+PlanningSearchSolver
+# 58th: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order, 4
+# abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 59th: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order, 4
+# abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 60th: HDA* on 2 workers, SCP over Cartesian abstractions, 4 orders,
+# landmarks from the initial state
+PlanningSearchSolver
+# 61st: HDA* on 2 workers, SCP over Cartesian abstractions, 4 orders,
+# landmarks from the facts before them
+PlanningSearchSolver
+# 62nd: HDA* on 2 workers, SCP over Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 63rd: HDA* on 2 workers, SCP over Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 64th: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 1
+# order, landmarks from the initial state
+PlanningSearchSolver
+# 65th: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 1
+# order, landmarks from the facts before them
+PlanningSearchSolver
+# 66th: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 67th: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 68th: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 4
+# orders, landmarks from the initial state
+PlanningSearchSolver
+# 69th: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 4
+# orders, landmarks from the facts before them
+PlanningSearchSolver
+# 70th: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 71st: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 72nd: HDA* on 2 workers, SCP over projections, 1 order, dead ends generated
+PlanningSearchSolver
+# 73rd: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order,
+# landmarks from the facts before them, dead ends generated
+PlanningSearchSolver
+# 74th: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order,
+# landmarks from the facts before them
+PlanningSearchSolver
+PlanningSearchSolver  # 75th: HDA* on 2 workers, h = 0, intPSSUBSearch 1
+# 76th: HDA* on 2 workers, SCP over projections, 1 order, intPSSUBSearch 1
+PlanningSearchSolver
+PlanningSearchSolver  # 77th: HDA* on 2 workers, h = 0, intPSSUBSearch 2
+# 78th: HDA* on 2 workers, SCP over projections, 1 order, intPSSUBSearch 2
+PlanningSearchSolver
+PlanningSearchSolver  # 79th: HDA* on 2 workers, stubborn sets, h = 0
+# 80th: HDA* on 2 workers, stubborn sets, SCP over projections, 1 order
+PlanningSearchSolver
+# 81st: HDA* on 2 workers, stubborn sets, SCP over projections, 4 orders
+PlanningSearchSolver
+# 82nd: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, landmarks from the initial state
+PlanningSearchSolver
+# 83rd: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, landmarks from the facts before them
+PlanningSearchSolver
+# 84th: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 85th: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 86th: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 4
+# orders, landmarks from the initial state
+PlanningSearchSolver
+# 87th: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 4
+# orders, landmarks from the facts before them
+PlanningSearchSolver
+# 88th: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 89th: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the facts before them
+PlanningSearchSolver
+# 90th: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 1 order, landmarks from the initial state
+PlanningSearchSolver
+# 91st: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 1 order, landmarks from the facts before them
+PlanningSearchSolver
+# 92nd: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 1 order, 4 abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 93rd: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 1 order, 4 abstract states, landmarks from the facts before
+# them
+PlanningSearchSolver
+# 94th: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 4 orders, landmarks from the initial state
+PlanningSearchSolver
+# 95th: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 4 orders, landmarks from the facts before them
+PlanningSearchSolver
+# 96th: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 4 orders, 4 abstract states, landmarks from the initial state
+PlanningSearchSolver
+# 97th: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 4 orders, 4 abstract states, landmarks from the facts before
+# them
+PlanningSearchSolver
+# 98th: HDA* on 2 workers, stubborn sets, SCP over projections, 1 order, dead
+# ends generated
+PlanningSearchSolver
+# 99th: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, landmarks from the facts before them, dead ends generated
+PlanningSearchSolver
+# 100th: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, landmarks from the facts before them
+PlanningSearchSolver
+# 101st: HDA* on 2 workers, stubborn sets, h = 0, intPSSUBSearch 1
+PlanningSearchSolver
+# 102nd: HDA* on 2 workers, stubborn sets, SCP over projections, 1 order,
+# intPSSUBSearch 1
+PlanningSearchSolver
+# 103rd: HDA* on 2 workers, stubborn sets, h = 0, intPSSUBSearch 2
+PlanningSearchSolver
+# 104th: HDA* on 2 workers, stubborn sets, SCP over projections, 1 order,
+# intPSSUBSearch 2
+PlanningSearchSolver
+
+104  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# 1: A*, h = 0
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    1   # A*
+intPSSStubborn  0   # all the successors
+intPSSUBSearch  0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 2: A*, SCP over projections, 1 order
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 3: A*, SCP over projections, 4 orders
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 4: A*, SCP over Cartesian abstractions, 1 order, landmarks from the initial
+# state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 5: A*, SCP over Cartesian abstractions, 1 order, landmarks from the facts
+# before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 6: A*, SCP over Cartesian abstractions, 1 order, 4 abstract states,
+# landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    0   # all the successors
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 7: A*, SCP over Cartesian abstractions, 1 order, 4 abstract states,
+# landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    0   # all the successors
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 8: A*, SCP over Cartesian abstractions, 4 orders, landmarks from the
+# initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 9: A*, SCP over Cartesian abstractions, 4 orders, landmarks from the facts
+# before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 10: A*, SCP over Cartesian abstractions, 4 orders, 4 abstract states,
+# landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    0   # all the successors
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 11: A*, SCP over Cartesian abstractions, 4 orders, 4 abstract states,
+# landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    0   # all the successors
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 12: A*, SCP over projections and Cartesian abstractions, 1 order, landmarks
+# from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 13: A*, SCP over projections and Cartesian abstractions, 1 order, landmarks
+# from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 14: A*, SCP over projections and Cartesian abstractions, 1 order, 4
+# abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    0   # all the successors
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 15: A*, SCP over projections and Cartesian abstractions, 1 order, 4
+# abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    0   # all the successors
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 16: A*, SCP over projections and Cartesian abstractions, 4 orders,
+# landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 17: A*, SCP over projections and Cartesian abstractions, 4 orders,
+# landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 18: A*, SCP over projections and Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    0   # all the successors
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 19: A*, SCP over projections and Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    0   # all the successors
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 20: A*, SCP over projections, 1 order, dead ends generated
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   0   # dead ends generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 21: A*, SCP over Cartesian abstractions, 1 order, landmarks from the facts
+# before them, dead ends generated
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   0   # dead ends generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 22: A*, SCP over Cartesian abstractions, 1 order, landmarks from the facts
+# before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 23: A*, h = 0, intPSSUBSearch 1
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    1   # A*
+intPSSStubborn  0   # all the successors
+intPSSUBSearch  1   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 24: A*, SCP over projections, 1 order, intPSSUBSearch 1
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   1   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 25: A*, h = 0, intPSSUBSearch 2
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    1   # A*
+intPSSStubborn  0   # all the successors
+intPSSUBSearch  2   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 26: A*, SCP over projections, 1 order, intPSSUBSearch 2
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   2   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 27: A*, stubborn sets, h = 0
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    1   # A*
+intPSSStubborn  1   # strong stubborn sets
+intPSSUBSearch  0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 28: A*, stubborn sets, SCP over projections, 1 order
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 29: A*, stubborn sets, SCP over projections, 4 orders
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 30: A*, stubborn sets, SCP over Cartesian abstractions, 1 order, landmarks
+# from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 31: A*, stubborn sets, SCP over Cartesian abstractions, 1 order, landmarks
+# from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 32: A*, stubborn sets, SCP over Cartesian abstractions, 1 order, 4 abstract
+# states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 33: A*, stubborn sets, SCP over Cartesian abstractions, 1 order, 4 abstract
+# states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 34: A*, stubborn sets, SCP over Cartesian abstractions, 4 orders, landmarks
+# from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 35: A*, stubborn sets, SCP over Cartesian abstractions, 4 orders, landmarks
+# from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 36: A*, stubborn sets, SCP over Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 37: A*, stubborn sets, SCP over Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 38: A*, stubborn sets, SCP over projections and Cartesian abstractions, 1
+# order, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 39: A*, stubborn sets, SCP over projections and Cartesian abstractions, 1
+# order, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 40: A*, stubborn sets, SCP over projections and Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 41: A*, stubborn sets, SCP over projections and Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 42: A*, stubborn sets, SCP over projections and Cartesian abstractions, 4
+# orders, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 43: A*, stubborn sets, SCP over projections and Cartesian abstractions, 4
+# orders, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 44: A*, stubborn sets, SCP over projections and Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 45: A*, stubborn sets, SCP over projections and Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      1   # A*
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 46: A*, stubborn sets, SCP over projections, 1 order, dead ends generated
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   0   # dead ends generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 47: A*, stubborn sets, SCP over Cartesian abstractions, 1 order, landmarks
+# from the facts before them, dead ends generated
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   0   # dead ends generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 48: A*, stubborn sets, SCP over Cartesian abstractions, 1 order, landmarks
+# from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 49: A*, stubborn sets, h = 0, intPSSUBSearch 1
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    1   # A*
+intPSSStubborn  1   # strong stubborn sets
+intPSSUBSearch  1   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 50: A*, stubborn sets, SCP over projections, 1 order, intPSSUBSearch 1
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   1   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 51: A*, stubborn sets, h = 0, intPSSUBSearch 2
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    1   # A*
+intPSSStubborn  1   # strong stubborn sets
+intPSSUBSearch  2   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 52: A*, stubborn sets, SCP over projections, 1 order, intPSSUBSearch 2
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     1   # A*
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   2   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 53: HDA* on 2 workers, h = 0
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2   # HDA*, two workers
+intPSSStubborn  0   # all the successors
+intPSSUBSearch  0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 54: HDA* on 2 workers, SCP over projections, 1 order
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 55: HDA* on 2 workers, SCP over projections, 4 orders
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 56: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order, landmarks
+# from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 57: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order, landmarks
+# from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 58: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order, 4 abstract
+# states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    0   # all the successors
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 59: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order, 4 abstract
+# states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    0   # all the successors
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 60: HDA* on 2 workers, SCP over Cartesian abstractions, 4 orders, landmarks
+# from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 61: HDA* on 2 workers, SCP over Cartesian abstractions, 4 orders, landmarks
+# from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 62: HDA* on 2 workers, SCP over Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    0   # all the successors
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 63: HDA* on 2 workers, SCP over Cartesian abstractions, 4 orders, 4
+# abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    0   # all the successors
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 64: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 1
+# order, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 65: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 1
+# order, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 66: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    0   # all the successors
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 67: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    0   # all the successors
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 68: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 4
+# orders, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 69: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 4
+# orders, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 70: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    0   # all the successors
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 71: HDA* on 2 workers, SCP over projections and Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    0   # all the successors
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 72: HDA* on 2 workers, SCP over projections, 1 order, dead ends generated
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   0   # dead ends generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 73: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order, landmarks
+# from the facts before them, dead ends generated
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   0   # dead ends generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 74: HDA* on 2 workers, SCP over Cartesian abstractions, 1 order, landmarks
+# from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 75: HDA* on 2 workers, h = 0, intPSSUBSearch 1
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2   # HDA*, two workers
+intPSSStubborn  0   # all the successors
+intPSSUBSearch  1   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 76: HDA* on 2 workers, SCP over projections, 1 order, intPSSUBSearch 1
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   1   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 77: HDA* on 2 workers, h = 0, intPSSUBSearch 2
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2   # HDA*, two workers
+intPSSStubborn  0   # all the successors
+intPSSUBSearch  2   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 78: HDA* on 2 workers, SCP over projections, 1 order, intPSSUBSearch 2
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   0   # all the successors
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   2   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 79: HDA* on 2 workers, stubborn sets, h = 0
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2   # HDA*, two workers
+intPSSStubborn  1   # strong stubborn sets
+intPSSUBSearch  0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 80: HDA* on 2 workers, stubborn sets, SCP over projections, 1 order
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 81: HDA* on 2 workers, stubborn sets, SCP over projections, 4 orders
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 82: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 83: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 84: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 85: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, 4 abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 86: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 4
+# orders, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 87: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 4
+# orders, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 88: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 89: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 4
+# orders, 4 abstract states, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        4   # SCP, Cartesian
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 90: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 1 order, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 91: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 1 order, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 92: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 1 order, 4 abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 93: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 1 order, 4 abstract states, landmarks from the facts before
+# them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   1   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 94: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 4 orders, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   0   # landmarks from the initial state
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 95: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 4 orders, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       5   # SCP, both
+intPSSSCPOrders  4   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 96: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 4 orders, 4 abstract states, landmarks from the initial state
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    0   # landmarks from the initial state
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 97: HDA* on 2 workers, stubborn sets, SCP over projections and Cartesian
+# abstractions, 4 orders, 4 abstract states, landmarks from the facts before
+# them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+8  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread      2   # HDA*, two workers
+intPSSStubborn    1   # strong stubborn sets
+intPSSHeur        5   # SCP, both
+intPSSSCPOrders   4   # orders of the SCP
+intPSSCartStates  4   # abstract states, at most
+intPSSCartInit    1   # landmarks from the facts before
+intPSSDeadEnds    1   # dead ends not generated
+intPSSUBSearch    0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 98: HDA* on 2 workers, stubborn sets, SCP over projections, 1 order, dead
+# ends generated
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   0   # dead ends generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 99: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, landmarks from the facts before them, dead ends generated
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   0   # dead ends generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 100: HDA* on 2 workers, stubborn sets, SCP over Cartesian abstractions, 1
+# order, landmarks from the facts before them
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       4   # SCP, Cartesian
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 101: HDA* on 2 workers, stubborn sets, h = 0, intPSSUBSearch 1
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2   # HDA*, two workers
+intPSSStubborn  1   # strong stubborn sets
+intPSSUBSearch  1   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 102: HDA* on 2 workers, stubborn sets, SCP over projections, 1 order,
+# intPSSUBSearch 1
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   1   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 103: HDA* on 2 workers, stubborn sets, h = 0, intPSSUBSearch 2
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2   # HDA*, two workers
+intPSSStubborn  1   # strong stubborn sets
+intPSSUBSearch  2   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 104: HDA* on 2 workers, stubborn sets, SCP over projections, 1 order,
+# intPSSUBSearch 2
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 1 ==> all non-provided parameters are not changed
+
+7  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread     2   # HDA*, two workers
+intPSSStubborn   1   # strong stubborn sets
+intPSSHeur       3   # SCP, projections
+intPSSSCPOrders  1   # orders of the SCP
+intPSSCartInit   1   # landmarks from the facts before
+intPSSDeadEnds   1   # dead ends not generated
+intPSSUBSearch   2   # satisficing search first
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# end of BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END PSSBSCfg.txt  - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

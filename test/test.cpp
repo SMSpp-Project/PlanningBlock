@@ -16,18 +16,20 @@
  * factory, applies a PlanningBlockChange and its undo and reads it back
  * from netCDF, and maps a solution and some Modification between the
  * PlanningBlock and its copy. Last, a depth-first branch-and-bound written
- * here drives a PlanningRelaxationSolver with no inner Solver on both
- * tasks, with and without the table of the states, and finds the optimal
- * plans, the PlanningBlock back at its initial state at the end. The task
- * written by write_sas() is read back the same; given the driver of Fast
- * Downward as its first argument (and, as the second, the interpreter
- * that runs it), the test also runs FastDownwardSolver on both tasks, also
- * after a change of the initial state, and checks its plans.
- * PlanningSearchSolver, with no inner Solver (a uniform-cost search), finds
- * the optimal plans of both tasks by A* and by HDA* on two workers, with
- * the strong stubborn sets and without, and so it does with the saturated
- * cost partitioning over projections as the heuristic, with one order and
- * with four.
+ * here drives each PlanningRelaxationSolver of PRSBSCfg.txt, with no inner
+ * Solver, without and with the table of the states, on both tasks, and
+ * finds the optimal plans, the PlanningBlock back at its initial state at
+ * the end. The task written by write_sas() is read back the same; given
+ * the BlockSolverConfig of FastDownwardSolver as its first argument (say,
+ * FDBSCfg.txt, which CMake gives when it finds the driver of Fast
+ * Downward), the test also runs FastDownwardSolver on both tasks, also
+ * after a change of the initial state, and checks its plans. Each
+ * PlanningSearchSolver of PSSBSCfg.txt, one per variant, finds the optimal
+ * plans of both tasks: by A* and by HDA* on two workers, with the strong
+ * stubborn sets and without, with no inner Solver (a uniform-cost search)
+ * or with the saturated cost partitioning over projections, over Cartesian
+ * abstractions or over both as the heuristic, and with the satisficing
+ * search before A*.
  * On random small tasks, with operators of zero cost among them, the LM-cut
  * heuristic of PlanningLMCut is checked against the optimal cost in every
  * state, each of its landmarks against the plans, and the h^2 mutexes of
@@ -61,6 +63,8 @@
 
 #include <iostream>
 
+#include <memory>
+
 #include <numeric>
 
 #include <queue>
@@ -70,6 +74,8 @@
 #include <set>
 
 #include <sstream>
+
+#include "BlockSolverConfig.h"
 
 #include "PlanningBlock.h"
 
@@ -159,6 +165,21 @@ void load( PlanningBlock & pb , const char * file )
  if( ! in )
   throw( std::invalid_argument( std::string( "cannot open " ) + file ) );
  pb.load( in );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/// the Solver of the BlockSolverConfig of \p file, registered to \p pb in
+/// their order
+
+std::vector< Solver * > attach( PlanningBlock & pb , const std::string & file )
+{
+ std::unique_ptr< BlockSolverConfig > bsc( dynamic_cast< BlockSolverConfig * >(
+				     Configuration::deserialize( file ) ) );
+ if( ! bsc )
+  throw( std::invalid_argument( file + " is not a BlockSolverConfig" ) );
+ bsc->apply( & pb );
+ return( bsc->get_Solvers( & pb ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1252,22 +1273,19 @@ void test_config_options( void )
 /*-------------------------------- main() ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-/// the depth-first branch-and-bound of the PlanningRelaxationSolver on the
-/// prefixes of the plans of a task, with h = 0: the cost of the plan found,
-/// which must be the optimum, and the plan itself
+/// the depth-first branch-and-bound of the PlanningRelaxationSolver \p s on
+/// the prefixes of the plans of the task of \p p, whose initial state is
+/// \p init, with h = 0: the cost of the plan found, which must be the
+/// optimum \p opt, and the plan itself
 
-void test_relaxation( const char * file , double opt , bool transp )
+void test_relaxation( PlanningBlock & p , const std::vector< Index > & init ,
+		      double opt , PlanningRelaxationSolver * s ,
+		      const std::string & file )
 {
- const std::string sn = std::string( file ) + ", PlanningRelaxationSolver" +
+ const bool transp =
+  s->get_int_par( PlanningRelaxationSolver::intPRSTransp ) != 0;
+ const std::string sn = file + ", PlanningRelaxationSolver" +
                         ( transp ? " with the table: " : ": " );
- PlanningBlock p;
- load( p , file );
- const auto init = p.get_Init();
- auto s = dynamic_cast< PlanningRelaxationSolver * >(
-		       Solver::new_Solver( "PlanningRelaxationSolver" ) );
- check( s , sn + "the Solver factory" );
- p.register_Solver( s );
- s->set_par( PlanningRelaxationSolver::intPRSTransp , transp ? 1 : 0 );
 
  // without the table the prefixes may cycle: they are cut at 12 steps
  double best = Inf< double >();
@@ -1301,9 +1319,28 @@ void test_relaxation( const char * file , double opt , bool transp )
 	sn + "the plan" );
  check( s->prefix().empty() && ( s->prefix_cost() == 0 ) ,
 	sn + "the prefix back to empty" );
+ }
+
+/// the depth-first branch-and-bound above for each PlanningRelaxationSolver
+/// of PRSBSCfg.txt, and a PlanningStepChange read back from netCDF
+
+void test_relaxation( const char * file , double opt )
+{
+ PlanningBlock p;
+ load( p , file );
+ const auto init = p.get_Init();
+ const auto slvs = attach( p , "PRSBSCfg.txt" );
+ check( ! slvs.empty() , std::string( file ) + ": PRSBSCfg.txt" );
+ for( auto slv : slvs ) {
+  auto s = dynamic_cast< PlanningRelaxationSolver * >( slv );
+  check( s , std::string( file ) + ": a PlanningRelaxationSolver" );
+  if( s )
+   test_relaxation( p , init , opt , s , file );
+  }
  p.unregister_Solvers( true );
 
  // a PlanningStepChange and its netCDF round trip
+ const std::string sn = std::string( file ) + ", PlanningRelaxationSolver: ";
  PlanningStepChange pc( 2 , false , { 0 } , { 1 } );
  const auto f = std::filesystem::temp_directory_path() / "pbstep.nc4";
  {
@@ -1324,13 +1361,11 @@ void test_relaxation( const char * file , double opt , bool transp )
  std::filesystem::remove( f );
  }
 
-/// write_sas() read back by load(), and, with the driver of Fast Downward
-/// (and the interpreter that runs it, if given), the plans of
-/// FastDownwardSolver
+/// write_sas() read back by load(), and, given the BlockSolverConfig
+/// \p fdbsc of FastDownwardSolver, the plans of each of its Solver
 
 void test_fast_downward( const char * file , double opt ,
-			 const std::string & driver ,
-			 const std::string & python )
+			 const std::string & fdbsc )
 {
  const std::string sn = std::string( file ) + ", FastDownwardSolver: ";
  PlanningBlock p;
@@ -1357,45 +1392,44 @@ void test_fast_downward( const char * file , double opt ,
   }
  check( same , sn + "write_sas() read back" );
 
- if( driver.empty() )
+ if( fdbsc.empty() )
   return;
 
- auto s = dynamic_cast< FastDownwardSolver * >(
-		    Solver::new_Solver( "FastDownwardSolver" ) );
- check( s , sn + "the Solver factory" );
- p.register_Solver( s );
- s->set_par( FastDownwardSolver::strFDDriver , std::string( driver ) );
- if( ! python.empty() )
-  s->set_par( FastDownwardSolver::strFDPython , std::string( python ) );
- s->set_par( Solver::dblMaxTime , 60.0 );
- double cost;
- const bool optimal = ( s->compute() == Solver::kOK ) &&
-		      ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
-		      ( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
-		      p.is_plan( s->get_plan() , & cost ) &&
-		      ( std::abs( cost - opt ) < 1e-9 );
- check( optimal , sn + "the optimal plan" );
- if( ! optimal ) {  // the command and the output of the planner, to see why
-  s->set_par( Solver::intLogVerb , 1 );
-  s->set_log( & std::cout );
-  s->compute();
-  s->set_log( nullptr );
-  s->set_par( Solver::intLogVerb , 0 );
-  }
+ for( auto slv : attach( p , fdbsc ) ) {
+  auto s = dynamic_cast< FastDownwardSolver * >( slv );
+  check( s , sn + "a FastDownwardSolver in " + fdbsc );
+  if( ! s )
+   continue;
+  double cost;
+  const bool optimal = ( s->compute() == Solver::kOK ) &&
+		       ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+		       ( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
+		       p.is_plan( s->get_plan() , & cost ) &&
+		       ( std::abs( cost - opt ) < 1e-9 );
+  check( optimal , sn + "the optimal plan" );
+  if( ! optimal ) {  // the command and the output of the planner, to see
+   s->set_log( & std::cout );  // why, by the intLogVerb of fdbsc
+   s->compute();
+   s->set_log( nullptr );
+   }
 
- // from the state the first operator of the plan reaches, the rest of it
- // costs the rest
- const auto plan = s->get_plan();
- if( ! plan.empty() ) {
-  auto x = p.get_Init();
-  for( const auto & e : p.get_Op( plan[ 0 ] ).f_effect )
-   x[ e.f_var ] = e.f_post;
-  const std::vector< int > xi( x.begin() , x.end() );
-  p.chg_init( xi , Block::Range( 0 , xi.size() ) );
-  const double rest = opt - p.get_Op( plan[ 0 ] ).f_cost;
-  check( ( s->compute() == Solver::kOK ) &&
-	 ( std::abs( s->get_ub() - rest ) < 1e-9 ) ,
-	 sn + "the plan after a change of the initial state" );
+  // from the state the first operator of the plan reaches, the rest of it
+  // costs the rest
+  const auto plan = s->get_plan();
+  if( ! plan.empty() ) {
+   const auto init = p.get_Init();
+   auto x = init;
+   for( const auto & e : p.get_Op( plan[ 0 ] ).f_effect )
+    x[ e.f_var ] = e.f_post;
+   const std::vector< int > xi( x.begin() , x.end() );
+   p.chg_init( xi , Block::Range( 0 , xi.size() ) );
+   const double rest = opt - p.get_Op( plan[ 0 ] ).f_cost;
+   check( ( s->compute() == Solver::kOK ) &&
+	  ( std::abs( s->get_ub() - rest ) < 1e-9 ) ,
+	  sn + "the plan after a change of the initial state" );
+   const std::vector< int > ii( init.begin() , init.end() );
+   p.chg_init( ii , Block::Range( 0 , ii.size() ) );
+   }
   }
  p.unregister_Solvers( true );
  }
@@ -1432,57 +1466,56 @@ void test_landmarks( const char * file )
   }
  }
 
-/// the optimal plan of PlanningSearchSolver on threads workers, with the
-/// strong stubborn sets or without, with h = 0 (scp 0) or the saturated
-/// cost partitioning of scp orders with intPSSHeur heur (over projections
-/// with 3, Cartesian abstractions with 4, both with 5), at most states
-/// Cartesian abstract states (the default if 0), the landmarks from their
-/// facts possibly before them with cartinit 1, from the initial state with
-/// 0, the dead ends of the abstractions not generated with deadends 1, and
-/// the satisficing search of intPSSUBSearch ubsearch before A*
+/// the optimal plan of each PlanningSearchSolver of PSSBSCfg.txt, one per
+/// variant: on intMaxThread workers, with the strong stubborn sets or
+/// without, with h = 0 (intPSSSCPOrders 0) or the saturated cost
+/// partitioning of intPSSSCPOrders orders with intPSSHeur (over projections
+/// with 3, Cartesian abstractions with 4, both with 5), at most
+/// intPSSCartStates Cartesian abstract states (the default if 0), the
+/// landmarks from their facts possibly before them with intPSSCartInit 1,
+/// from the initial state with 0, the dead ends of the abstractions not
+/// generated with intPSSDeadEnds 1, and the satisficing search of
+/// intPSSUBSearch before A*
 
-void test_search( const char * file , double opt , int threads ,
-		  int stubborn , int scp = 0 , int heur = 3 , int states = 0 ,
-		  int cartinit = 1 , int deadends = 1 , int ubsearch = 0 )
+void test_search( const char * file , double opt )
 {
- const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
-                        std::to_string( threads ) + " workers, " +
-                        "intPSSStubborn " + std::to_string( stubborn ) +
-                        ", " + std::to_string( scp ) + " SCP orders, " +
-                        "intPSSHeur " + std::to_string( heur ) + ", " +
-                        std::to_string( states ) + " Cartesian states, " +
-                        "intPSSCartInit " + std::to_string( cartinit ) +
-                        ", intPSSDeadEnds " + std::to_string( deadends ) +
-                        ", intPSSUBSearch " + std::to_string( ubsearch ) +
-                        ": ";
  PlanningBlock p;
  load( p , file );
- auto s = dynamic_cast< PlanningSearchSolver * >(
-		    Solver::new_Solver( "PlanningSearchSolver" ) );
- check( s , sn + "the Solver factory" );
- p.register_Solver( s );
- s->set_par( Solver::intMaxThread , threads );
- s->set_par( PlanningSearchSolver::intPSSStubborn , stubborn );
- if( scp > 0 ) {
-  s->set_par( PlanningSearchSolver::intPSSHeur , heur );
-  s->set_par( PlanningSearchSolver::intPSSSCPOrders , scp );
-  if( states > 0 )
-   s->set_par( PlanningSearchSolver::intPSSCartStates , states );
-  s->set_par( PlanningSearchSolver::intPSSCartInit , cartinit );
-  s->set_par( PlanningSearchSolver::intPSSDeadEnds , deadends );
+ const auto slvs = attach( p , "PSSBSCfg.txt" );
+ check( ! slvs.empty() , std::string( file ) + ": PSSBSCfg.txt" );
+ for( auto slv : slvs ) {
+  auto s = dynamic_cast< PlanningSearchSolver * >( slv );
+  check( s , std::string( file ) + ": a PlanningSearchSolver" );
+  if( ! s )
+   continue;
+  const auto par = [ s ]( Solver::idx_type i ) {
+   return( std::to_string( s->get_int_par( i ) ) );
+   };
+  using PSS = PlanningSearchSolver;
+  const int ubsearch = s->get_int_par( PSS::intPSSUBSearch );
+  const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
+                         par( Solver::intMaxThread ) + " workers, " +
+                         "intPSSStubborn " + par( PSS::intPSSStubborn ) +
+                         ", " + par( PSS::intPSSSCPOrders ) +
+                         " SCP orders, intPSSHeur " +
+                         par( PSS::intPSSHeur ) + ", " +
+                         par( PSS::intPSSCartStates ) +
+                         " Cartesian states, intPSSCartInit " +
+                         par( PSS::intPSSCartInit ) + ", intPSSDeadEnds " +
+                         par( PSS::intPSSDeadEnds ) + ", intPSSUBSearch " +
+                         std::to_string( ubsearch ) + ": ";
+  double cost;
+  check( ( s->compute() == Solver::kOK ) &&
+	 ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+	 ( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
+	 p.is_plan( s->get_plan() , & cost ) &&
+	 ( std::abs( cost - opt ) < 1e-9 ) , sn + "the optimal plan" );
+  // the plan of the satisficing search, if any, is not cheaper than opt
+  check( ( ubsearch > 0 ) ? ( s->get_ub_phase_cost() > opt - 1e-9 )
+	                  : ( ( s->get_ub_phase_cost() == Inf< double >() ) &&
+			      ( s->get_ub_phase_expanded() == 0 ) ) ,
+	 sn + "the satisficing search" );
   }
- s->set_par( PlanningSearchSolver::intPSSUBSearch , ubsearch );
- double cost;
- check( ( s->compute() == Solver::kOK ) &&
-	( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
-	( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
-	p.is_plan( s->get_plan() , & cost ) &&
-	( std::abs( cost - opt ) < 1e-9 ) , sn + "the optimal plan" );
- // the plan of the satisficing search, if any, is not cheaper than opt
- check( ( ubsearch > 0 ) ? ( s->get_ub_phase_cost() > opt - 1e-9 )
-	                 : ( ( s->get_ub_phase_cost() == Inf< double >() ) &&
-			     ( s->get_ub_phase_expanded() == 0 ) ) ,
-	sn + "the satisficing search" );
  p.unregister_Solvers( true );
  }
 
@@ -1490,10 +1523,8 @@ void test_search( const char * file , double opt , int threads ,
 
 int main( int argc , char ** argv )
 {
- // the driver of Fast Downward, if given, for the test of FastDownwardSolver,
- // and the interpreter that runs it
- const std::string driver = ( argc > 1 ) ? argv[ 1 ] : "";
- const std::string python = ( argc > 2 ) ? argv[ 2 ] : "";
+ // the BlockSolverConfig of FastDownwardSolver, if given, for its test
+ const std::string fdbsc = ( argc > 1 ) ? argv[ 1 ] : "";
 
  // the Block factory has the class, i.e., the library is linked in whole
  auto block = Block::new_Block( "PlanningBlock" );
@@ -1530,42 +1561,12 @@ int main( int argc , char ** argv )
   test_config_options();
   test_landmarks( "gripper.sas" );
   test_landmarks( "line.sas" );
-  for( bool transp : { false , true } ) {
-   test_relaxation( "gripper.sas" , 7 , transp );
-   test_relaxation( "line.sas" , 3 , transp );
-   }
-  test_fast_downward( "gripper.sas" , 7 , driver , python );
-  test_fast_downward( "line.sas" , 3 , driver , python );
-  for( int threads : { 1 , 2 } )
-   for( int stubborn : { 0 , 1 } ) {
-    for( int scp : { 0 , 1 , 4 } ) {
-     test_search( "gripper.sas" , 7 , threads , stubborn , scp );
-     test_search( "line.sas" , 3 , threads , stubborn , scp );
-     }
-    for( int heur : { 4 , 5 } )
-     for( int scp : { 1 , 4 } )
-      for( int states : { 0 , 4 } )
-       for( int cartinit : { 0 , 1 } ) {
-	test_search( "gripper.sas" , 7 , threads , stubborn , scp , heur ,
-		     states , cartinit );
-	test_search( "line.sas" , 3 , threads , stubborn , scp , heur ,
-		     states , cartinit );
-	}
-    for( int heur : { 3 , 4 } )
-     for( int deadends : { 0 , 1 } ) {
-      test_search( "gripper.sas" , 7 , threads , stubborn , 1 , heur , 0 ,
-		   1 , deadends );
-      test_search( "line.sas" , 3 , threads , stubborn , 1 , heur , 0 , 1 ,
-		   deadends );
-      }
-    for( int ubsearch : { 1 , 2 } )
-     for( int scp : { 0 , 1 } ) {
-      test_search( "gripper.sas" , 7 , threads , stubborn , scp , 3 , 0 , 1 ,
-		   1 , ubsearch );
-      test_search( "line.sas" , 3 , threads , stubborn , scp , 3 , 0 , 1 , 1 ,
-		   ubsearch );
-      }
-    }
+  test_relaxation( "gripper.sas" , 7 );
+  test_relaxation( "line.sas" , 3 );
+  test_fast_downward( "gripper.sas" , 7 , fdbsc );
+  test_fast_downward( "line.sas" , 3 , fdbsc );
+  test_search( "gripper.sas" , 7 );
+  test_search( "line.sas" , 3 );
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );
