@@ -1779,7 +1779,8 @@ int PlanningSearchSolver::compute( bool changedvars )
  StubbornPruning pruning;
  const StubbornPruning * const pr = f_stubborn ? & pruning : nullptr;
  const bool lazy = ( f_heur == 1 );
- const auto limit = std::size_t( std::max( f_maxiter , 0 ) );
+ const auto limit = f_maxiter == Inf< int >() ? std::size_t( 0 ) :
+                    std::size_t( std::max( f_maxiter , 0 ) );
  const bool dead = ( f_deadends != 0 ) && ( f_heur >= 3 ) && ( f_heur <= 5 );
  const UBPhase ub{ f_ubsearch , f_ubtime , f_ubweight };
  Outcome sol;
