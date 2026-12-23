@@ -90,12 +90,14 @@ constexpr std::int64_t kMaxIntCost = std::int64_t( 1 ) << 61;
 
 /// a dual solution of the relaxation: the constant c_P, the potentials
 /// \pi_i of the nodes of the states, factor by factor in one array [see
-/// Potentials], and the state and the value where it was computed
+/// Potentials], the state and the value where it was computed, and whether
+/// the potentials are its tables [see Potentials::reweight()]
 struct Pot {
  double c = 0;
  std::vector< double > pi;
  TaskState s;
  double v = 0;
+ bool t = false;
  };
 
 /// the copy of the PlanningBlock of a worker, with its inner Solver, the
@@ -205,13 +207,13 @@ class Potentials {
  /// same: h_P becomes h_T, and a node from which no sink is reached gets
  /// -infinity, i.e., h = +infinity, a dead end; p, read from pb by read(),
  /// is left as it is with the structures other than kStatic and kGroups,
- /// if get_dual_distances() refuses its reduced costs, and if h_T in its
- /// own state is more than its value, which no dual solution of that value
- /// can give
- void reweight( const PlanningBlock & pb , Pot & p ) const {
+ /// and, counted by refused(), if get_dual_distances() refuses its reduced
+ /// costs or if h_T in its own state is more than its value, which a dual
+ /// solution of that value cannot give; true if p has become its tables
+ bool reweight( const PlanningBlock & pb , Pot & p ) const {
   if( ( pb.get_structure_type() != PlanningBlock::kStatic ) &&
       ( pb.get_structure_type() != PlanningBlock::kGroups ) )
-   return;
+   return( false );
   thread_local std::vector< double > d , pi;
   pi = p.pi;
   try {
@@ -222,38 +224,56 @@ class Potentials {
                pi[ n ] - d[ n - v_off[ i ] ] : - Inf< double >();
     }
    }
-  catch( const std::logic_error & ) {
-   return;
+  catch( const PlanningBlock::NegativeReducedCost & ) {
+   f_refused.fetch_add( 1 , std::memory_order_relaxed );
+   return( false );
    }
   thread_local std::vector< Index > idx;
   places( p.s , idx );
-  if( value( p.c , pi.data() , idx ) > p.v + tol( p.v ) )
-   return;
+  if( value( p.c , pi.data() , idx ) > p.v + tol( p.v ) ) {
+   f_refused.fetch_add( 1 , std::memory_order_relaxed );
+   return( false );
+   }
   p.pi.swap( pi );
+  p.t = true;
+  return( true );
   }
 
- /// keeps p, unless intPSSMaxPot are kept; throws if it and those kept do
- /// not bound each other's values
- void add( const Pot & p ) {
+ /// keeps p, unless intPSSMaxPot are kept, and returns whether it is kept;
+ /// throws if it and those kept do not bound each other's values, unless
+ /// one of the two is a table, which can exceed a value of the inner Solver
+ /// below that of its relaxation (e.g., an inexact one), and then p is not
+ /// kept, counted by refused()
+ bool add( const Pot & p ) {
   std::unique_lock lock( f_mutex );
   if( v_c.size() >= f_max )
-   return;
+   return( false );
   std::vector< Index > is , ip;
   places( p.s , is );
   for( std::size_t k = 0 ; f_check && ( k < v_c.size() ) ; ++k ) {
    places( v_s[ k ] , ip );
    if( ( value( v_c[ k ] , v_pi.data() + k * f_n , is ) > p.v + tol( p.v ) )
-       || ( value( p.c , p.pi.data() , ip ) > v_v[ k ] + tol( v_v[ k ] ) ) )
+       || ( value( p.c , p.pi.data() , ip ) > v_v[ k ] + tol( v_v[ k ] ) ) ) {
+    if( p.t || v_t[ k ] ) {
+     f_refused.fetch_add( 1 , std::memory_order_relaxed );
+     return( false );
+     }
     throw( std::logic_error( "PlanningSearchSolver: the dual solution of "
 			     "the inner Solver does not agree with its "
 			     "bound" ) );
+    }
    }
   v_pi.insert( v_pi.end() , p.pi.begin() , p.pi.end() );
   v_c.push_back( p.c );
   v_s.push_back( p.s );
   v_v.push_back( p.v );
+  v_t.push_back( p.t );
   f_size.store( v_c.size() , std::memory_order_release );
+  return( true );
   }
+
+ /// the tables refused by reweight() and add()
+ [[nodiscard]] std::uint64_t refused( void ) const { return( f_refused ); }
 
  private:
 
@@ -288,6 +308,8 @@ class Potentials {
  std::vector< double > v_c;               ///< c_P of each
  std::vector< TaskState > v_s;            ///< the state of each
  std::vector< double > v_v;               ///< the value of each
+ std::vector< bool > v_t;                 ///< whether each is a table
+ mutable std::atomic< std::uint64_t > f_refused = 0;  ///< see refused()
  mutable std::shared_mutex f_mutex;
  };
 
@@ -832,6 +854,13 @@ class TaskHeuristic {
   return( f_evaluated );
   }
 
+ /// the tables of intPSSDualTables kept, made of the last dual solution
+ /// and refused [see PlanningSearchSolver::get_dual_tables_kept()]
+ [[nodiscard]] std::array< std::uint64_t , 3 > tables( void ) const {
+  return( std::array< std::uint64_t , 3 >{ f_tkept.load() , f_tlast.load() ,
+					    f_pots.refused() } );
+  }
+
  private:
 
  /// the bound of the inner Solver from s, infinite_cost() if it finds no
@@ -875,21 +904,26 @@ class TaskHeuristic {
     w.has_last = f_lastpot;
     const bool tarch = arch && ( f_tables & 1 );
     const bool tlast = f_lastpot && ( f_tables & 2 );
+    const auto keep_pot = [ & ]( const Pot & p ) {
+     if( f_pots.add( p ) && p.t )
+      f_tkept.fetch_add( 1 , std::memory_order_relaxed );
+     };
     if( tarch && ( tlast || ! f_lastpot ) ) {
-     f_pots.reweight( *w.pb , w.last );
-     f_pots.add( w.last );
+     if( f_pots.reweight( *w.pb , w.last ) && tlast )
+      f_tlast.fetch_add( 1 , std::memory_order_relaxed );
+     keep_pot( w.last );
      }
     else {
      if( tarch ) {
       Pot t = w.last;
       f_pots.reweight( *w.pb , t );
-      f_pots.add( t );
+      keep_pot( t );
       }
      else
       if( arch )
-       f_pots.add( w.last );
-     if( tlast )
-      f_pots.reweight( *w.pb , w.last );
+       keep_pot( w.last );
+     if( tlast && f_pots.reweight( *w.pb , w.last ) )
+      f_tlast.fetch_add( 1 , std::memory_order_relaxed );
      }
     }
    }
@@ -1019,6 +1053,8 @@ class TaskHeuristic {
  mutable std::atomic< std::uint64_t > f_evaluated = 0;
  mutable std::atomic< bool > f_stopped = false;
  int f_tstate;                                         ///< intPSSTState
+ mutable std::atomic< std::uint64_t > f_tkept = 0;  ///< see tables()
+ mutable std::atomic< std::uint64_t > f_tlast = 0;  ///< see tables()
  int f_tables;                                         ///< intPSSDualTables
  std::vector< PlanningBlock::TransportCut > v_tpool;  ///< transport_root()
  mutable std::atomic< std::uint64_t > f_trows = 0;     ///< intPSSTState
@@ -1717,6 +1753,7 @@ int PlanningSearchSolver::compute( bool changedvars )
  f_ubsecs = 0;
  f_ubexpanded = f_ubevaluated = 0;
  f_trowsroot = f_trowsstate = 0;
+ f_tkept = f_tlast = f_trefused = 0;
 
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
@@ -1755,6 +1792,12 @@ int PlanningSearchSolver::compute( bool changedvars )
  f_bclosed = sol.bytes_closed;
  f_bopen = sol.bytes_open;
  f_evaluated = heur.evaluated();
+ {
+  const auto t = heur.tables();
+  f_tkept = t[ 0 ];
+  f_tlast = t[ 1 ];
+  f_trefused = t[ 2 ];
+  }
  f_trowsroot = heur.transport_rows_root();
  f_trowsstate = heur.transport_rows_state();
  f_ubcost = sol.ub_cost;

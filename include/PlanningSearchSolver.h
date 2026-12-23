@@ -131,10 +131,16 @@ namespace SMSpp_di_unipi_it
  * dual solutions kept, bit 1 for the last one of intPSSLastPot, at one
  * Dijkstra per MCFBlock each time a dual solution is read. The check of the
  * dual solutions kept against each other's values then applies to
- * \f$ h_T \f$; besides, a dual solution whose tables give more than its own
- * value in the state where it has been computed, or whose reduced costs
- * PlanningBlock::get_dual_distances() refuses (e.g., one of
- * kLowPrecision), keeps its potentials, i.e., \f$ h_P \f$. \f$ h_T \f$ is
+ * \f$ h_T \f$, a disagreement in which a table is involved being no error
+ * (a table can exceed a lower bound of the inner Solver below the value of
+ * its relaxation, e.g., one of a bundle method stopped at a gap): the new
+ * dual solution is then not kept. Besides, a dual solution keeps its
+ * potentials, i.e., \f$ h_P \f$, if its tables give more than the lower
+ * bound of the inner Solver in the state where it has been computed, or if
+ * PlanningBlock::get_dual_distances() refuses its reduced costs, i.e., an
+ * arc of infinite capacity has one negative beyond the tolerance;
+ * get_dual_tables_kept(), get_dual_tables_last() and
+ * get_dual_tables_refused() count the tables. \f$ h_T \f$ is
  * consistent if the reduced costs of the arcs are not negative, i.e., the
  * duals of their capacities are 0, and every other row \f$ k \f$ of the
  * operators has \f$ a_{ko} y_k \leq 0 \f$ for every operator \f$ o \f$,
@@ -448,6 +454,25 @@ class PlanningSearchSolver : public Solver
   return( f_ubevaluated );
   }
 
+ /// the dual solutions kept as tables by the last compute() [see
+ /// intPSSDualTables]
+ [[nodiscard]] std::uint64_t get_dual_tables_kept( void ) const {
+  return( f_tkept );
+  }
+
+ /// the times the last dual solution became its tables in the last
+ /// compute(), with bit 1 of intPSSDualTables
+ [[nodiscard]] std::uint64_t get_dual_tables_last( void ) const {
+  return( f_tlast );
+  }
+
+ /// the tables refused by the last compute(): those above the bound of
+ /// their own state, those whose reduced costs are refused, and those not
+ /// kept since they disagree with the dual solutions kept
+ [[nodiscard]] std::uint64_t get_dual_tables_refused( void ) const {
+  return( f_trefused );
+  }
+
  /// the transport rows found at the initial state [see intPSSTRounds]
  [[nodiscard]] std::size_t get_transport_rows_root( void ) const {
   return( f_trowsroot );
@@ -490,6 +515,9 @@ class PlanningSearchSolver : public Solver
  int f_dualtables = 0;                   ///< intPSSDualTables
  std::size_t f_trowsroot = 0;            ///< get_transport_rows_root()
  std::uint64_t f_trowsstate = 0;         ///< get_transport_rows_state()
+ std::uint64_t f_tkept = 0;              ///< get_dual_tables_kept()
+ std::uint64_t f_tlast = 0;              ///< get_dual_tables_last()
+ std::uint64_t f_trefused = 0;           ///< get_dual_tables_refused()
  double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit
  double f_ubtime = 0;                    ///< dblPSSUBTime, 0 = no limit
  double f_ubweight = 2;                  ///< dblPSSUBWeight

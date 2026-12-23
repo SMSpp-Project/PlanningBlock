@@ -56,6 +56,8 @@
 
 #include <set>
 
+#include <stdexcept>
+
 #include <string>
 
 /*--------------------------------------------------------------------------*/
@@ -299,6 +301,13 @@ class PlanningBlock : public Block
 
   auto operator<=>( const TransportCut & ) const = default;
   bool operator==( const TransportCut & ) const = default;
+  };
+
+ /// what get_dual_distances() throws when a reduced cost of the dual
+ /// solution is negative beyond its tolerance on an arc of infinite capacity
+ class NegativeReducedCost : public std::logic_error {
+  public:
+  using std::logic_error::logic_error;
   };
 
  /// the structures the PlanningBlock can be given [see set_structure()]
@@ -850,9 +859,11 @@ class PlanningBlock : public Block
   * \f$ n_i( s ) \f$ being get_state_node( i , s ), with \f$ h_P( s ) \leq
   * h_T( s ) \leq h_{LP}( s ) \f$, the value of the continuous relaxation in
   * \f$ s \f$; an infinite distance proves the relaxation infeasible in
-  * \f$ s \f$. Throws std::logic_error for the other structures, if the
-  * abstract constraints have not been generated, and if an arc of infinite
-  * capacity has \f$ d_a < -10^{-6} \max\{ 1 , |C_a| + |\pi_i( p )| +
+  * \f$ s \f$. Throws std::logic_error for the other structures (those over
+  * a horizon, the copy of the state of set_state_copy() included) and if
+  * the abstract constraints have not been generated, and
+  * NegativeReducedCost, a std::logic_error, if an arc of infinite capacity
+  * has \f$ d_a < -10^{-6} \max\{ 1 , |C_a| + |\pi_i( p )| +
   * |\pi_i( q )| + |\kappa_\ell| \} \f$. */
 
  void get_dual_distances( Index i , std::vector< double > & d ) const;

@@ -1148,8 +1148,8 @@ void PlanningBlock::get_dual_distances( Index i , std::vector< double > & d )
 {
  static const std::string _prfx = "PlanningBlock::get_dual_distances: ";
 
- if( ( ( f_structure != kStatic ) && ( f_structure != kGroups ) ) ||
-     f_inner )
+ // the copy of the state is only over a horizon [see build_structure()]
+ if( ( f_structure != kStatic ) && ( f_structure != kGroups ) )
   throw( std::logic_error( _prfx + "only kStatic and kGroups" ) );
  if( ! ( AR & HasCns ) )
   throw( std::logic_error( _prfx + "the abstract constraints are not "
@@ -1201,9 +1201,9 @@ void PlanningBlock::get_dual_distances( Index i , std::vector< double > & d )
 					std::abs( pi[ q ] ) +
 					std::abs( kappa[ a ] ) );
    if( da < - tol )
-    throw( std::logic_error( _prfx + "arc " + std::to_string( a ) +
-			     " of factor " + std::to_string( i ) +
-			     " has a negative reduced cost" ) );
+    throw( NegativeReducedCost( _prfx + "arc " + std::to_string( a ) +
+				" of factor " + std::to_string( i ) +
+				" has a negative reduced cost" ) );
    }
   len[ a ] = std::max( da , 0.0 );
   }
