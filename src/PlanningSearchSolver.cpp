@@ -162,9 +162,10 @@ class Potentials {
   }
 
  /// writes into p the dual solution of the relaxation of pb, of value v,
- /// whose initial state is s; the landmark rows, whose left-hand side
- /// depends on the state, enter c_P at their least, 0, and the transport
- /// rows, whose right-hand side does, at their greatest, 1
+ /// whose initial state is s, p not being its tables; the landmark rows,
+ /// whose left-hand side depends on the state, enter c_P at their least,
+ /// 0, and the transport rows, whose right-hand side does, at their
+ /// greatest, 1
  void read( const PlanningBlock & pb , const TaskState & s , double v ,
 	    Pot & p ) const {
   std::call_once( f_once , [ & ]( void ) {
@@ -177,6 +178,7 @@ class Potentials {
    } );
   p.s = s;
   p.v = v;
+  p.t = false;
   p.c = v;
   p.pi.resize( f_n );
   try {
