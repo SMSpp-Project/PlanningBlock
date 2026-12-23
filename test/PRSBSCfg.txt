@@ -3,9 +3,9 @@
 #
 # BlockSolverConfig of the unit test of PlanningBlock (test.cpp) for the
 # PlanningRelaxationSolver driven by the depth-first branch-and-bound of the
-# test, with no inner Solver (h = 0): without the table of the states and
-# with it (intPRSTransp). Each finds the optimal plans of gripper.sas and
-# line.sas.
+# test, from PRSCfg.txt, with no inner Solver (h = 0): without the table of
+# the states and with it (intPRSTransp). Each finds the optimal plans of
+# gripper.sas and line.sas.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -25,47 +25,12 @@ PlanningRelaxationSolver# 2nd: h = 0, the table of the states
 # now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
 
 # 1: h = 0, no table of the states
-ComputeConfig # exact type of the ComputeConfig object
-
-1  # f_diff == 1 ==> all non-provided parameters are not changed
-
-1  # number of integer parameters
-
-# now all the integer parameters
-intPRSTransp  0   # no table
-
-0  # number of double parameters
-
-# now all the double parameters
-# [none]
-
-0  # number of string parameters
-
-# now all the string parameters
-# [none]
-
-0  # number of vector-of-int parameters
-
-# now all the vector-of-int parameters
-# [none]
-
-0  # number of vector-of-double parameters
-
-# now all the vector-of-double parameters
-# [none]
-
-0  # number of vector-of-string parameters
-
-# now all the vector-of-string parameters
-# [none]
-
-# pointer to the "extra" Configuration
-*  # [none]
+*PRSCfg.txt
 
 # 2: h = 0, the table of the states
-ComputeConfig # exact type of the ComputeConfig object
+*PRSCfg.txt +
 
-1  # f_diff == 1 ==> all non-provided parameters are not changed
+1  # f_diff == 1 ==> only the entries below are changed
 
 1  # number of integer parameters
 

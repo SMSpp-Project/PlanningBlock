@@ -437,7 +437,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - the unit test reads its `PlanningRelaxationSolver`, `FastDownwardSolver`
   and `PlanningSearchSolver` from the `BlockSolverConfig` files
   `PRSBSCfg.txt`, `FDBSCfg.txt` and `PSSBSCfg.txt`, one Solver per
-  variant, rather than setting their parameters in the code; the driver of
+  variant, each changing only its parameters of the `ComputeConfig` of
+  `PRSCfg.txt` or `PSSCfg.txt`, rather than setting them in the code; the driver of
   Fast Downward and its interpreter, which CMake finds, are written by
   CMake from `FDBSCfg.txt.in` into the `FDBSCfg.txt` of the build
   directory, whose path is the argument of the test
