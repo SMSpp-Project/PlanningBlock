@@ -37,7 +37,10 @@
  * options read from BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
  * transport row is violated by the operators of random walks, the optimal
  * plan without the moves of the robot violates some, and the rows added
- * follow the initial state.
+ * follow the initial state. The continuous relaxations with the pair rows,
+ * the graphs shrunk by bisimulation and those disambiguated by the h^2
+ * mutexes are compared with those without, by a HiGHSMILPSolver if the
+ * build has one [see test_relaxations.cpp].
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -92,6 +95,9 @@
 using namespace SMSpp_di_unipi_it;
 
 using Index = Block::Index;
+
+/// the test of test_relaxations.cpp: the number of failed checks
+int test_relaxations( void );
 
 /*--------------------------------------------------------------------------*/
 /*------------------------------- FUNCTIONS --------------------------------*/
@@ -1570,6 +1576,9 @@ int main( int argc , char ** argv )
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );
   }
+
+ // the relaxations with the options of the structure, by a :MILPSolver
+ f_fail += test_relaxations();
 
  // a conditional effect is refused
  {

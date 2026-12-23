@@ -1,0 +1,20 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - BCfg-G2-B.txt - - - - - - - - - - - - - - - -
+#
+# As BCfg-G2.txt, with the graphs of the groups shrunk to their coarsest
+# bisimulation [see PlanningBlock::set_structure()].
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*BCfg-G2.txt +
+
+1  # the number of slots that change
+
+extra SimpleConfiguration<std::map<std::string,Configuration*>>
+1  # the number of options
+bisimulation  SimpleConfiguration<int>  1  # the shrinking
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END BCfg-G2-B.txt - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

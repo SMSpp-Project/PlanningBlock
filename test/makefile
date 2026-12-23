@@ -54,8 +54,9 @@ MOBJ =  $(PBkOBJ) $(SMS++OBJ)
 # libraries
 MLIB =  $(PBkLIB) $(SMS++LIB)
 
-$(DIR)/$(NAME): $(MOBJ) $(DIR)/test.o
-	$(CC) -o $(DIR)/$(NAME) $(DIR)/test.o $(MOBJ) $(MLIB) $(SW)
+$(DIR)/$(NAME): $(MOBJ) $(DIR)/test.o $(DIR)/test_relaxations.o
+	$(CC) -o $(DIR)/$(NAME) $(DIR)/test.o $(DIR)/test_relaxations.o \
+	$(MOBJ) $(MLIB) $(SW)
 
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
@@ -68,6 +69,9 @@ MH =    $(SMS++H) $(PBkH)
 # compile command
 $(DIR)/test.o: $(DIR)/test.cpp $(MH)
 	$(CC) -c $(DIR)/test.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/test_relaxations.o: $(DIR)/test_relaxations.cpp $(MH)
+	$(CC) -c $(DIR)/test_relaxations.cpp -o $@ $(MINC) $(SW)
 
 # clean target
 clean::

@@ -57,7 +57,11 @@ cheaper one.
 landmarks, which can be rows of the operator-counting linear program of the
 structures with no time index, as can the transport rows that
 `PlanningSearchSolver` separates (`intPSSTRounds`, `intPSSTState`); and
-`PlanningH2` the h^2 mutexes, by which
+`PlanningH2` the h^2 mutexes, by which the graphs of the flows can also
+lose the arcs that no relevant state uses (the option "h2_disambiguation"
+of the `BlockConfig`), next to the options that shrink the graphs by
+bisimulation ("bisimulation") and separate the rows of the pairs of
+variables that are not factors ("pairs"), and by which
 the task can be pruned of the operators that no plan uses before the
 structure is built.
 

@@ -1,0 +1,33 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - LPBSCfg.txt - - - - - - - - - - - - - - - - -
+#
+# A BlockSolverConfig for a PlanningBlock, registering the two Solver whose
+# values the test of the relaxations compares [see test_relaxations.cpp]:
+#
+#   - HiGHSMILPSolver   the continuous relaxation of the structure
+#                       (LPCfg.txt)
+#   - HiGHSMILPSolver   the same, with the pair rows separated until none
+#                       is violated (LPCfg-sep.txt)
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one
+
+2  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+HiGHSMILPSolver       # name of 1st Solver
+HiGHSMILPSolver       # name of 2nd Solver
+
+2  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+*LPCfg.txt            # ComputeConfig of the 1st Solver
+*LPCfg-sep.txt        # ComputeConfig of the 2nd Solver
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END LPBSCfg.txt - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

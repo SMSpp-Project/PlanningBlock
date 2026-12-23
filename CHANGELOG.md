@@ -358,6 +358,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose rows go to the worker alone; `get_transport_rows_root()` and
   `get_transport_rows_state()` count them
 
+- the option "pairs" of the BlockConfig of `PlanningBlock` (0 by default)
+  and `PlanningBlock::generate_dynamic_constraints()`: the pair rows of
+  kStatic and kGroups, sum_o c'_o Y_o >= d_g(s), for a default group g of
+  kGroups that is not a factor, a cost function c' on the operators and
+  the distance d_g(s) from the node of the initial state to the sink in
+  the graph of g under c'; the most violated row of each group at the
+  current operator counts is found by a linear program, solved by the
+  Solver of the BlockSolverConfig in the dynamic_constraints of the
+  BlockConfig, and added if its violation is above "pairs_eps" (1e-6), so
+  that a :MILPSolver with intRelaxIntVars 2 gives the value of kGroups with
+  the groups as factors; only their left-hand sides follow the initial
+  state
+
+- the option "bisimulation" of the BlockConfig of `PlanningBlock` (0 by
+  default): the graphs of kStatic and kGroups have a node per class of
+  the coarsest bisimulation of the assignments, which keeps the value of
+  the continuous relaxation in every state; `get_state_nodes()` and
+  `get_state_node()` give the classes
+
+- the option "h2_disambiguation" of the BlockConfig of `PlanningBlock` (0
+  by default), which implies the pruning of "h2": the graphs of kStatic
+  and kGroups lose the arcs of an operator from a node with a fact mutex
+  with its preconditions or into a node with a fact mutex with the facts
+  true after it, and the arcs into the sink from a node with a fact mutex
+  with the goal, which no state reachable from the initial one that can
+  reach the goal uses; `prune_task()` keeps the mutexes for it
+
+- the unit test of `PlanningBlock` compares, by a HiGHSMILPSolver if the
+  build has one, the continuous relaxations with the three options above
+  with those without, along the optimal plans of its tasks
+
 ### Changed
 
 - `tools/install_fast_downward.sh` and `.ps1` take the latest release of Fast
