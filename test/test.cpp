@@ -27,7 +27,9 @@
  * the optimal plans of both tasks by A* and by HDA* on two workers, with
  * the strong stubborn sets and without, and so it does with the saturated
  * cost partitioning over projections as the heuristic, with one order and
- * with four.
+ * with four; the cost partitionings maxed with the heuristic of intPSSHeur
+ * 0 and 1 [see intPSSMaxSCP] find them with at most the expansions of the
+ * uniform-cost search and of the cost partitionings alone.
  * On random small tasks, with operators of zero cost among them, the LM-cut
  * heuristic of PlanningLMCut is checked against the optimal cost in every
  * state, each of its landmarks against the plans, and the h^2 mutexes of
@@ -1488,6 +1490,83 @@ void test_search( const char * file , double opt , int threads ,
 
 /*--------------------------------------------------------------------------*/
 
+/// the states expanded by PlanningSearchSolver on threads workers for the
+/// optimal plan of cost opt, with intPSSHeur heur, intPSSMaxSCP maxscp and
+/// intPSSLPMemo memo, no inner Solver and one order of the cost
+/// partitionings; -1 if the plan is not optimal
+
+long expanded( const char * file , double opt , int threads , int heur ,
+	       int maxscp , int memo )
+{
+ PlanningBlock p;
+ load( p , file );
+ auto s = dynamic_cast< PlanningSearchSolver * >(
+		    Solver::new_Solver( "PlanningSearchSolver" ) );
+ p.register_Solver( s );
+ s->set_par( Solver::intMaxThread , threads );
+ s->set_par( PlanningSearchSolver::intPSSHeur , heur );
+ s->set_par( PlanningSearchSolver::intPSSMaxSCP , maxscp );
+ s->set_par( PlanningSearchSolver::intPSSLPMemo , memo );
+ double cost;
+ const bool ok = ( s->compute() == Solver::kOK ) &&
+                 ( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
+                 p.is_plan( s->get_plan() , & cost ) &&
+                 ( std::abs( cost - opt ) < 1e-9 ) &&
+                 ( s->get_lp_memo_hits() == 0 );
+ const long e = ok ? s->get_elapsed_iterations() : -1;
+ p.unregister_Solvers( true );
+ return( e );
+ }
+
+/// intPSSMaxSCP: the cost partitionings of intPSSHeur 3 to 5 maxed with
+/// the heuristic of intPSSHeur 0 and 1 (here 0, with no inner Solver) give
+/// the optimal plan, on one worker with at most the expansions of the
+/// uniform-cost search and of the cost partitionings alone; the parameters
+/// by name, and a wrong intPSSMaxSCP refused
+
+void test_search_max( const char * file , double opt )
+{
+ const std::string sn = std::string( file ) + ", PlanningSearchSolver "
+                        "with intPSSMaxSCP: ";
+ const long ucs = expanded( file , opt , 1 , 0 , 0 , 0 );
+ check( ucs >= 0 , sn + "the uniform-cost search" );
+ for( int k : { 3 , 4 , 5 } ) {
+  const std::string sk = sn + std::to_string( k ) + ", ";
+  const long alone = expanded( file , opt , 1 , k , 0 , 0 );
+  check( alone >= 0 , sk + "intPSSHeur " + std::to_string( k ) + " alone" );
+  for( int heur : { 0 , 1 } ) {
+   const long both = expanded( file , opt , 1 , heur , k , 100 );
+   check( ( both >= 0 ) && ( both <= ucs ) && ( both <= alone ) ,
+	  sk + "intPSSHeur " + std::to_string( heur ) + ", the expansions" );
+   check( expanded( file , opt , 2 , heur , k , 100 ) >= 0 ,
+	  sk + "intPSSHeur " + std::to_string( heur ) + " on 2 workers" );
+   }
+  }
+
+ PlanningSearchSolver s;
+ for( auto n : { "intPSSMaxSCP" , "intPSSLPMemo" } )
+  check( ( s.int_par_idx2str( s.int_par_str2idx( n ) ) == n ) &&
+	 ( s.get_int_par( s.int_par_str2idx( n ) ) == 0 ) ,
+	 sn + n + " by name, 0 by default" );
+
+ PlanningBlock p;
+ load( p , file );
+ auto w = Solver::new_Solver( "PlanningSearchSolver" );
+ p.register_Solver( w );
+ w->set_par( PlanningSearchSolver::intPSSMaxSCP , 2 );
+ bool thrown = false;
+ try {
+  w->compute();
+  }
+ catch( std::invalid_argument & ) {
+  thrown = true;
+  }
+ check( thrown , sn + "intPSSMaxSCP 2 refused" );
+ p.unregister_Solvers( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( int argc , char ** argv )
 {
  // the driver of Fast Downward, if given, for the test of FastDownwardSolver,
@@ -1566,6 +1645,8 @@ int main( int argc , char ** argv )
 		   ubsearch );
       }
     }
+  test_search_max( "gripper.sas" , 7 );
+  test_search_max( "line.sas" , 3 );
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

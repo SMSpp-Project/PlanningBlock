@@ -358,6 +358,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose rows go to the worker alone; `get_transport_rows_root()` and
   `get_transport_rows_state()` count them
 
+- `intPSSMaxSCP` of `PlanningSearchSolver` (0, none, by default): with 3,
+  4 or 5 and `intPSSHeur` 0 to 2, the saturated cost partitionings of
+  `intPSSHeur` 3, 4 or 5 are maxed with the heuristic of `intPSSHeur`;
+  with `intPSSHeur` 1 the lazy A* stores a state with the look-ups of the
+  cost partitionings and of the potentials, and solves the relaxation only
+  when it selects the state and the look-ups do not already give its
+  heuristic (no inner Solver, a dead end of the abstractions, or a value
+  in the memo of `intPSSLPMemo`)
+
+- `intPSSLPMemo` of `PlanningSearchSolver` (0, none, by default): each
+  worker keeps at most that many values of the inner Solver by the key of
+  the right-hand sides of the relaxation in the state (the nodes of the
+  state in the factors, the sides of the landmark and of the transport
+  rows), and a state of a key already met takes its value without a
+  solve; not used with `intPSSTState`; `get_lp_memo_hits()` counts them
+
 ### Changed
 
 - `tools/install_fast_downward.sh` and `.ps1` take the latest release of Fast
