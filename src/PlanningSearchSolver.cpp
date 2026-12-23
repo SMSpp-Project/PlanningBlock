@@ -160,12 +160,11 @@ class Potentials {
   }
 
  /// writes into p the dual solution of the relaxation of pb, of value v,
- /// whose initial state is s, reweighted into its tables if tables [see
- /// reweight()]; the landmark rows, whose left-hand side depends on the
- /// state, enter c_P at their least, 0, and the transport rows, whose
- /// right-hand side does, at their greatest, 1
+ /// whose initial state is s; the landmark rows, whose left-hand side
+ /// depends on the state, enter c_P at their least, 0, and the transport
+ /// rows, whose right-hand side does, at their greatest, 1
  void read( const PlanningBlock & pb , const TaskState & s , double v ,
-	    Pot & p , bool tables = false ) const {
+	    Pot & p ) const {
   std::call_once( f_once , [ & ]( void ) {
    f_map = & pb;  // the nodes of the states are the same in every copy
    v_off.assign( pb.get_number_flows() + 1 , 0 );
@@ -199,26 +198,38 @@ class Potentials {
    if( u < 1 )
     p.c -= std::abs( r.get_dual() ) * ( 1 - u );
    }
-  if( tables )
-   reweight( pb , p );
   }
 
  /// the potentials of p, read from pb, less the distances of their nodes
  /// to the sinks [see PlanningBlock::get_dual_distances()], c_P being the
  /// same: h_P becomes h_T, and a node from which no sink is reached gets
- /// -infinity, i.e., h = +infinity, a dead end; p is left as it is with
- /// the structures other than kStatic and kGroups
+ /// -infinity, i.e., h = +infinity, a dead end; p, read from pb by read(),
+ /// is left as it is with the structures other than kStatic and kGroups,
+ /// if get_dual_distances() refuses its reduced costs, and if h_T in its
+ /// own state is more than its value, which no dual solution of that value
+ /// can give
  void reweight( const PlanningBlock & pb , Pot & p ) const {
   if( ( pb.get_structure_type() != PlanningBlock::kStatic ) &&
       ( pb.get_structure_type() != PlanningBlock::kGroups ) )
    return;
-  thread_local std::vector< double > d;
-  for( Index i = 0 ; i + 1 < v_off.size() ; ++i ) {
-   pb.get_dual_distances( i , d );
-   for( Index n = v_off[ i ] ; n < v_off[ i + 1 ] ; ++n )
-    p.pi[ n ] = d[ n - v_off[ i ] ] < Inf< double >() ?
-                p.pi[ n ] - d[ n - v_off[ i ] ] : - Inf< double >();
+  thread_local std::vector< double > d , pi;
+  pi = p.pi;
+  try {
+   for( Index i = 0 ; i + 1 < v_off.size() ; ++i ) {
+    pb.get_dual_distances( i , d );
+    for( Index n = v_off[ i ] ; n < v_off[ i + 1 ] ; ++n )
+     pi[ n ] = d[ n - v_off[ i ] ] < Inf< double >() ?
+               pi[ n ] - d[ n - v_off[ i ] ] : - Inf< double >();
+    }
    }
+  catch( const std::logic_error & ) {
+   return;
+   }
+  thread_local std::vector< Index > idx;
+  places( p.s , idx );
+  if( value( p.c , pi.data() , idx ) > p.v + tol( p.v ) )
+   return;
+  p.pi.swap( pi );
   }
 
  /// keeps p, unless intPSSMaxPot are kept; throws if it and those kept do
@@ -854,19 +865,32 @@ class TaskHeuristic {
 				  "CDASolver" ) );
    // with no dual solution (e.g., a relaxation solved as a MIP) there is
    // no potential to keep, the bound lb being valid all the same; with
-   // intPSSDualTables, the dual solutions kept (bit 0) and the last one
-   // (bit 1) are reweighted into their tables
+   // intPSSDualTables, the dual solution kept (bit 0) and the last one
+   // (bit 1) are reweighted into their tables, a copy being kept if only
+   // one of them is
    w.has_last = false;
    if( cda->has_dual_solution() ) {
     cda->get_dual_solution();
-    const bool tarch = f_tables & 1;
-    const bool tlast = f_tables & 2;
-    f_pots.read( *w.pb , s , lb , w.last , arch ? tarch : tlast );
+    f_pots.read( *w.pb , s , lb , w.last );
     w.has_last = f_lastpot;
-    if( arch )
-     f_pots.add( w.last );
-    if( arch && f_lastpot && tlast && ( ! tarch ) )
+    const bool tarch = arch && ( f_tables & 1 );
+    const bool tlast = f_lastpot && ( f_tables & 2 );
+    if( tarch && ( tlast || ! f_lastpot ) ) {
      f_pots.reweight( *w.pb , w.last );
+     f_pots.add( w.last );
+     }
+    else {
+     if( tarch ) {
+      Pot t = w.last;
+      f_pots.reweight( *w.pb , t );
+      f_pots.add( t );
+      }
+     else
+      if( arch )
+       f_pots.add( w.last );
+     if( tlast )
+      f_pots.reweight( *w.pb , w.last );
+     }
     }
    }
   return( rounded( lb ) );

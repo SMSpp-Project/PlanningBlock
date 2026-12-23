@@ -131,11 +131,16 @@ namespace SMSpp_di_unipi_it
  * dual solutions kept, bit 1 for the last one of intPSSLastPot, at one
  * Dijkstra per MCFBlock each time a dual solution is read. The check of the
  * dual solutions kept against each other's values then applies to
- * \f$ h_T \f$. \f$ h_T \f$ is consistent if the duals of the bounds of the
- * operator counts are 0 and every other row \f$ k \f$ of the operators has
- * \f$ a_{ko} y_k \geq 0 \f$ for every operator \f$ o \f$, \f$ y_k \f$ being
- * its dual (as the landmark rows have, not necessarily the transport rows),
- * and it need not be otherwise.
+ * \f$ h_T \f$; besides, a dual solution whose tables give more than its own
+ * value in the state where it has been computed, or whose reduced costs
+ * PlanningBlock::get_dual_distances() refuses (e.g., one of
+ * kLowPrecision), keeps its potentials, i.e., \f$ h_P \f$. \f$ h_T \f$ is
+ * consistent if the reduced costs of the arcs are not negative, i.e., the
+ * duals of their capacities are 0, and every other row \f$ k \f$ of the
+ * operators has \f$ a_{ko} y_k \leq 0 \f$ for every operator \f$ o \f$,
+ * \f$ y_k \f$ being its dual in the sign of RowConstraint (as the landmark
+ * rows \f$ \geq 1 \f$ have, not necessarily the transport rows), and it
+ * need not be otherwise.
  *
  * intPSSHeur 3 computes the heuristic without the inner Solver (str_PSS_BSCfg
  * is not used), as the saturated cost partitioning of Seipp, Keller and

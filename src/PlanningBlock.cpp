@@ -1180,12 +1180,11 @@ void PlanningBlock::get_dual_distances( Index i , std::vector< double > & d )
    }
 
  // the lengths max( d_a , 0 ) of the open arcs of positive capacity, < 0
- // for the others, and the largest violation of those of infinite capacity
+ // for the others
  std::vector< double > pi( nn );
  for( Index n = 0 ; n < nn ; ++n )
   pi[ n ] = mcf->get_pi( n );
  std::vector< double > len( na , -1 );
- double delta = 0;
  for( Index a = 0 ; a < na ; ++a ) {
   if( mcf->is_deleted( a ) || mcf->is_closed( a ) )
    continue;
@@ -1205,7 +1204,6 @@ void PlanningBlock::get_dual_distances( Index i , std::vector< double > & d )
     throw( std::logic_error( _prfx + "arc " + std::to_string( a ) +
 			     " of factor " + std::to_string( i ) +
 			     " has a negative reduced cost" ) );
-   delta = std::max( delta , - da );
    }
   len[ a ] = std::max( da , 0.0 );
   }
@@ -1244,11 +1242,7 @@ void PlanningBlock::get_dual_distances( Index i , std::vector< double > & d )
    }
   }
 
- const double cut = double( nn ) * delta;
- d.resize( tau );
- for( Index n = 0 ; n < tau ; ++n )
-  d[ n ] = dist[ n ] < Inf< double >() ? std::max( 0.0 , dist[ n ] - cut )
-                                       : Inf< double >();
+ d.assign( dist.begin() , std::next( dist.begin() , tau ) );
 
  }  // end( PlanningBlock::get_dual_distances )
 

@@ -829,18 +829,21 @@ class PlanningBlock : public Block
   * in factor i (0 for the arcs into the sink). The length of an open arc of
   * positive capacity is \f$ \max\{ d_a , 0 \} \f$, the closed ones and those
   * of capacity 0 are left out, and the distances \f$ \bar{d}_i \f$ are
-  * found by Dijkstra from the sink on the reversed graph. An arc of
-  * infinite capacity has \f$ d_a \geq -\delta \f$ in a dual solution of
-  * tolerance \f$ \delta \f$: with \f$ \delta_i \f$ the largest such
-  * violation in factor i and \f$ N_i \f$ the nodes of its MCFBlock,
-  * \f$ d( n ) = \max\{ 0 , \bar{d}_i( n ) - |N_i| \delta_i \} \f$, and
-  * \f$ d( n ) = +\infty \f$ if the sink is not reached from \f$ n \f$.
+  * found by Dijkstra from the sink on the reversed graph, \f$ d( n ) =
+  * \bar{d}_i( n ) \f$, \f$ +\infty \f$ if the sink is not reached from
+  * \f$ n \f$.
   *
   * With the duals \f$ w_a = \min\{ d_a , 0 \} \f$ of the capacities, the
-  * potentials \f$ \pi_i - \bar{d}_i \f$ are dual feasible as well (by the
-  * triangle inequality of the distances), with the same value at the sink,
-  * so that the bound of the dual solution in a state \f$ s \f$ [see the
-  * comments of PlanningSearchSolver] rises from \f$ h_P( s ) \f$ to
+  * potentials \f$ \pi_i - \bar{d}_i \f$ are dual feasible as well, with
+  * the same value at the sink: since \f$ \bar{d}_i( p ) \leq \max\{ d_a ,
+  * 0 \} + \bar{d}_i( q ) \f$, the reduced cost \f$ d'_a = d_a -
+  * \bar{d}_i( p ) + \bar{d}_i( q ) \f$ of every arc is at least
+  * \f$ \min\{ d_a , 0 \} \f$, so that an arc of infinite capacity, on
+  * which a dual solution of tolerance \f$ \delta \f$ has \f$ d_a \geq
+  * -\delta \f$, keeps \f$ d'_a \geq -\delta \f$, and no tolerance is
+  * taken off the distances. Hence the bound of the dual solution in a
+  * state \f$ s \f$ [see the comments of PlanningSearchSolver] rises from
+  * \f$ h_P( s ) \f$ to
   * \f[
   *   h_T( s ) = h_P( s ) + \sum_i \bar{d}_i( n_i( s ) ) \; ,
   * \f]
