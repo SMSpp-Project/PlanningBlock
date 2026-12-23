@@ -241,9 +241,10 @@ class Potentials {
 
  /// keeps p, unless intPSSMaxPot are kept, and returns whether it is kept;
  /// throws if it and those kept do not bound each other's values, unless
- /// one of the two is a table, which can exceed a value of the inner Solver
- /// below that of its relaxation (e.g., an inexact one), and then p is not
- /// kept, counted by refused()
+ /// the one that exceeds the value of the other is a table, which can
+ /// exceed a value of the inner Solver below that of its relaxation (e.g.,
+ /// an inexact one), and then p is not kept, counted by refused() if it is
+ /// a table
  bool add( const Pot & p ) {
   std::unique_lock lock( f_mutex );
   if( v_c.size() >= f_max )
@@ -252,15 +253,18 @@ class Potentials {
   places( p.s , is );
   for( std::size_t k = 0 ; f_check && ( k < v_c.size() ) ; ++k ) {
    places( v_s[ k ] , ip );
-   if( ( value( v_c[ k ] , v_pi.data() + k * f_n , is ) > p.v + tol( p.v ) )
-       || ( value( p.c , p.pi.data() , ip ) > v_v[ k ] + tol( v_v[ k ] ) ) ) {
-    if( p.t || v_t[ k ] ) {
-     f_refused.fetch_add( 1 , std::memory_order_relaxed );
-     return( false );
-     }
+   const bool old = value( v_c[ k ] , v_pi.data() + k * f_n , is ) >
+                    p.v + tol( p.v );
+   const bool now = value( p.c , p.pi.data() , ip ) >
+                    v_v[ k ] + tol( v_v[ k ] );
+   if( ( old && ! v_t[ k ] ) || ( now && ! p.t ) )
     throw( std::logic_error( "PlanningSearchSolver: the dual solution of "
 			     "the inner Solver does not agree with its "
 			     "bound" ) );
+   if( old || now ) {
+    if( p.t )
+     f_refused.fetch_add( 1 , std::memory_order_relaxed );
+    return( false );
     }
    }
   v_pi.insert( v_pi.end() , p.pi.begin() , p.pi.end() );

@@ -1093,7 +1093,7 @@ void dual_tables( PlanningBlock & p , const std::string & sn , bool exact )
  try {
   ( void ) tables();
   }
- catch( std::logic_error & ) {
+ catch( PlanningBlock::NegativeReducedCost & ) {
   thrown = true;
   }
  check( thrown , sn + "a negative reduced cost refused" );

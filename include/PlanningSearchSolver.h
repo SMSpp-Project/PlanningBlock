@@ -131,10 +131,10 @@ namespace SMSpp_di_unipi_it
  * dual solutions kept, bit 1 for the last one of intPSSLastPot, at one
  * Dijkstra per MCFBlock each time a dual solution is read. The check of the
  * dual solutions kept against each other's values then applies to
- * \f$ h_T \f$, a disagreement in which a table is involved being no error
- * (a table can exceed a lower bound of the inner Solver below the value of
- * its relaxation, e.g., one of a bundle method stopped at a gap): the new
- * dual solution is then not kept. Besides, a dual solution keeps its
+ * \f$ h_T \f$, a bound that exceeds a value being no error if it is that of
+ * a table (a table can exceed a lower bound of the inner Solver below the
+ * value of its relaxation, e.g., one of a bundle method stopped at a gap):
+ * the new dual solution is then not kept. Besides, a dual solution keeps its
  * potentials, i.e., \f$ h_P \f$, if its tables give more than the lower
  * bound of the inner Solver in the state where it has been computed, or if
  * PlanningBlock::get_dual_distances() refuses its reduced costs, i.e., an
