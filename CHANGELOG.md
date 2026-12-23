@@ -428,6 +428,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PlanningSearchSolver` has no bound on the states stored with
+  `intMaxIter` at `Inf< int >()`, the default of `Solver`, as with 0: a
+  `ComputeConfig` with `f_diff` 0, which gives it that default, made the
+  search size `CLOSED` for 2^31 - 1 states and fail with `std::bad_alloc`
+
 - `PlanningSearchSolver`, `PlanningRelaxationSolver` and
   `FastDownwardSolver` keep in view all the `set_par()` and `get_*_par()` of
   their base, by index and by name, which those they redefine hid when the
