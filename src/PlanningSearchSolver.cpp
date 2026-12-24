@@ -1466,8 +1466,6 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
   using Open = std::conditional_t< Buckets ,
 				   pbefs::IndexBucketOpenList< NodeT > ,
 				   pbefs::HeapOpenList< NodeT > >;
-  static_assert( pbefs::PruningDomain< W > ,
-		 "search: the searches do not see the stubborn sets" );
   // A* or HDA*, below u (if finite) after the UBPhase, within t seconds
   // (0: no limit) and until stop is set, if given
   const auto optimal = [ & ]( double u , double t ,
@@ -1553,6 +1551,11 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
   return( x );
   };
 
+ // the searches see the stubborn sets of both domains, checked here, as
+ // in the lambda solve the check makes Clang 18 crash
+ static_assert( pbefs::PruningDomain< D > &&
+		pbefs::PruningDomain< pbefs::DeadEndPruningDomain< D > > ,
+		"search: the searches do not see the stubborn sets" );
  const D d( task , heur , pruning );
  SolutionT sol;
  if( deadends && heur.has_dead_ends() ) {
