@@ -60,8 +60,10 @@
  * reachable state, the flows of kStatic and kGroups carry the optimal plan,
  * kTimeExpanded and kStar and the pruning by h^2 refuse the task, and each
  * PlanningSearchSolver of PSSBSCfg-Cond.txt finds the optimal plan (7 and
- * 3) or refuses its saturated cost partitioning; on a task written here,
- * the last effect that fires on a variable wins.
+ * 3), on lights.sas the saturated cost partitionings over the projections
+ * with at most the expansions of h = 0, or refuses the Cartesian
+ * abstractions; on a task written here, the last effect that fires on a
+ * variable wins.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -2043,7 +2045,9 @@ bool same_semantics( const PlanningBlock & p )
 /// every reachable state, the flows of kStatic and kGroups carry the
 /// optimal plan, kTimeExpanded and kStar refuse the task, prune_task()
 /// skips it, and each PlanningSearchSolver of PSSBSCfg-Cond.txt finds the
-/// optimal plan or, with intPSSHeur or intPSSMaxSCP 3 to 5, refuses it
+/// optimal plan, on lights.sas with the projections of intPSSHeur and
+/// intPSSMaxSCP 3 and 5 at most the expansions of h = 0, or with the
+/// Cartesian abstractions of intPSSHeur 4 refuses it
 
 void test_conditional_effects( void )
 {
@@ -2176,6 +2180,7 @@ void test_conditional_effects( void )
   load( p , file );
   const auto slvs = attach( p , "PSSBSCfg-Cond.txt" );
   check( ! slvs.empty() , std::string( file ) + ": PSSBSCfg-Cond.txt" );
+  long ucs = -1;
   for( auto slv : slvs ) {
    auto s = dynamic_cast< PSS * >( slv );
    if( ! s )
@@ -2192,7 +2197,7 @@ void test_conditional_effects( void )
                           ", intPSSMaxSCP " + par( PSS::intPSSMaxSCP ) +
                           ", intPSSUBSearch " + par( PSS::intPSSUBSearch ) +
                           ": ";
-   if( ( heur >= 3 ) || ( maxscp > 0 ) ) {
+   if( ( heur == 4 ) || ( maxscp == 4 ) ) {
     bool thrown = false;
     try {
      s->compute();
@@ -2208,6 +2213,15 @@ void test_conditional_effects( void )
 	  ( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
 	  p.is_plan( s->get_plan() , & cost ) &&
 	  ( std::abs( cost - opt ) < 1e-9 ) , sn + "the optimal plan" );
+   // the expansions of A* with h = 0, the first row, bound those of the
+   // projections on lights.sas
+   const bool scp = ( heur >= 3 ) || ( maxscp > 0 );
+   if( ucs < 0 )
+    ucs = s->get_elapsed_iterations();
+   else
+    if( scp && ( std::string( file ) == "lights.sas" ) )
+     check( s->get_elapsed_iterations() <= ucs ,
+	    sn + "at most the expansions of h = 0" );
    }
   p.unregister_Solvers( true );
   }

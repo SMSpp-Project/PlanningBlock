@@ -75,8 +75,8 @@ On a task with conditional effects the flows with no time index have an
 arc to each value an operator may give (sound, weaker than without), the
 structures over a horizon refuse the task, the pruning by h^2 is skipped,
 LM-cut drops the conditions, and `PlanningSearchSolver` runs without
-strong stubborn sets and refuses the abstractions of `intPSSHeur` and
-`intPSSMaxSCP` 3 to 5.
+strong stubborn sets, with the projections alone of `intPSSHeur` and
+`intPSSMaxSCP` 3 and 5, and refuses the Cartesian abstractions of 4.
 
 
 ## Getting started

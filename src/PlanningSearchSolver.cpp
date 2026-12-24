@@ -1934,16 +1934,20 @@ int PlanningSearchSolver::compute( bool changedvars )
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
  const PlanningSASTask task( *f_pb );
 
- // with conditional effects: no abstraction yet, no strong stubborn sets
+ // the cost partitionings of intPSSHeur 3 to 5, or of intPSSMaxSCP; with
+ // conditional effects only the projections, no strong stubborn sets
  const bool condeff = task.has_conditional_effects();
- const bool scpheur = ( ( f_heur >= 3 ) && ( f_heur <= 5 ) ) ||
-                      ( ( f_maxscp > 0 ) && ( f_heur >= 0 ) &&
-			( f_heur <= 2 ) );
- if( condeff && scpheur )
+ const bool scph = ( f_heur >= 3 ) && ( f_heur <= 5 );
+ const bool maxh = ( f_maxscp > 0 ) && ( f_heur >= 0 ) && ( f_heur <= 2 );
+ const int scp = scph ? f_heur : maxh ? f_maxscp : 0;
+ if( condeff && ( scp == 4 ) )
   throw( std::invalid_argument( "PlanningSearchSolver::compute: the "
-				"abstractions of intPSSHeur and intPSSMaxSCP "
-				"3 to 5 are not defined on a task with "
-				"conditional effects" ) );
+				"Cartesian abstractions of intPSSHeur and "
+				"intPSSMaxSCP 4 are not defined on a task "
+				"with conditional effects" ) );
+ if( condeff && ( scp == 5 ) && f_log )
+  *f_log << "PlanningSearchSolver: conditional effects, the projections "
+	    "alone" << std::endl;
  if( condeff && f_stubborn && f_log )
   *f_log << "PlanningSearchSolver: conditional effects, no strong stubborn "
 	    "sets" << std::endl;
@@ -1955,13 +1959,10 @@ int PlanningSearchSolver::compute( bool changedvars )
   heur.transport_root( f_troots );
  if( f_heur == 2 )
   heur.sample( f_sample );
- // the cost partitionings of intPSSHeur 3 to 5, or of intPSSMaxSCP
- const bool scph = ( f_heur >= 3 ) && ( f_heur <= 5 );
- const bool maxh = ( f_maxscp > 0 ) && ( f_heur >= 0 ) && ( f_heur <= 2 );
- const int scp = scph ? f_heur : maxh ? f_maxscp : 0;
  if( scp > 0 )
   heur.build_scp( task , scp == 4 ? 0 : std::max( f_scpsize , 1 ) ,
-		  scp != 3 , f_cartinit != 0 , f_cartstates , f_carttrans ,
+		  ( scp != 3 ) && ! condeff , f_cartinit != 0 , f_cartstates ,
+		  f_carttrans ,
 		  f_carttime ,
 		  f_scporders , f_scpgreedy != 0 );
  StubbornPruning pruning;

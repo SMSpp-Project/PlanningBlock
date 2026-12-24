@@ -276,10 +276,15 @@ namespace SMSpp_di_unipi_it
  * PlanningSASTask: the strong stubborn sets are off whatever intPSSStubborn
  * is (their interference assumes that an operator changes only the
  * variables of its unconditional effects), with a line in the log if there
- * is one, and intPSSHeur 3, 4 and 5, as intPSSMaxSCP 3, 4 and 5, throw
- * std::invalid_argument, the abstractions of the task not being defined
- * on conditional effects yet; intPSSHeur 0 to 2 use the relaxation of the
- * structure, which kStatic and kGroups define on them [see PlanningBlock].
+ * is one. The projections of intPSSHeur and intPSSMaxSCP 3 are defined on
+ * them, an operator having a transition from an abstract state to each
+ * one that the values left by its effects there give (an effect being
+ * false, sure or open by its conditions on the pattern), which keeps the
+ * cost partitionings admissible; the Cartesian abstractions are not, so
+ * that intPSSHeur and intPSSMaxSCP 4 throw std::invalid_argument and 5
+ * are the same as 3, with a line in the log if there is one. intPSSHeur 0
+ * to 2 use the relaxation of the structure, which kStatic and kGroups
+ * define on them [see PlanningBlock].
  *
  * With intPSSUBSearch 1 or 2 (0, the default, for none) a satisficing
  * search over the same states, with the same heuristic, gives a plan

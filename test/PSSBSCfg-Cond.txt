@@ -6,10 +6,12 @@
 # rotate.sas), one Solver per variant, each from PSSCfg.txt with only the
 # parameters of its variant changed: A* with no heuristic (h = 0), with the
 # strong stubborn sets asked for (which stay off on these tasks), HDA* on
-# two workers and the satisficing search of intPSSUBSearch before A*, each
-# finding the optimal plan; and the saturated cost partitionings of
-# intPSSHeur 3 to 5 and of intPSSMaxSCP 3, which compute() refuses on them
-# (test_conditional_effects()).
+# two workers and the satisficing search of intPSSUBSearch before A*, and
+# the saturated cost partitionings over the projections of intPSSHeur 3 and
+# 5 (the projections alone on these tasks) and of intPSSMaxSCP 3 and 5,
+# each finding the optimal plan, those of the projections with at most the
+# expansions of A* with h = 0; and the Cartesian abstractions of
+# intPSSHeur 4, which compute() refuses on them (test_conditional_effects()).
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -18,19 +20,20 @@ BlockSolverConfig     # exact type of the Configuration object
 
 1  # the BlockSolverConfig is a "differential" one
 
-8  # number of (the names of) Solver in this BlockSolverConfig
+9  # number of (the names of) Solver in this BlockSolverConfig
 
 # now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
 PlanningSearchSolver  # 1st: A*, h = 0
 PlanningSearchSolver  # 2nd: A*, stubborn sets asked for
 PlanningSearchSolver  # 3rd: HDA* on two workers
 PlanningSearchSolver  # 4th: A*, intPSSUBSearch 1
-PlanningSearchSolver  # 5th: intPSSHeur 3, refused
+PlanningSearchSolver  # 5th: intPSSHeur 3
 PlanningSearchSolver  # 6th: intPSSHeur 4, refused
-PlanningSearchSolver  # 7th: intPSSHeur 5, refused
-PlanningSearchSolver  # 8th: intPSSMaxSCP 3, refused
+PlanningSearchSolver  # 7th: intPSSHeur 5, the projections alone
+PlanningSearchSolver  # 8th: intPSSMaxSCP 3
+PlanningSearchSolver  # 9th: intPSSMaxSCP 5, the projections alone
 
-8  # number of ComputeConfig in this BlockSolverConfig
+9  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -151,7 +154,7 @@ intPSSUBSearch  1  # the greedy best-first search
 # pointer to the "extra" Configuration
 *  # [none]
 
-# 5: SCP over the projections, refused
+# 5: SCP over the projections
 *PSSCfg.txt +
 
 1  # f_diff == 1 ==> only the entries below are changed
@@ -159,7 +162,7 @@ intPSSUBSearch  1  # the greedy best-first search
 1  # number of integer parameters
 
 # now all the integer parameters
-intPSSHeur  3  # refused on these tasks
+intPSSHeur  3  # the projections
 
 0  # number of double parameters
 
@@ -227,7 +230,7 @@ intPSSHeur  4  # refused on these tasks
 # pointer to the "extra" Configuration
 *  # [none]
 
-# 7: SCP over both, refused
+# 7: SCP over both, the projections alone on these tasks
 *PSSCfg.txt +
 
 1  # f_diff == 1 ==> only the entries below are changed
@@ -235,7 +238,7 @@ intPSSHeur  4  # refused on these tasks
 1  # number of integer parameters
 
 # now all the integer parameters
-intPSSHeur  5  # refused on these tasks
+intPSSHeur  5  # the projections alone on these tasks
 
 0  # number of double parameters
 
@@ -265,7 +268,7 @@ intPSSHeur  5  # refused on these tasks
 # pointer to the "extra" Configuration
 *  # [none]
 
-# 8: h = 0 maxed with the projections, refused
+# 8: h = 0 maxed with the projections
 *PSSCfg.txt +
 
 1  # f_diff == 1 ==> only the entries below are changed
@@ -273,7 +276,45 @@ intPSSHeur  5  # refused on these tasks
 1  # number of integer parameters
 
 # now all the integer parameters
-intPSSMaxSCP  3  # refused on these tasks
+intPSSMaxSCP  3  # the projections
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 9: h = 0 maxed with both, the projections alone on these tasks
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intPSSMaxSCP  5  # the projections alone on these tasks
 
 0  # number of double parameters
 

@@ -24,8 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PlanningH2::kSkipped`, LM-cut drops the conditions, the transport rows
   count a conditional producer only if it fixes the variable, and no
   consumer with a conditional effect on the variable of the fact, and
-  `PlanningSearchSolver` runs without strong stubborn sets and throws
-  `std::invalid_argument` with `intPSSHeur` or `intPSSMaxSCP` 3 to 5;
+  `PlanningSearchSolver` runs without strong stubborn sets, with the
+  projections alone of `intPSSHeur` and `intPSSMaxSCP` 3 and 5 [see PBeFS]
+  and throws `std::invalid_argument` with the Cartesian abstractions of 4;
   test/lights.sas and test/rotate.sas, of optimal costs 7 and 3, are the
   unit test cases
 
@@ -511,7 +512,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes instead of 40 with a state of one word); a value that does not fit
   throws `std::overflow_error`
 
-- PBeFS at the commit `f2c68a0` (`PB_PBEFS_COMMIT`), with ADS at `832fea8`
+- PBeFS at the commit `3bd3123` (`PB_PBEFS_COMMIT`), with ADS at `832fea8`
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
