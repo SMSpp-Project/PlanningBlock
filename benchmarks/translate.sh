@@ -10,9 +10,11 @@
 #   The domains of the suite are split into <shards> shards by their          #
 #   position in the sorted list, and shard <shard> (from 0) is translated:    #
 #   each task goes to <out dir>/<domain>/<task>.sas, and the line             #
-#   "<domain> <task> <status> <seconds>" to <out dir>/manifest-<shard>.txt,   #
-#   the status being ok, timeout or error. The versions are pinned by the     #
-#   variables below, and so is the time limit of a task.                      #
+#   "<domain> <task> <status> <seconds> <axioms> <conditional effects>" to    #
+#   <out dir>/manifest-<shard>.txt, the status being ok, timeout or error,    #
+#   and the two counts those of the task translated (- if it is not). The     #
+#   versions are pinned by the variables below, and so is the time limit of   #
+#   a task.                                                                   #
 #                                                                             #
 ###############################################################################
 
@@ -54,6 +56,27 @@ domain_of() {
   return 1
 }
 
+# the axioms and the conditional effects of a translated task: the rules,
+# and the effects of the operators with at least one condition
+counts() {
+  python3 - "$1" <<'PY'
+import sys
+lines = open(sys.argv[1]).read().split('\n')
+axioms = sum(1 for l in lines if l == 'begin_rule')
+conds, i = 0, 0
+while i < len(lines):
+    if lines[i] == 'begin_operator':
+        i += 2
+        i += int(lines[i]) + 1
+        n = int(lines[i])
+        for e in lines[i + 1:i + 1 + n]:
+            conds += int(e.split()[0]) > 0
+        i += n
+    i += 1
+print(axioms, conds)
+PY
+}
+
 for i in "${!domains[@]}"; do
   [ $(( i % shards )) -eq "$shard" ] || continue
   dom="${domains[$i]}"
@@ -79,8 +102,14 @@ for i in "${!domains[@]}"; do
         status=timeout
       fi
     fi
-    [ "$status" = ok ] || rm -f "$out/$dom/$name.sas"
-    echo "$dom $name $status $(( $(date +%s) - start ))" >> "$manifest"
+    secs=$(( $(date +%s) - start ))
+    if [ "$status" = ok ]; then
+      c="$(counts "$out/$dom/$name.sas")"
+    else
+      rm -f "$out/$dom/$name.sas"
+      c="- -"
+    fi
+    echo "$dom $name $status $secs $c" >> "$manifest"
   done
 done
 
