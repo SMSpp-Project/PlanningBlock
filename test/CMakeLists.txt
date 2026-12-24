@@ -25,19 +25,24 @@ smspp_copy_runtime(${modName}_unit_test)
 
 # the driver of Fast Downward, if it is installed, for FastDownwardSolver,
 # with the interpreter that runs it (Windows does not run a script by its
-# first line)
+# first line), both written as string parameters into the BlockSolverConfig
+# that the test reads [see FDBSCfg.txt.in]; with no driver the test is given
+# none, and leaves FastDownwardSolver out
 find_program(FAST_DOWNWARD_DRIVER NAMES fast-downward.py fast-downward)
 find_package(Python3 COMPONENTS Interpreter QUIET)
-if (NOT FAST_DOWNWARD_DRIVER)
-    set(FAST_DOWNWARD_DRIVER "")
-endif ()
-set(FAST_DOWNWARD_PYTHON "")
-if (FAST_DOWNWARD_DRIVER AND Python3_Interpreter_FOUND)
-    set(FAST_DOWNWARD_PYTHON ${Python3_EXECUTABLE})
+set(FD_BSCFG "")
+if (FAST_DOWNWARD_DRIVER)
+    set(FD_NSTR 1)
+    set(FD_STRS "strFDDriver  ${FAST_DOWNWARD_DRIVER}")
+    if (Python3_Interpreter_FOUND)
+        set(FD_NSTR 2)
+        string(APPEND FD_STRS "\nstrFDPython  ${Python3_EXECUTABLE}")
+    endif ()
+    configure_file(FDBSCfg.txt.in FDBSCfg.txt @ONLY)
+    set(FD_BSCFG ${CMAKE_CURRENT_BINARY_DIR}/FDBSCfg.txt)
 endif ()
 add_test(NAME ${modName}_unit_test
-         COMMAND ${modName}_unit_test ${FAST_DOWNWARD_DRIVER}
-                 ${FAST_DOWNWARD_PYTHON}
+         COMMAND ${modName}_unit_test ${FD_BSCFG}
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # The label lets the module CI select exactly the tests exercising this

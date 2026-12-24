@@ -141,7 +141,10 @@ class PlanningStepChange : public PlanningBlockChange
  * the enumeration is a uniform-cost one. If the state agrees with the
  * goal, the prefix is a plan, of cost \f$ g \f$, and the node is solved
  * (the costs are nonnegative); if the inner Solver finds no plan from the
- * state, or no operator applies to it, the node is empty.
+ * state, or no operator applies to it, the node is empty, i.e., compute()
+ * returns kInfeasible with get_lb() = +INF, the bound by which an
+ * enumerative Solver fences it (with no bound, an empty node would prove
+ * nothing [see BranchAndXSolver]).
  *
  * branch() gives one PlanningStepChange for each available operator that
  * applies to the state, i.e., whose prevail conditions and preconditions
@@ -152,8 +155,9 @@ class PlanningStepChange : public PlanningBlockChange
  * than that of another prefix reaching it seen before is an empty node: the
  * plans through it are no better than those through the other one, i.e.,
  * the duplicates of the graph of the states are pruned as A* does with its
- * CLOSED list. The table of the states is that of this Solver, i.e., of
- * one worker of a parallel enumeration. */
+ * CLOSED list, and a node so pruned is an empty one. The table of the
+ * states is that of this Solver, i.e., of one worker of a parallel
+ * enumeration. */
 
 class PlanningRelaxationSolver : public Solver , public RelaxationSolver
 {

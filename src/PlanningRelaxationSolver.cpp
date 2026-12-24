@@ -285,8 +285,10 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  if( f_transp ) {
   auto [ it , fresh ] = m_seen.try_emplace( s , f_g );
   if( ! fresh ) {
-   if( it->second < f_g )
+   if( it->second < f_g ) {
+    f_lb = Inf< OFValue >();
     return( kInfeasible );
+    }
    it->second = f_g;
    }
   }
@@ -301,8 +303,10 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  bool any = false;
  for( Index o = 0 ; ( o < f_pb->get_NOps() ) && ( ! any ) ; ++o )
   any = applies( o );
- if( ! any )
+ if( ! any ) {
+  f_lb = Inf< OFValue >();
   return( kInfeasible );
+  }
 
  // with no inner Solver, the cost of the prefix alone
  if( f_bscfg.empty() ) {
@@ -314,8 +318,10 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  attach_inner();
  ++f_evals;
  const int st = f_inner->compute( changedvars );
- if( ( st == kInfeasible ) || ( st == kUnbounded ) )
+ if( ( st == kInfeasible ) || ( st == kUnbounded ) ) {
+  f_lb = Inf< OFValue >();
   return( kInfeasible );
+  }
  if( ( st < kOK ) || ( st >= kError ) )
   return( st );
  double h = f_inner->get_lb();

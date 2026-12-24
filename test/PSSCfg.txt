@@ -1,0 +1,55 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - PSSCfg.txt  - - - - - - - - - - - - - - - -
+#
+# ComputeConfig of the PlanningSearchSolver of the unit test of PlanningBlock
+# (PSSBSCfg.txt): A* on one worker, with all the successors (no stubborn
+# sets), no satisficing search before it, and every other parameter at its
+# default, i.e., the inner Solver in every state (intPSSHeur 0), which with
+# no str_PSS_BSCfg gives h = 0. Each row of PSSBSCfg.txt changes only what
+# makes its variant.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+ComputeConfig # exact type of the ComputeConfig object
+
+0  # f_diff == 0 ==> all non-provided parameters are set to the default value
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    1   # A*, one worker
+intPSSStubborn  0   # all the successors
+intPSSUBSearch  0   # no satisficing search
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - END PSSCfg.txt  - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
