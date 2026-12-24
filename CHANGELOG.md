@@ -55,7 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   projections alone of `intPSSHeur` and `intPSSMaxSCP` 3 and 5 [see PBeFS]
   and throws `std::invalid_argument` with the Cartesian abstractions of 4;
   test/lights.sas and test/rotate.sas, of optimal costs 7 and 3, are the
-  unit test cases
+  unit test cases, where the `FastDownwardSolver` of A* with LM-cut, which
+  Fast Downward does not run on conditional effects, refuses them and the
+  new one of blind A* in `FDBSCfg.txt.in` solves them
 
 - `PlanningSASTask`, the task of a `PlanningBlock` in the compact form of a
   search: its states packed in words of bits, the operators applicable to
