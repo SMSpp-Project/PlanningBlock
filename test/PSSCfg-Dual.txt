@@ -1,0 +1,54 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - PSSCfg-Dual.txt - - - - - - - - - - - - - - -
+#
+# ComputeConfig of the PlanningSearchSolver of the unit test of PlanningBlock
+# (PSSBSCfg-Tables.txt) with the dual solutions of the TableTestSolver of
+# test.cpp as its heuristic: PSSCfg.txt with the strong stubborn sets, the
+# BlockSolverConfig HeurBSCfg-Dual.txt of the heuristic and the potentials of
+# the last dual solution (intPSSLastPot 1). Each row of PSSBSCfg-Tables.txt
+# changes only intPSSHeur and intPSSDualTables.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1  # strong stubborn sets
+intPSSLastPot   1  # the potentials of the last dual solution
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+1  # number of string parameters
+
+# now all the string parameters
+str_PSS_BSCfg  HeurBSCfg-Dual.txt  # the TableTestSolver
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END PSSCfg-Dual.txt - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

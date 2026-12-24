@@ -1,0 +1,701 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - PSSBSCfg-Max.txt  - - - - - - - - - - - - - - -
+#
+# BlockSolverConfig of the unit test of PlanningBlock (test.cpp) for the cost
+# partitionings of PlanningSearchSolver maxed with the heuristic of
+# intPSSHeur 0 and 1, with no inner Solver (test_search_max()), each from
+# PSSCfg.txt with the strong stubborn sets and only the parameters of its
+# variant changed: the uniform-cost search, the saturated cost partitioning
+# (SCP) of intPSSHeur 3 to 5 alone, and that of intPSSMaxSCP 3 to 5 maxed
+# with intPSSHeur 0 and 1, with intPSSLPMemo 100, on one worker and on two.
+# The test reads the parameters of each row to compare the expansions.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one
+
+16  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+PlanningSearchSolver  # 1st: uniform-cost search
+PlanningSearchSolver  # 2nd: intPSSHeur 3 alone
+PlanningSearchSolver  # 3rd: intPSSHeur 4 alone
+PlanningSearchSolver  # 4th: intPSSHeur 5 alone
+PlanningSearchSolver  # 5th: intPSSHeur 0, intPSSMaxSCP 3, intPSSLPMemo 100
+PlanningSearchSolver  # 6th: intPSSHeur 1, intPSSMaxSCP 3, intPSSLPMemo 100
+PlanningSearchSolver  # 7th: intPSSHeur 0, intPSSMaxSCP 4, intPSSLPMemo 100
+PlanningSearchSolver  # 8th: intPSSHeur 1, intPSSMaxSCP 4, intPSSLPMemo 100
+PlanningSearchSolver  # 9th: intPSSHeur 0, intPSSMaxSCP 5, intPSSLPMemo 100
+PlanningSearchSolver  # 10th: intPSSHeur 1, intPSSMaxSCP 5, intPSSLPMemo 100
+# 11th: intPSSHeur 0, intPSSMaxSCP 3, intPSSLPMemo 100, 2 workers
+PlanningSearchSolver
+# 12th: intPSSHeur 1, intPSSMaxSCP 3, intPSSLPMemo 100, 2 workers
+PlanningSearchSolver
+# 13th: intPSSHeur 0, intPSSMaxSCP 4, intPSSLPMemo 100, 2 workers
+PlanningSearchSolver
+# 14th: intPSSHeur 1, intPSSMaxSCP 4, intPSSLPMemo 100, 2 workers
+PlanningSearchSolver
+# 15th: intPSSHeur 0, intPSSMaxSCP 5, intPSSLPMemo 100, 2 workers
+PlanningSearchSolver
+# 16th: intPSSHeur 1, intPSSMaxSCP 5, intPSSLPMemo 100, 2 workers
+PlanningSearchSolver
+
+16  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# 1: uniform-cost search
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1  # strong stubborn sets
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 2: intPSSHeur 3 alone
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1  # strong stubborn sets
+intPSSHeur      3  # SCP, projections
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 3: intPSSHeur 4 alone
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1  # strong stubborn sets
+intPSSHeur      4  # SCP, Cartesian abstractions
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 4: intPSSHeur 5 alone
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1  # strong stubborn sets
+intPSSHeur      5  # SCP, projections and Cartesian abstractions
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 5: intPSSHeur 0, intPSSMaxSCP 3, intPSSLPMemo 100
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1    # strong stubborn sets
+intPSSMaxSCP    3    # maxed with SCP, projections
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 6: intPSSHeur 1, intPSSMaxSCP 3, intPSSLPMemo 100
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+4  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1    # strong stubborn sets
+intPSSHeur      1    # lazy A*, no inner Solver here
+intPSSMaxSCP    3    # maxed with SCP, projections
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 7: intPSSHeur 0, intPSSMaxSCP 4, intPSSLPMemo 100
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1    # strong stubborn sets
+intPSSMaxSCP    4    # maxed with SCP, Cartesian abstractions
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 8: intPSSHeur 1, intPSSMaxSCP 4, intPSSLPMemo 100
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+4  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1    # strong stubborn sets
+intPSSHeur      1    # lazy A*, no inner Solver here
+intPSSMaxSCP    4    # maxed with SCP, Cartesian abstractions
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 9: intPSSHeur 0, intPSSMaxSCP 5, intPSSLPMemo 100
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+3  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1    # strong stubborn sets
+intPSSMaxSCP    5    # maxed with SCP, projections and Cartesian abstractions
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 10: intPSSHeur 1, intPSSMaxSCP 5, intPSSLPMemo 100
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+4  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1    # strong stubborn sets
+intPSSHeur      1    # lazy A*, no inner Solver here
+intPSSMaxSCP    5    # maxed with SCP, projections and Cartesian abstractions
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 11: intPSSHeur 0, intPSSMaxSCP 3, intPSSLPMemo 100, 2 workers
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+4  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2    # HDA*, two workers
+intPSSStubborn  1    # strong stubborn sets
+intPSSMaxSCP    3    # maxed with SCP, projections
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 12: intPSSHeur 1, intPSSMaxSCP 3, intPSSLPMemo 100, 2 workers
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+5  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2    # HDA*, two workers
+intPSSStubborn  1    # strong stubborn sets
+intPSSHeur      1    # lazy A*, no inner Solver here
+intPSSMaxSCP    3    # maxed with SCP, projections
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 13: intPSSHeur 0, intPSSMaxSCP 4, intPSSLPMemo 100, 2 workers
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+4  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2    # HDA*, two workers
+intPSSStubborn  1    # strong stubborn sets
+intPSSMaxSCP    4    # maxed with SCP, Cartesian abstractions
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 14: intPSSHeur 1, intPSSMaxSCP 4, intPSSLPMemo 100, 2 workers
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+5  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2    # HDA*, two workers
+intPSSStubborn  1    # strong stubborn sets
+intPSSHeur      1    # lazy A*, no inner Solver here
+intPSSMaxSCP    4    # maxed with SCP, Cartesian abstractions
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 15: intPSSHeur 0, intPSSMaxSCP 5, intPSSLPMemo 100, 2 workers
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+4  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2    # HDA*, two workers
+intPSSStubborn  1    # strong stubborn sets
+intPSSMaxSCP    5    # maxed with SCP, projections and Cartesian abstractions
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 16: intPSSHeur 1, intPSSMaxSCP 5, intPSSLPMemo 100, 2 workers
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+5  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2    # HDA*, two workers
+intPSSStubborn  1    # strong stubborn sets
+intPSSHeur      1    # lazy A*, no inner Solver here
+intPSSMaxSCP    5    # maxed with SCP, projections and Cartesian abstractions
+intPSSLPMemo    100  # memo of the linear programs
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# end of BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - END PSSBSCfg-Max.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

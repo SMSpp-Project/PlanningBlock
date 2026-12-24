@@ -486,7 +486,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PRSCfg.txt` or `PSSCfg.txt`, rather than setting them in the code;
   the driver of Fast Downward and its interpreter, which CMake finds, are
   written by CMake from `FDBSCfg.txt.in` into the `FDBSCfg.txt` of the
-  build directory, whose path is the argument of the test
+  build directory, whose path is the argument of the test; so are the
+  `PlanningSearchSolver` with the tables of the dual solutions, from
+  `PSSBSCfg-Tables.txt` on `PSSCfg-Dual.txt`, the case picked by
+  `intPSSHeur` and `intPSSDualTables`, those of `intPSSMaxSCP`, from
+  `PSSBSCfg-Max.txt`, compared by their parameters, and the wrong
+  `intPSSMaxSCP` refused, from `PSSBSCfg-Bad.txt`
 
 - `PlanningSearchSolver`, `PlanningRelaxationSolver` and
   `FastDownwardSolver` keep in view all the `set_par()` and `get_*_par()` of

@@ -30,9 +30,10 @@
  * or with the saturated cost partitioning over projections, over Cartesian
  * abstractions or over both as the heuristic, and with the satisficing
  * search before A*; the cost partitionings maxed with the heuristic of
- * intPSSHeur 0 and 1 [see intPSSMaxSCP] find them with at most the
- * expansions of the uniform-cost search and of the cost partitionings
- * alone.
+ * intPSSHeur 0 and 1 [see intPSSMaxSCP], each a PlanningSearchSolver of
+ * PSSBSCfg-Max.txt, find them with at most the expansions of the
+ * uniform-cost search and of the cost partitionings alone, and that of
+ * PSSBSCfg-Bad.txt refuses its intPSSMaxSCP.
  * On random small tasks, with operators of zero cost among them, the LM-cut
  * heuristic of PlanningLMCut is checked against the optimal cost in every
  * state, each of its landmarks against the plans, and the h^2 mutexes of
@@ -41,12 +42,13 @@
  * a dual solution written here [see PlanningBlock::get_dual_distances()]
  * bound the optimal cost from below in every state (on line.sas they are
  * equal to it), do not depend on the potentials of the dual solution, and
- * give bounds h_P <= h_T; PlanningSearchSolver, with a CDASolver written
- * here that gives such dual solutions, keeps their tables, refuses those
- * above their own bound and those that disagree with the ones kept, and
- * finds the optimal plans. On line.sas and gripper.sas, the landmark rows
- * follow the initial state and are satisfied by the optimal plans, also with
- * the options read from BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
+ * give bounds h_P <= h_T; each PlanningSearchSolver of PSSBSCfg-Tables.txt,
+ * with a CDASolver written here that gives such dual solutions, keeps
+ * their tables, refuses those above their own bound and those that
+ * disagree with the ones kept, and finds the optimal plans. On line.sas
+ * and gripper.sas, the landmark rows follow the initial state and are
+ * satisfied by the optimal plans, also with the options read from
+ * BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
  * transport row is violated by the operators of random walks, the optimal
  * plan without the moves of the robot violates some, and the rows added
  * follow the initial state.
@@ -62,6 +64,8 @@
 /*--------------------------------------------------------------------------*/
 
 #include <algorithm>
+
+#include <array>
 
 #include <cmath>
 
@@ -1222,7 +1226,9 @@ namespace {
 
 /*--------------------------------------------------------------------------*/
 /// PlanningSearchSolver with the dual solutions of TableTestSolver
-/// (HeurBSCfg-Dual.txt) as their tables [see intPSSDualTables] on kStatic:
+/// (HeurBSCfg-Dual.txt) as their tables [see intPSSDualTables] on kStatic,
+/// each case run by the row of PSSBSCfg-Tables.txt with its intPSSHeur and
+/// intPSSDualTables:
 /// exact ones are all kept as tables, which every bit of intPSSDualTables
 /// makes for the dual solutions it names alone; those whose tables exceed
 /// their own bound are refused; with bounds below the value of the dual
@@ -1244,17 +1250,18 @@ void test_tables_search( void )
   load( p , file );
   SC sc( { PlanningBlock::kStatic , 10 } );
   p.set_structure( & sc );
-  auto s = dynamic_cast< PlanningSearchSolver * >(
-		    Solver::new_Solver( "PlanningSearchSolver" ) );
-  check( s , sn + " (the Solver factory)" );
-  if( ! s )
+  PlanningSearchSolver * s = nullptr;
+  for( auto slv : attach( p , "PSSBSCfg-Tables.txt" ) )
+   if( auto t = dynamic_cast< PlanningSearchSolver * >( slv ) )
+    if( ( t->get_int_par( PlanningSearchSolver::intPSSHeur ) == heur ) &&
+	( t->get_int_par( PlanningSearchSolver::intPSSDualTables ) ==
+	  tables ) )
+     s = t;
+  check( s , sn + " (the row of PSSBSCfg-Tables.txt)" );
+  if( ! s ) {
+   p.unregister_Solvers( true );
    return;
-  p.register_Solver( s );
-  s->set_par( PlanningSearchSolver::str_PSS_BSCfg ,
-	      std::string( "HeurBSCfg-Dual.txt" ) );
-  s->set_par( PlanningSearchSolver::intPSSHeur , heur );
-  s->set_par( PlanningSearchSolver::intPSSLastPot , 1 );
-  s->set_par( PlanningSearchSolver::intPSSDualTables , tables );
+   }
   TableTestSolver::f_mode = mode;
   bool thrown = false;
   int st = Solver::kError;
@@ -1858,30 +1865,41 @@ void test_search( const char * file , double opt )
 
 /*--------------------------------------------------------------------------*/
 
-/// the states expanded by PlanningSearchSolver on threads workers for the
-/// optimal plan of cost opt, with intPSSHeur heur, intPSSMaxSCP maxscp and
-/// intPSSLPMemo memo, no inner Solver and one order of the cost
-/// partitionings; -1 if the plan is not optimal
+/// the parameters of a row of PSSBSCfg-Max.txt: intMaxThread, intPSSHeur,
+/// intPSSMaxSCP and intPSSLPMemo
 
-long expanded( const char * file , double opt , int threads , int heur ,
-	       int maxscp , int memo )
+using MaxKey = std::array< int , 4 >;
+
+/// the states expanded for the optimal plan of cost opt by each
+/// PlanningSearchSolver of PSSBSCfg-Max.txt, with no inner Solver and one
+/// order of the cost partitionings, by its parameters; -1 if the plan is
+/// not optimal
+
+std::map< MaxKey , long > expanded( const char * file , double opt )
 {
+ using PSS = PlanningSearchSolver;
+ std::map< MaxKey , long > e;
  PlanningBlock p;
  load( p , file );
- auto s = dynamic_cast< PlanningSearchSolver * >(
-		    Solver::new_Solver( "PlanningSearchSolver" ) );
- p.register_Solver( s );
- s->set_par( Solver::intMaxThread , threads );
- s->set_par( PlanningSearchSolver::intPSSHeur , heur );
- s->set_par( PlanningSearchSolver::intPSSMaxSCP , maxscp );
- s->set_par( PlanningSearchSolver::intPSSLPMemo , memo );
- double cost;
- const bool ok = ( s->compute() == Solver::kOK ) &&
-                 ( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
-                 p.is_plan( s->get_plan() , & cost ) &&
-                 ( std::abs( cost - opt ) < 1e-9 ) &&
-                 ( s->get_lp_memo_hits() == 0 );
- const long e = ok ? s->get_elapsed_iterations() : -1;
+ const auto slvs = attach( p , "PSSBSCfg-Max.txt" );
+ check( ! slvs.empty() , std::string( file ) + ": PSSBSCfg-Max.txt" );
+ for( auto slv : slvs ) {
+  auto s = dynamic_cast< PSS * >( slv );
+  check( s , std::string( file ) + ": a PlanningSearchSolver" );
+  if( ! s )
+   continue;
+  double cost;
+  const bool ok = ( s->compute() == Solver::kOK ) &&
+                  ( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
+                  p.is_plan( s->get_plan() , & cost ) &&
+                  ( std::abs( cost - opt ) < 1e-9 ) &&
+                  ( s->get_lp_memo_hits() == 0 );
+  e[ { s->get_int_par( Solver::intMaxThread ) ,
+       s->get_int_par( PSS::intPSSHeur ) ,
+       s->get_int_par( PSS::intPSSMaxSCP ) ,
+       s->get_int_par( PSS::intPSSLPMemo ) } ] =
+   ok ? s->get_elapsed_iterations() : -1;
+  }
  p.unregister_Solvers( true );
  return( e );
  }
@@ -1889,24 +1907,31 @@ long expanded( const char * file , double opt , int threads , int heur ,
 /// intPSSMaxSCP: the cost partitionings of intPSSHeur 3 to 5 maxed with
 /// the heuristic of intPSSHeur 0 and 1 (here 0, with no inner Solver) give
 /// the optimal plan, on one worker with at most the expansions of the
-/// uniform-cost search and of the cost partitionings alone; the parameters
-/// by name, and a wrong intPSSMaxSCP refused
+/// uniform-cost search and of the cost partitionings alone, each a row of
+/// PSSBSCfg-Max.txt; the parameters by name, and the wrong intPSSMaxSCP of
+/// PSSBSCfg-Bad.txt refused
 
 void test_search_max( const char * file , double opt )
 {
  const std::string sn = std::string( file ) + ", PlanningSearchSolver "
                         "with intPSSMaxSCP: ";
- const long ucs = expanded( file , opt , 1 , 0 , 0 , 0 );
+ const auto rows = expanded( file , opt );
+ // the expansions of the row of these parameters, -2 if there is none
+ const auto row = [ & ]( int threads , int heur , int maxscp , int memo ) {
+  const auto it = rows.find( { threads , heur , maxscp , memo } );
+  return( it == rows.end() ? -2L : it->second );
+  };
+ const long ucs = row( 1 , 0 , 0 , 0 );
  check( ucs >= 0 , sn + "the uniform-cost search" );
  for( int k : { 3 , 4 , 5 } ) {
   const std::string sk = sn + std::to_string( k ) + ", ";
-  const long alone = expanded( file , opt , 1 , k , 0 , 0 );
+  const long alone = row( 1 , k , 0 , 0 );
   check( alone >= 0 , sk + "intPSSHeur " + std::to_string( k ) + " alone" );
   for( int heur : { 0 , 1 } ) {
-   const long both = expanded( file , opt , 1 , heur , k , 100 );
+   const long both = row( 1 , heur , k , 100 );
    check( ( both >= 0 ) && ( both <= ucs ) && ( both <= alone ) ,
 	  sk + "intPSSHeur " + std::to_string( heur ) + ", the expansions" );
-   check( expanded( file , opt , 2 , heur , k , 100 ) >= 0 ,
+   check( row( 2 , heur , k , 100 ) >= 0 ,
 	  sk + "intPSSHeur " + std::to_string( heur ) + " on 2 workers" );
    }
   }
@@ -1919,12 +1944,11 @@ void test_search_max( const char * file , double opt )
 
  PlanningBlock p;
  load( p , file );
- auto w = Solver::new_Solver( "PlanningSearchSolver" );
- p.register_Solver( w );
- w->set_par( PlanningSearchSolver::intPSSMaxSCP , 2 );
+ const auto bad = attach( p , "PSSBSCfg-Bad.txt" );
  bool thrown = false;
  try {
-  w->compute();
+  if( ! bad.empty() )
+   bad.front()->compute();
   }
  catch( std::invalid_argument & ) {
   thrown = true;
