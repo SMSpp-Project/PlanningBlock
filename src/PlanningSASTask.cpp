@@ -133,10 +133,32 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
   return( ( a.var < b.var ) || ( ( a.var == b.var ) &&
 				 ( a.value < b.value ) ) );
   };
+ // the facts of v_cond from v_cond[ cb ], as words of a state
+ const auto by_words = [ & ]( std::size_t cb ) {
+  for( auto k = cb ; k < v_cond.size() ; ++k ) {
+   const auto & f = v_field[ v_cond[ k ].var ];
+   if( ! f.mask )
+    continue;
+   auto it = std::find_if( v_condw.begin() + v_ceff.back().f_wbeg ,
+			   v_condw.end() , [ & ]( const WordBits & b ) {
+			    return( b.word == f.word ); } );
+   if( it == v_condw.end() ) {
+    v_condw.push_back( { f.word , 0 , 0 } );
+    it = v_condw.end() - 1;
+    }
+   it->mask |= f.mask << f.shift;
+   it->bits |= Word( v_cond[ k ].value ) << f.shift;
+   }
+  };
+ f_condeff = pb.has_conditional_effects();
  v_prebeg.push_back( 0 );
  v_effbeg.push_back( 0 );
  v_effwbeg.push_back( 0 );
- std::vector< Fact > pre , eff;
+ v_reffbeg.push_back( 0 );
+ if( f_condeff )
+  v_cebeg.push_back( 0 );
+ std::vector< Fact > pre , eff , cnd;
+ std::vector< int > last( n , -1 );  // the last unconditional effect
  for( Block::Index o = 0 ; o < pb.get_NOps() ; ++o ) {
   if( ! pb.get_available( o ) )
    continue;
@@ -145,11 +167,9 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
   eff.clear();
   for( const auto & [ v , d ] : op.f_prevail )
    pre.push_back( value_of( v , d ) );
-  for( const auto & e : op.f_effect ) {
+  for( const auto & e : op.f_effect )
    if( e.f_pre >= 0 )
     pre.push_back( value_of( e.f_var , Block::Index( e.f_pre ) ) );
-   eff.push_back( value_of( e.f_var , e.f_post ) );
-   }
   std::sort( pre.begin() , pre.end() , by_var );
   pre.erase( std::unique( pre.begin() , pre.end() ,
 			  []( const Fact & a , const Fact & b ) {
@@ -160,18 +180,78 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
 			  []( const Fact & a , const Fact & b ) {
 			   return( a.var == b.var ); } ) != pre.end() )
    continue;  // two values of a variable: it never applies
+
+  // the value of v in pre( o ), -1 if none
+  const auto in_pre = [ & ]( std::uint32_t v ) -> int {
+   auto it = std::lower_bound( pre.begin() , pre.end() , Fact{ v , 0 } ,
+			       by_var );
+   return( ( ( it != pre.end() ) && ( it->var == v ) ) ? int( it->value )
+	                                               : -1 );
+   };
+  // each effect: -1 if it never fires, 0 if it always does, 1 otherwise,
+  // with the conditions that pre( o ) does not imply
+  const auto & effs = op.f_effect;
+  std::vector< int > kind( effs.size() , 0 );
+  std::vector< std::vector< Fact > > cond( effs.size() );
+  for( std::size_t i = 0 ; i < effs.size() ; ++i ) {
+   for( const auto & [ w , d ] : effs[ i ].f_cond ) {
+    const auto c = value_of( w , d );
+    const int p = in_pre( c.var );
+    if( p == int( c.value ) )
+     continue;
+    if( ( p >= 0 ) ||
+	std::any_of( cond[ i ].begin() , cond[ i ].end() ,
+		     [ & ]( const Fact & x ) {
+		      return( ( x.var == c.var ) && ( x.value != c.value ) );
+		      } ) ) {
+     kind[ i ] = -1;
+     break;
+     }
+    cond[ i ].push_back( c );
+    kind[ i ] = 1;
+    }
+   if( kind[ i ] == 0 )
+    last[ effs[ i ].f_var ] = int( i );
+   }
+  // the unconditional effects, one per variable, the last one on it
+  eff.clear();
+  for( std::size_t i = 0 ; i < effs.size() ; ++i )
+   if( ( kind[ i ] == 0 ) && ( last[ effs[ i ].f_var ] == int( i ) ) )
+    eff.push_back( value_of( effs[ i ].f_var , effs[ i ].f_post ) );
   std::sort( eff.begin() , eff.end() , by_var );
-  eff.erase( std::unique( eff.begin() , eff.end() ,
+  // the relaxed effects: these and those of the conditional effects after
+  // the last unconditional one on their variable
+  cnd = eff;
+  for( std::size_t i = 0 ; i < effs.size() ; ++i )
+   if( ( kind[ i ] == 1 ) && ( last[ effs[ i ].f_var ] < int( i ) ) ) {
+    const auto f = value_of( effs[ i ].f_var , effs[ i ].f_post );
+    cnd.push_back( f );
+    v_ceff.push_back( { f , { 0 , 0 , 0 } ,
+			std::uint32_t( v_cond.size() ) , 0 ,
+			std::uint32_t( v_condw.size() ) , 0 } );
+    const auto cb = v_cond.size();
+    std::sort( cond[ i ].begin() , cond[ i ].end() , by_var );
+    v_cond.insert( v_cond.end() , cond[ i ].begin() , cond[ i ].end() );
+    by_words( cb );
+    auto & ce = v_ceff.back();
+    ce.f_cend = std::uint32_t( v_cond.size() );
+    ce.f_wend = std::uint32_t( v_condw.size() );
+    if( const auto & fd = v_field[ f.var ] ; fd.mask )
+     ce.f_w = { fd.word , fd.mask << fd.shift , Word( f.value ) << fd.shift };
+    }
+  for( const auto & e : effs )
+   last[ e.f_var ] = -1;
+  std::sort( cnd.begin() , cnd.end() , by_var );
+  cnd.erase( std::unique( cnd.begin() , cnd.end() ,
 			  []( const Fact & a , const Fact & b ) {
 			   return( ( a.var == b.var ) &&
 				   ( a.value == b.value ) ); } ) ,
-	     eff.end() );
-  if( std::adjacent_find( eff.begin() , eff.end() ,
-			  []( const Fact & a , const Fact & b ) {
-			   return( a.var == b.var ); } ) != eff.end() )
-   throw( std::invalid_argument( "PlanningSASTask::PlanningSASTask: the "
-				 "operator " + op.f_name + " gives two "
-				 "values to a variable" ) );
+	     cnd.end() );
+  v_reff.insert( v_reff.end() , cnd.begin() , cnd.end() );
+  v_reffbeg.push_back( std::uint32_t( v_reff.size() ) );
+  if( f_condeff )
+   v_cebeg.push_back( std::uint32_t( v_ceff.size() ) );
+
   v_pbop.push_back( o );
   v_cost.push_back( op.f_cost );
   f_integer = f_integer && ( op.f_cost == std::floor( op.f_cost ) );
@@ -240,7 +320,7 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
  for( std::uint32_t o = 0 ; o < nops ; ++o ) {
   for( const auto & p : preconditions( o ) )
    ++v_conbeg[ atom( p.var , p.value ) + 1 ];
-  for( const auto & e : effects( o ) )
+  for( const auto & e : relaxed_effects( o ) )
    if( achieves( o , e ) )
     ++v_achbeg[ atom( e.var , e.value ) + 1 ];
   }
@@ -253,9 +333,35 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
  for( std::uint32_t o = 0 ; o < nops ; ++o ) {
   for( const auto & p : preconditions( o ) )
    v_con[ fc[ atom( p.var , p.value ) ]++ ] = o;
-  for( const auto & e : effects( o ) )
+  for( const auto & e : relaxed_effects( o ) )
    if( achieves( o , e ) )
     v_ach[ fa[ atom( e.var , e.value ) ]++ ] = o;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningSASTask::apply_conditional( std::uint32_t o , Word * s ) const
+{
+ // the conditions are tested on the words before o
+ thread_local std::vector< Word > old;
+ old.assign( s , s + f_words );
+ for( auto k = v_effwbeg[ o ] ; k < v_effwbeg[ o + 1 ] ; ++k ) {
+  const auto & e = v_effw[ k ];
+  s[ e.word ] = ( s[ e.word ] & ~e.mask ) | e.bits;
+  }
+ for( auto k = v_cebeg[ o ] ; k < v_cebeg[ o + 1 ] ; ++k ) {
+  const auto & c = v_ceff[ k ];
+  bool fires = true;
+  for( auto j = c.f_wbeg ; j < c.f_wend ; ++j ) {
+   const auto & w = v_condw[ j ];
+   if( ( old[ w.word ] & w.mask ) != w.bits ) {
+    fires = false;
+    break;
+    }
+   }
+  if( fires && c.f_w.mask )
+   s[ c.f_w.word ] = ( s[ c.f_w.word ] & ~c.f_w.mask ) | c.f_w.bits;
   }
  }
 
@@ -390,6 +496,9 @@ void PlanningSASTask::applicable( const Word * s ,
 void PlanningSASTask::strong_stubborn_set( const Word * s ,
 				  std::vector< std::uint32_t > & ops ) const
 {
+ if( f_condeff )  // the interference does not hold
+  return;
+
  thread_local StubbornMarks m;
  m.start( v_cost.size() , v_atombeg.back() );
  const auto st = m.stamp;
@@ -517,7 +626,7 @@ PlanningFactLandmarks::PlanningFactLandmarks( const PlanningSASTask & task )
  for( std::uint32_t o = 0 ; o < no ; ++o ) {
   for( const auto & f : task.preconditions( o ) )
    con[ atom( f ) ].push_back( o );
-  for( const auto & f : task.effects( o ) )
+  for( const auto & f : task.relaxed_effects( o ) )
    ach[ atom( f ) ].push_back( o );
   left[ o ] = std::uint32_t( task.preconditions( o ).size() );
   }
@@ -540,7 +649,7 @@ PlanningFactLandmarks::PlanningFactLandmarks( const PlanningSASTask & task )
   queue.push_back( a );
   }
  const auto fire = [ & ]( std::uint32_t o , std::uint32_t l ) {
-  for( const auto & f : task.effects( o ) )
+  for( const auto & f : task.relaxed_effects( o ) )
    if( v_layer[ atom( f ) ] == kUnreached ) {
     v_layer[ atom( f ) ] = l;
     queue.push_back( atom( f ) );
@@ -592,7 +701,7 @@ PlanningFactLandmarks::PlanningFactLandmarks( const PlanningSASTask & task )
    }
   if( ! ready )
    continue;
-  for( const auto & f : task.effects( o ) ) {
+  for( const auto & f : task.relaxed_effects( o ) ) {
    const auto p = atom( f );
    if( v_layer[ p ] == 0 )
     continue;
@@ -682,7 +791,7 @@ std::vector< std::vector< char > > PlanningFactLandmarks::possibly_before(
  std::vector< std::uint32_t > left( no );
  std::vector< char > off( no , 0 );
  for( std::uint32_t o = 0 ; o < no ; ++o ) {
-  for( const auto & f : task.effects( o ) )
+  for( const auto & f : task.relaxed_effects( o ) )
    if( atom( f ) == la )
     off[ o ] = 1;
   if( off[ o ] )
@@ -700,7 +809,7 @@ std::vector< std::vector< char > > PlanningFactLandmarks::possibly_before(
    }
   };
  const auto fire = [ & ]( std::uint32_t o ) {
-  for( const auto & f : task.effects( o ) )
+  for( const auto & f : task.relaxed_effects( o ) )
    reach( atom( f ) );
   };
  for( std::uint32_t v = 0 ; v < n ; ++v )

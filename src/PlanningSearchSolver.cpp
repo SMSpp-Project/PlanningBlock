@@ -399,6 +399,25 @@ class SASFactoredView {
   return( f_task.operator_name( o ) );
   }
 
+ [[nodiscard]] bool has_conditional_effects( void ) const {
+  return( f_task.has_conditional_effects() );
+  }
+
+ /// the conditional effects of o, their conditions as FactoredFact
+ template< class F >
+ void for_each_conditional_effect( std::uint32_t o , F && f ) const {
+  using Fact = PlanningSASTask::Fact;
+  std::vector< pbefs::FactoredFact > c;
+  f_task.for_each_conditional_effect( o , [ & ]( std::uint32_t v ,
+						 std::uint32_t d ,
+						 std::span< const Fact > cf ) {
+   c.clear();
+   for( const auto & x : cf )
+    c.push_back( { x.var , x.value } );
+   f( v , d , std::span< const pbefs::FactoredFact >( c ) );
+   } );
+  }
+
  private:
 
  const PlanningSASTask & f_task;
@@ -408,6 +427,7 @@ class SASFactoredView {
 
 static_assert( pbefs::BulkFactoredDomain< SASFactoredView > );
 static_assert( pbefs::NamedFactoredDomain< SASFactoredView > );
+static_assert( pbefs::ConditionalFactoredDomain< SASFactoredView > );
 
 /*--------------------------------------------------------------------------*/
 
@@ -1913,6 +1933,21 @@ int PlanningSearchSolver::compute( bool changedvars )
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
  const PlanningSASTask task( *f_pb );
+
+ // with conditional effects: no abstraction yet, no strong stubborn sets
+ const bool condeff = task.has_conditional_effects();
+ const bool scpheur = ( ( f_heur >= 3 ) && ( f_heur <= 5 ) ) ||
+                      ( ( f_maxscp > 0 ) && ( f_heur >= 0 ) &&
+			( f_heur <= 2 ) );
+ if( condeff && scpheur )
+  throw( std::invalid_argument( "PlanningSearchSolver::compute: the "
+				"abstractions of intPSSHeur and intPSSMaxSCP "
+				"3 to 5 are not defined on a task with "
+				"conditional effects" ) );
+ if( condeff && f_stubborn && f_log )
+  *f_log << "PlanningSearchSolver: conditional effects, no strong stubborn "
+	    "sets" << std::endl;
+
  TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
 		     f_lastpot != 0 , task.integer_costs() , f_tstate ,
 		     f_dualtables , f_lpmemo );
@@ -1930,7 +1965,8 @@ int PlanningSearchSolver::compute( bool changedvars )
 		  f_carttime ,
 		  f_scporders , f_scpgreedy != 0 );
  StubbornPruning pruning;
- const StubbornPruning * const pr = f_stubborn ? & pruning : nullptr;
+ const StubbornPruning * const pr = ( f_stubborn && ! condeff ) ? & pruning
+                                                                  : nullptr;
  const bool lazy = ( f_heur == 1 );
  const auto limit = f_maxiter == Inf< int >() ? std::size_t( 0 ) :
                     std::size_t( std::max( f_maxiter , 0 ) );

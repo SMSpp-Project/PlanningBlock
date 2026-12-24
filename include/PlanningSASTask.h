@@ -55,8 +55,19 @@ namespace SMSpp_di_unipi_it
  * available ones, renumbered from 0 [see pb_operator()]: the precondition
  * pre( o ) of the operator o is the set of the facts \f$ v = d \f$ of its
  * prevail conditions and of the values its effects require, eff( o ) that
- * of the values its effects give, and an operator whose conditions ask two
- * values of a variable, which never applies, is left out.
+ * of the values its unconditional effects give, and an operator whose
+ * conditions ask two values of a variable, which never applies, is left
+ * out. A conditional effect [see PlanningBlock] whose conditions all are in
+ * pre( o ) is unconditional, one with a condition that disagrees with
+ * pre( o ) is left out, and the others keep the conditions that pre( o )
+ * does not imply; for each variable, the effects before the last
+ * unconditional one on it are left out, so that eff( o ) has one value per
+ * variable and the conditional effects on it come after, in the order of
+ * the PlanningBlock, the last that fires winning: applying eff( o ) first
+ * and then the conditional effects in their order, as a
+ * ConditionalFactoredDomain of PBeFS does, gives the successor of the
+ * PlanningBlock, an effect overridden by a later unconditional one being
+ * the one left out.
  *
  * A state is packed in words() words of 64 bits, each variable v in a
  * field of \f$ \lceil \log_2 | D_v | \rceil \f$ bits of one word (none if
@@ -88,12 +99,22 @@ namespace SMSpp_di_unipi_it
  * consumers, once per state. A search that expands only the operators of
  * the set of each state keeps an optimal plan.
  *
+ * With conditional effects, apply() tests the conditions of the
+ * conditional effects of o on the words of the state before o (by masks,
+ * as the goal), and then writes the unconditional effects and those that
+ * fire; strong_stubborn_set() does not prune, since its interference
+ * assumes that an operator changes only the variables of eff( o ).
+ *
  * The PlanningSASTask also reads as a factored description of the task:
  * num_variables(), range(), num_operators(), operator_cost(),
  * preconditions(), effects(), for_each_precondition(), for_each_effect(),
  * for_each_goal_fact(), operator_name() and values() are the members that
- * a search domain over it passes on to the abstractions. All the const
- * members may be called by many threads at once. */
+ * a search domain over it passes on to the abstractions, with
+ * has_conditional_effects() and for_each_conditional_effect() for the
+ * conditional effects; relaxed_effects() gives eff( o ) and the values of
+ * the conditional effects of o, i.e., the effects of the relaxation that
+ * drops their conditions. All the const members may be called by many
+ * threads at once. */
 
 class PlanningSASTask
 {
@@ -157,10 +178,38 @@ class PlanningSASTask
 				   v_prebeg[ o + 1 ] - v_prebeg[ o ] ) );
   }
 
- /// the effects of the operator o, by increasing variable
+ /// the unconditional effects of the operator o, by increasing variable
  [[nodiscard]] std::span< const Fact > effects( std::uint32_t o ) const {
   return( std::span< const Fact >( v_eff.data() + v_effbeg[ o ] ,
 				   v_effbeg[ o + 1 ] - v_effbeg[ o ] ) );
+  }
+
+ /// the effects of the operator o with the conditions dropped, those
+ /// unconditional and the values of the conditional ones, by increasing
+ /// variable and value
+ [[nodiscard]] std::span< const Fact > relaxed_effects( std::uint32_t o )
+  const {
+  return( std::span< const Fact >( v_reff.data() + v_reffbeg[ o ] ,
+				   v_reffbeg[ o + 1 ] - v_reffbeg[ o ] ) );
+  }
+
+ /// true if some operator has a conditional effect
+ [[nodiscard]] bool has_conditional_effects( void ) const {
+  return( f_condeff );
+  }
+
+ /// calls f( v , d , c ) for each conditional effect of o, setting v to d
+ /// if the state satisfies the facts of the span c, in their order
+ template< class F >
+ void for_each_conditional_effect( std::uint32_t o , F && f ) const {
+  if( ! f_condeff )
+   return;
+  for( auto k = v_cebeg[ o ] ; k < v_cebeg[ o + 1 ] ; ++k ) {
+   const auto & c = v_ceff[ k ];
+   f( c.f_eff.var , c.f_eff.value ,
+      std::span< const Fact >( v_cond.data() + c.f_cbeg ,
+			       c.f_cend - c.f_cbeg ) );
+   }
   }
 
  /// calls f( v , d ) for each fact of the precondition of o
@@ -224,6 +273,10 @@ class PlanningSASTask
 
  /// applies the operator o to the state s, in place, with no check
  void apply( std::uint32_t o , Word * s ) const {
+  if( f_condeff && ( v_cebeg[ o ] < v_cebeg[ o + 1 ] ) ) {
+   apply_conditional( o , s );
+   return;
+   }
   for( auto k = v_effwbeg[ o ] ; k < v_effwbeg[ o + 1 ] ; ++k ) {
    const auto & e = v_effw[ k ];
    s[ e.word ] = ( s[ e.word ] & ~e.mask ) | e.bits;
@@ -251,7 +304,8 @@ class PlanningSASTask
 
  /// reduces ops, the operators applicable to the state s by increasing
  /// index, to those of a strong stubborn set of s [see the class
- /// comments], keeping their order; s must not be a goal
+ /// comments], keeping their order; s must not be a goal. With conditional
+ /// effects ops is left as it is
  void strong_stubborn_set( const Word * s ,
 			   std::vector< std::uint32_t > & ops ) const;
 
@@ -286,6 +340,21 @@ class PlanningSASTask
 
  static constexpr std::uint32_t kNone = 0xFFFFFFFF;  ///< no node, variable
 
+ /// a conditional effect: the fact it gives, written by f_w, if the state
+ /// before the operator satisfies the facts v_cond[ f_cbeg , f_cend ), i.e.,
+ /// the words v_condw[ f_wbeg , f_wend )
+ struct CondEffect {
+  Fact f_eff;
+  WordBits f_w;
+  std::uint32_t f_cbeg;
+  std::uint32_t f_cend;
+  std::uint32_t f_wbeg;
+  std::uint32_t f_wend;
+  };
+
+ /// apply() of an operator with conditional effects
+ void apply_conditional( std::uint32_t o , Word * s ) const;
+
  /// the node of the generator of the operators in ops, the first
  /// v_genpos[ o ] preconditions of each o tested above it
  std::uint32_t build_node( std::vector< std::uint32_t > & ops );
@@ -316,6 +385,14 @@ class PlanningSASTask
  std::vector< std::uint32_t > v_effbeg;    ///< where those of o start
  std::vector< WordBits > v_effw;           ///< the effects, by word
  std::vector< std::uint32_t > v_effwbeg;   ///< where those of o start
+ std::vector< Fact > v_reff;               ///< the relaxed effects
+ std::vector< std::uint32_t > v_reffbeg;   ///< where those of o start
+
+ bool f_condeff = false;                   ///< some effect is conditional
+ std::vector< CondEffect > v_ceff;         ///< the conditional effects
+ std::vector< std::uint32_t > v_cebeg;     ///< where those of o start
+ std::vector< Fact > v_cond;               ///< their conditions
+ std::vector< WordBits > v_condw;          ///< the same, by word
 
  std::vector< Fact > v_goal;               ///< the goal
  std::vector< WordBits > v_goalw;          ///< the goal, by word
@@ -363,7 +440,11 @@ class PlanningSASTask
  * relaxed exploration reaches a fact, 0 for those of s0, and
  * possibly_before() the facts that it reaches with no operator that
  * achieves a given fact, i.e., those that may be true before that fact is
- * first true (Seipp and Helmert, JAIR 2018). */
+ * first true (Seipp and Helmert, JAIR 2018). The effects of an operator
+ * are its relaxed effects [see PlanningSASTask::relaxed_effects()], i.e.,
+ * a conditional effect gives its fact whatever its conditions: a plan of
+ * the task is one of this relaxation, whose landmarks are thus landmarks of
+ * the task. */
 
 class PlanningFactLandmarks
 {
