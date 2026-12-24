@@ -360,6 +360,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_fast_downward.sh` and `.ps1` take `--toolchain`
+  (`-Toolchain`), the toolchain of `toolchains.tsv` of the umbrella that
+  `INSTALL.sh` and `INSTALL.ps1` give them (by default the one of the
+  system), whose compiler builds Fast Downward and Scorpion; `.ps1` refuses
+  an argument that is none of its parameters, which it took by position
+
 - `tools/install_fast_downward.sh` and `.ps1` take the latest release of Fast
   Downward at run time, and the fallback of its record of `deps.tsv` of the
   umbrella when the latest cannot be read, and Scorpion at the commit of its

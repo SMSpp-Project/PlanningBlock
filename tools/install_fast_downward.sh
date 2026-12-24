@@ -12,19 +12,20 @@
 #        ./install_fast_downward.sh [--prefix=<dir>] [--version=<release>]    #
 #                                   [--with-scorpion] [--jobs=<n>]            #
 #                                   [--system] [--env-file=<file>]            #
+#                                   [--toolchain=<t>]                         #
 #                                                                             #
-#    It needs git, CMake, a C++ compiler and Python 3. The LP heuristics of   #
-#    Fast Downward are built if CPLEX is found (the variable cplex_DIR of     #
-#    the environment, which the installation scripts of the umbrella set      #
-#    when they have installed CPLEX) and left out otherwise. With --system    #
-#    (when run as root) it links fast-downward.py into /usr/local/bin. It     #
-#    accepts the arguments common to the installers of the modules of SMS++   #
-#    (also --backend, which it does not use), exits with 0 when the planners  #
-#    are there, 1 on failure and 2 on a wrong argument, writes the prefix     #
-#    (FASTDOWNWARD_ROOT) and the directory of fast-downward.py (BINDIR) into  #
-#    the --env-file, and prints how to put fast-downward.py on the PATH,      #
-#    where FastDownwardSolver looks for it by default; the driver of          #
-#    Scorpion is given to it by strFDDriver.                                  #
+#    It needs git, CMake, a C++ compiler (that of the toolchain of            #
+#    --toolchain) and Python 3. The LP heuristics of Fast Downward are built  #
+#    if CPLEX is found (the variable cplex_DIR of the environment, which the  #
+#    installation scripts of the umbrella set when they have installed CPLEX) #
+#    and left out otherwise. With --system (when run as root) it links        #
+#    fast-downward.py into /usr/local/bin. It accepts the arguments common to #
+#    the installers of the modules of SMS++ (also --backend, which it does    #
+#    not use), exits with 0 when the planners are there, 1 on failure and 2   #
+#    on a wrong argument, writes the prefix (FASTDOWNWARD_ROOT) and the       #
+#    directory of fast-downward.py (BINDIR) into the --env-file, and prints   #
+#    how to put fast-downward.py on the PATH, where FastDownwardSolver looks  #
+#    for it by default; the driver of Scorpion is given to it by strFDDriver. #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -35,7 +36,8 @@ set -Eeuo pipefail
 # ----- BEGIN smspp installer helpers --------------------------------------- #
 # The same in every tools/install_*.sh of the modules of SMS++, as the CI of  #
 # the umbrella checks: the version marker, the set-aside of an installation   #
-# replaced, and the clone at a reference.                                     #
+# replaced, the clone at a reference, the common arguments, and the           #
+# toolchain [see the toolchain helpers].                                      #
 # --------------------------------------------------------------------------- #
 
 # the installation that an error puts back [see set_aside], and the one that
@@ -122,9 +124,9 @@ git_at() {
 }
 
 # The common arguments of every installer, in $prefix, $version, $jobs,
-# $system, $env_file and $backend, the others left in the array rest; an
-# unknown one is left to the installer, which exits with 2
-prefix="" version="" jobs="" system=0 env_file="" backend=""
+# $system, $env_file, $backend and $toolchain, the others left in the array
+# rest; an unknown one is left to the installer, which exits with 2
+prefix="" version="" jobs="" system=0 env_file="" backend="" toolchain=""
 rest=()
 for arg in "$@"; do
   case "$arg" in
@@ -134,6 +136,7 @@ for arg in "$@"; do
     --system) system=1 ;;
     --env-file=*) env_file="${arg#*=}" ;;
     --backend=*) backend="${arg#*=}" ;;
+    --toolchain=*) toolchain="${arg#*=}" ;;
     *) rest+=( "$arg" ) ;;
   esac
 done
@@ -147,6 +150,40 @@ env_out() {
   if [ -n "$env_file" ]; then
     echo "$1=$2" >> "$env_file"
   fi
+}
+
+# The toolchain of --toolchain, of SMSPP_TOOLCHAIN or the default of the
+# system [see tc_default], in $toolchain, the manager of its libraries in
+# $manager, and the arguments of CMake that build with it in the array
+# tc_args [see tc_cmake_args]: called once the helpers of the tables are
+# there, it exits with 2 on a toolchain of another system
+tc_init() {
+  local a
+  toolchain=$(tc_default "$toolchain")
+  if [ "$(tc_field "$toolchain" os)" != "$(dep_os)" ]; then
+    echo "${toolchain}: no toolchain of $(dep_os) [see toolchains.tsv]" >&2
+    exit 2
+  fi
+  manager=$(tc_manager "$toolchain")
+  tc_args=()
+  while IFS= read -r a; do
+    tc_args+=( "$a" )
+  done < <(tc_cmake_args "$toolchain")
+}
+
+# Install by the manager of the toolchain the packages of the dependencies
+# $@ of packages.tsv [see pkg_install]: those of the system only with
+# --system, those of Homebrew always
+sys_install() {
+  case "$manager" in
+    "") ;;
+    brew) pkg_install brew "$@" ;;
+    *)
+      if [ "$system" -eq 1 ]; then
+        pkg_install "$manager" "$@"
+      fi
+      ;;
+  esac
 }
 # ----- END smspp installer helpers ----------------------------------------- #
 
@@ -316,6 +353,220 @@ dep_version() {
 }
 # ----- END smspp deps helpers ---------------------------------------------- #
 
+# ----- BEGIN smspp toolchain helpers --------------------------------------- #
+# The same in INSTALL.sh and in every tools/install_*.sh of the modules of    #
+# SMS++, as the CI of the umbrella checks: the fields of a toolchain, and the #
+# packages that give a dependency with a package manager, read from           #
+# toolchains.tsv and packages.tsv of the umbrella [see their heads].          #
+# --------------------------------------------------------------------------- #
+
+# toolchains.tsv and packages.tsv: $SMSPP_TOOLCHAINS and $SMSPP_PACKAGES,
+# those of the checkout that this script is in, or those of the develop of
+# the umbrella, downloaded
+for smspp_t in TOOLCHAINS PACKAGES; do
+  smspp_v="SMSPP_${smspp_t}"
+  smspp_n="$(echo "$smspp_t" | tr '[:upper:]' '[:lower:]').tsv"
+  if [ -z "${!smspp_v:-}" ] || [ ! -f "${!smspp_v:-}" ]; then
+    printf -v "$smspp_v" '%s' ""
+    smspp_here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2> /dev/null && pwd)
+    for smspp_f in "${smspp_here}/${smspp_n}" "${smspp_here}/../../${smspp_n}"
+    do
+      if [ -f "$smspp_f" ]; then
+        printf -v "$smspp_v" '%s' \
+               "$(cd "$(dirname "$smspp_f")" && pwd)/${smspp_n}"
+        break
+      fi
+    done
+    if [ -z "${!smspp_v}" ]; then
+      smspp_f=$(mktemp)
+      if curl -fsL -o "$smspp_f" \
+              "https://gitlab.com/smspp/smspp-project/-/raw/develop/${smspp_n}"
+      then
+        printf -v "$smspp_v" '%s' "$smspp_f"
+      else
+        rm -f "$smspp_f"
+      fi
+    fi
+    export "${smspp_v?}"
+  fi
+done
+
+# The field $3 (a number) of the record $2 of the table $1, nothing if it is
+# "-"; with $2 empty, the field $3 of every record whose field $4 is one of
+# the words $5 separated by "|"
+tc_record() {
+  [ -n "$1" ] && [ -f "$1" ] || return 0
+  awk -v d="$2" -v n="$3" -v k="${4:-0}" -v w="${5:-}" '
+    sub( /\\$/ , "" ) { line = line $0 " " ; next }
+    { $0 = line $0 ; line = "" }
+    /^[[:space:]]*(#|$)/ { next }
+    d == "" { if( $k ~ "^(" w ")$" ) print $n ; next }
+    $1 == d { if( $n != "-" ) print $n ; exit }' "$1"
+}
+
+# The field $2 (key, os, manager, cc, cxx, generator, modules, bootstrap or
+# tools) of the toolchain $1 of toolchains.tsv, nothing if it is "-"
+tc_field() {
+  local n
+  case "$2" in
+    key) n=1 ;; os) n=2 ;; manager) n=3 ;; cc) n=4 ;; cxx) n=5 ;;
+    generator) n=6 ;; modules) n=7 ;; bootstrap) n=8 ;; tools) n=9 ;;
+    *) return 1 ;;
+  esac
+  tc_record "${SMSPP_TOOLCHAINS:-}" "$1" "$n"
+}
+
+# The toolchains of the system $1 (linux, macos or windows), its default
+# first
+tc_keys() {
+  tc_record "${SMSPP_TOOLCHAINS:-}" "" 1 2 "$1"
+}
+
+# The toolchain $1, or else SMSPP_TOOLCHAIN in the environment, or else the
+# first toolchain of the system [see dep_os], its default
+tc_default() {
+  local t=${1:-${SMSPP_TOOLCHAIN:-}}
+  if [ -z "$t" ]; then
+    t=$(tc_keys "$(dep_os)")
+    t=${t%%$'\n'*}
+  fi
+  echo "$t"
+}
+
+# The package manager of the libraries of the toolchain $1: its field
+# manager, or on Linux that of the distribution, apt on Debian, Ubuntu and
+# their derivatives (as SMSPP_DISTRO, or else the ID and ID_LIKE of
+# /etc/os-release, say), and nothing on another one
+tc_manager() {
+  local m id="" like=""
+  m=$(tc_field "$1" manager)
+  if [ -z "$m" ] && [ "$(tc_field "$1" os)" = linux ]; then
+    if [ -n "${SMSPP_DISTRO:-}" ]; then
+      id=$SMSPP_DISTRO
+    elif [ -f /etc/os-release ]; then
+      id=$(. /etc/os-release && echo "${ID:-}")
+      like=$(. /etc/os-release && echo "${ID_LIKE:-}")
+    fi
+    case " ${id} ${like} " in
+      *" debian "* | *" ubuntu "*) m=apt ;;
+    esac
+  fi
+  echo "$m"
+}
+
+# The field $2 (name, role, modules, dir, windir, or a manager: apt, aur,
+# msys2, brew, choco, vcpkg) of the dependency $1 of packages.tsv, nothing
+# if it is "-"
+pkg_field() {
+  local n
+  case "$2" in
+    name) n=1 ;; role) n=2 ;; apt) n=3 ;; aur) n=4 ;; msys2) n=5 ;;
+    brew) n=6 ;; choco) n=7 ;; vcpkg) n=8 ;; modules) n=9 ;; dir) n=10 ;;
+    windir) n=11 ;;
+    *) return 1 ;;
+  esac
+  tc_record "${SMSPP_PACKAGES:-}" "$1" "$n"
+}
+
+# The dependencies of the role $1 (tool, core, dep, opt, build or package,
+# or some of them separated by "|") of packages.tsv, in the order of its
+# records
+pkg_names() {
+  tc_record "${SMSPP_PACKAGES:-}" "" 1 2 "$1"
+}
+
+# What the manager $2 gives of the dependency $1: the names of its packages
+# separated by ",", + if nothing is to be installed, @<Module>/<what>
+# [:<backend>] if an installer installs it, @cplex or @torch, and nothing if
+# it is not available [see packages.tsv]
+pkg_name() {
+  pkg_field "$1" "$2"
+}
+
+# The packages that the manager $1 installs for the dependencies $2, $3,
+# ..., one per line: those that an installer installs, and those that the
+# manager does not have, are left out, and on msys2 each has the prefix of
+# the environment
+pkg_list() {
+  local m=$1 d p
+  shift
+  for d in "$@"; do
+    p=$(pkg_name "$d" "$m")
+    case "$p" in
+      "" | + | @*) continue ;;
+    esac
+    for p in ${p//,/ }; do
+      if [ "$m" = msys2 ]; then
+        p="${MINGW_PACKAGE_PREFIX:-}-${p}"
+      fi
+      echo "$p"
+    done
+  done
+}
+
+# Installs by the manager $1 the packages of the dependencies $2, $3, ...
+# [see pkg_list], as root by sudo where the manager is that of the system
+# and this script does not run as root; a package cask:<name> of Homebrew
+# is the cask <name>
+pkg_install() {
+  local m=$1 p pkgs=() sudo="" formulae=() casks=()
+  shift
+  while IFS= read -r p; do
+    pkgs+=( "$p" )
+  done < <(pkg_list "$m" "$@")
+  [ "${#pkgs[@]}" -gt 0 ] || return 0
+  if [ "$m" = apt ] && [ "$(id -u)" -ne 0 ]; then
+    sudo="sudo"
+  fi
+  case "$m" in
+    apt)
+      if [ -z "${smspp_apt_updated:-}" ]; then
+        $sudo apt-get update -q
+        smspp_apt_updated=1
+      fi
+      $sudo apt-get install -y -q "${pkgs[@]}"
+      ;;
+    msys2) pacman -S --needed --noconfirm "${pkgs[@]}" ;;
+    brew)
+      for p in "${pkgs[@]}"; do
+        case "$p" in
+          cask:*) casks+=( "${p#cask:}" ) ;;
+          *) formulae+=( "$p" ) ;;
+        esac
+      done
+      if [ "${#formulae[@]}" -gt 0 ]; then
+        brew install "${formulae[@]}"
+      fi
+      if [ "${#casks[@]}" -gt 0 ]; then
+        brew install --cask "${casks[@]}"
+      fi
+      ;;
+    *)
+      echo "pkg_install: $m is not a manager that installs packages" >&2
+      return 1
+      ;;
+  esac
+}
+
+# The arguments of CMake, one per line, that make it build with the
+# toolchain $1: its generator and its compilers [see toolchains.tsv]
+tc_cmake_args() {
+  local g c
+  g=$(tc_field "$1" generator)
+  case "$g" in
+    "" | vs*) ;;
+    *) printf '%s\n' -G "$g" ;;
+  esac
+  c=$(tc_field "$1" cc)
+  [ -z "$c" ] || echo "-DCMAKE_C_COMPILER=$c"
+  c=$(tc_field "$1" cxx)
+  [ -z "$c" ] || echo "-DCMAKE_CXX_COMPILER=$c"
+}
+# ----- END smspp toolchain helpers ----------------------------------------- #
+
+# the toolchain [see tc_init]
+tc_init
+
 scorpion=0
 for arg in "${rest[@]+"${rest[@]}"}"; do
   case "$arg" in
@@ -344,7 +595,7 @@ build() {
   git clone --quiet "$url" "$dir"
   git -C "$dir" checkout --quiet "$ref"
   cmake -S "${dir}/src" -B "${dir}/builds/release" \
-        -DCMAKE_BUILD_TYPE=Release > /dev/null
+        -DCMAKE_BUILD_TYPE=Release "${tc_args[@]+"${tc_args[@]}"}" > /dev/null
   cmake --build "${dir}/builds/release" -j "$jobs"
   mark_version "$dir" "$ref"
   }
