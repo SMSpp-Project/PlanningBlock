@@ -499,17 +499,22 @@ void PlanningBlock::set_structure( Configuration * strc )
 
  // the options in the extra Configuration of the BlockConfig, if any:
  // the k of set_systematic_groups(), set_label_combination(), the landmark
- // rows, the pruning by h^2 and the rule of kChoose
+ // rows, the pruning by h^2 and the rule of kChoose, the disambiguation,
+ // the shrinking and the pair rows
  Index sys = f_sys;
  bool lcomb = f_lcomb;
  const bool lmrows = f_lmrows;
+ const std::array< bool , 3 > dbp = { f_h2dis , f_bisim , f_pairs };
  BlockSolverConfig * bsc = nullptr;
  read_options( sys , lcomb , & bsc );
  const bool new_lm = ( lmrows != f_lmrows );
  f_lmrows = lmrows;  // the new one with the structure built anew, below
+ const std::array< bool , 3 > new_dbp = { f_h2dis , f_bisim , f_pairs };
 
- // the pruning comes before the structure, which is built on the task
- if( f_h2 && ( ! f_pruned ) && ! ( AR & HasVar ) )
+ // the pruning comes before the structure, which is built on the task;
+ // the disambiguation needs its mutexes
+ if( ( ( f_h2 && ( ! f_pruned ) ) || ( f_h2dis && ( ! f_h2mx ) ) ) &&
+     ! ( AR & HasVar ) )
   prune_task( f_h2time , f_h2mem );
 
  // the choice of kChoose, made once: after the abstract representation the
@@ -518,8 +523,14 @@ void PlanningBlock::set_structure( Configuration * strc )
   st = ( AR & HasVar ) ? f_structure
                        : choose_structure( sys , lcomb , bound , bsc );
 
+ // the disambiguation, the shrinking and the pair rows as the landmark
+ // rows: the new ones with the structure built anew, below
+ f_h2dis = dbp[ 0 ];
+ f_bisim = dbp[ 1 ];
+ f_pairs = dbp[ 2 ];
+
  const bool same_opts = ( sys == f_sys ) && ( lcomb == f_lcomb ) &&
-                        ( ! new_lm );
+                        ( ! new_lm ) && ( new_dbp == dbp );
 
  if( ( st == f_structure ) && ( T == f_horizon ) && ( bound == f_bound ) &&
      same_opts && ( ( st == kNoStructure ) || is_built() ) )
@@ -538,6 +549,9 @@ void PlanningBlock::set_structure( Configuration * strc )
  f_lcomb = lcomb;
  if( new_lm )
   f_lmrows = ! f_lmrows;
+ f_h2dis = new_dbp[ 0 ];
+ f_bisim = new_dbp[ 1 ];
+ f_pairs = new_dbp[ 2 ];
  if( f_structure != kNoStructure )
   build_structure();
 
@@ -605,6 +619,14 @@ void PlanningBlock::read_options( Index & sys , bool & lcomb ,
    f_h2time = real( key , c );
   else if( key == "h2_memory" )
    f_h2mem = real( key , c );
+  else if( key == "h2_disambiguation" )
+   f_h2dis = ( integer( key , c ) != 0 );
+  else if( key == "bisimulation" )
+   f_bisim = ( integer( key , c ) != 0 );
+  else if( key == "pairs" )
+   f_pairs = ( integer( key , c ) != 0 );
+  else if( key == "pairs_eps" )
+   f_peps = real( key , c );
   else if( key == "choice_ratio" )
    f_cratio = real( key , c );
   else if( key == "choice_arcs" )
@@ -703,6 +725,9 @@ double PlanningBlock::relaxation_bound( int st , Index sys , bool lcomb ,
   pb->f_sys = sys;
   pb->f_lcomb = lcomb;
   pb->v_groups_set = v_groups_set;
+  pb->f_h2dis = f_h2dis;
+  pb->f_bisim = f_bisim;
+  pb->f_h2mx = f_h2mx;
   pb->f_structure = st;
   pb->f_bound = bound;
   pb->build_structure();
@@ -861,8 +886,15 @@ int PlanningBlock::prune_task( double max_time , double max_mbytes )
 			   "generated already, hence the task can no longer "
 			   "be changed" ) );
 
- PlanningH2 h2( *this );
- const int status = h2.compute( max_time , max_mbytes );
+ // the mutexes are kept for the disambiguation, if it is asked for: they
+ // are of facts, which the removal of operators leaves as they are
+ auto h2p = std::make_shared< PlanningH2 >( *this );
+ const auto & h2 = *h2p;
+ const int status = h2p->compute( max_time , max_mbytes );
+ if( f_h2dis )
+  f_h2mx = h2p;
+ else
+  f_h2mx.reset();
  f_pruned = true;
  f_h2mutex = h2.get_NMutexes();
  f_h2unr = h2.get_unreachable_facts();
@@ -2092,6 +2124,11 @@ void PlanningBlock::copy_into( PlanningBlock * pb ) const
  pb->v_pruned = v_pruned;
  pb->f_h2mutex = f_h2mutex;
  pb->f_h2unr = f_h2unr;
+ pb->f_h2dis = f_h2dis;
+ pb->f_bisim = f_bisim;
+ pb->f_pairs = f_pairs;
+ pb->f_peps = f_peps;
+ pb->f_h2mx = f_h2mx;
  if( f_structure != kNoStructure )
   pb->build_structure();
 
@@ -2187,6 +2224,15 @@ void PlanningBlock::map_back_solution( Block * R3B , Configuration * r3bc ,
   if( v_tcut == pb->v_tcut ) {
    auto it = pb->v_trow.begin();
    for( auto & r : v_trow )
+    r.set_dual( ( it++ )->get_dual() );
+   }
+  // the pair rows, when the two have the same ones
+  if( std::equal( v_pcut.begin() , v_pcut.end() , pb->v_pcut.begin() ,
+		  pb->v_pcut.end() , []( const auto & a , const auto & b ) {
+		   return( ( a.f_vars == b.f_vars ) &&
+			   ( a.f_coef == b.f_coef ) ); } ) ) {
+   auto it = pb->v_prow.begin();
+   for( auto & r : v_prow )
     r.set_dual( ( it++ )->get_dual() );
    }
   }
@@ -2743,6 +2789,8 @@ void PlanningBlock::clear_structure( void )
   r.clear();
  for( auto & r : v_trow )
   r.clear();
+ for( auto & r : v_prow )
+  r.clear();
  reset_static_constraints();
  reset_static_variables();
  reset_objective();
@@ -2784,10 +2832,15 @@ void PlanningBlock::clear_structure( void )
  v_tcut.clear();
  v_tptr.clear();
  s_tcut.clear();
+ v_prow.clear();
+ v_pcut.clear();
+ v_pptr.clear();
  v_rx.clear();
  v_fvars.clear();
  v_radix.clear();
  v_vfact.clear();
+ v_class.clear();
+ v_nnodes.clear();
  v_flow.clear();
  v_x.clear();
  v_xpos.clear();
@@ -2831,6 +2884,9 @@ void PlanningBlock::guts_of_destructor( void )
  v_orig.clear();
  v_pruned.clear();
  f_h2mutex = f_h2unr = 0;
+ f_h2dis = f_bisim = f_pairs = false;
+ f_peps = 1e-6;
+ f_h2mx.reset();
  delete f_lmcut;
  f_lmcut = nullptr;
  f_tpair = false;
@@ -2945,6 +3001,8 @@ Block::Index PlanningBlock::node_of( Index i ,
  Index n = 0;
  for( Index k = 0 ; k < v_fvars[ i ].size() ; ++k )
   n += s[ v_fvars[ i ][ k ] ] * v_radix[ i ][ k ];
+ if( ( i < v_class.size() ) && ( ! v_class[ i ].empty() ) )
+  return( v_class[ i ][ n ] );  // the class, in a shrunk graph
  return( n );
 
  }  // end( PlanningBlock::node_of )
@@ -3095,15 +3153,17 @@ void PlanningBlock::set_init( MF_int_sp NInit , Subset && nms ,
  const auto iPM = open_if_needed( issueMod , npm );
 
  // in the graph of each factor, the unit of supply moves from the node of
- // the old initial state to that of the new one (at step 0)
+ // the old initial state to that of the new one (at step 0), unless the
+ // two are one class of a graph shrunk by bisimulation
  static const std::vector< double > dfct = { 0 , -1 };
  for( Index k = 0 ; k < fct.size() ; ++k )
-  v_flow[ fct[ k ] ]->chg_dfcts( dfct , Subset{ old[ k ] ,
-					     node_of( fct[ k ] , v_Init ) } ,
-				 false , iPM , iAM );
+  if( const Index nw = node_of( fct[ k ] , v_Init ) ; nw != old[ k ] )
+   v_flow[ fct[ k ] ]->chg_dfcts( dfct , Subset{ old[ k ] , nw } , false ,
+				  iPM , iAM );
 
  update_landmark_rows( iAM );
  update_transport_rows( iAM );
+ update_pair_rows( iAM );
  close_if_needed( iAM , 2 );
 
  issue_mod( PlanningBlockMod::eChgInit , std::move( chg ) , rng , iPM );
@@ -3141,6 +3201,11 @@ void PlanningBlock::set_goal( MF_int_sp NGoal , Subset && nms ,
   }
  if( chg.empty() )  // nothing changes, avoid issuing the Modification
   return;
+
+ // the graphs disambiguated or shrunk hold for the goal they are built on
+ if( ( f_h2dis || f_bisim ) && ( ! v_flow.empty() ) )
+  throw( std::logic_error( _prfx + "the graphs disambiguated by h^2 or "
+			   "shrunk by bisimulation hold for their goal" ) );
 
  if( not_dry_run( issueMod ) ) {
   for( Index k = 0 ; k < chg.size() ; ++k ) {
@@ -3183,6 +3248,14 @@ void PlanningBlock::set_goal( MF_int_sp NGoal , Subset && nms ,
 			      issueAMod );
     v_flow[ i ]->open_arcs( std::move( opn ) , true , issueMod , issueAMod );
     }
+
+  // the distances of the pair rows, with the new arcs into the sinks
+  for( Index k = 0 ; k < v_pcut.size() ; ++k ) {
+   pair_distances( v_pcut[ k ] );
+   if( const double r = pair_lhs( v_pcut[ k ] ) ;
+       r != v_pptr[ k ]->get_lhs() )
+    v_pptr[ k ]->set_lhs( r , un_ModBlock( issueAMod ) );
+   }
   }
 
  if( not_dry_run( issueMod ) )
@@ -3502,6 +3575,8 @@ void PlanningBlock::build_structure( void )
  for( Index i = 0 ; i < nf ; ++i )
   for( auto v : v_fvars[ i ] )
    v_vfact[ v ].push_back( i );
+ v_class.assign( nf , {} );
+ v_nnodes.assign( nf , 0 );
 
  v_arcs.assign( no , {} );
  v_le.assign( no , {} );
@@ -3558,6 +3633,10 @@ void PlanningBlock::build_structure( void )
    // the list of the transport rows, filled by add_transport_rows()
    if( f_structure != kStar )
     f_YB->add_dynamic_constraint( v_trow , "Transport" );
+
+   // the list of the pair rows, filled by generate_dynamic_constraints()
+   if( f_pairs && ( f_structure != kStar ) )
+    f_YB->add_dynamic_constraint( v_prow , "Pair" );
    }
   else {
    // sum_o x_{o,t} <= 1 for each step t
@@ -4153,14 +4232,18 @@ void PlanningBlock::build_star( void )
 
 /*--------------------------------------------------------------------------*/
 
-MCFBlock * PlanningBlock::build_group_flow( Index i )
+void PlanningBlock::group_transitions( const std::vector< Index > & P ,
+				       std::vector< Trans > & trans ,
+				       std::vector< bool > & leo ,
+				       std::vector< double > & sinkc ) const
 {
- const auto & P = v_fvars[ i ];
- const Index N = factor_size( i );
- const Index tau = N;  // the sink, 0-based
- Subset Sn , En;
- MCFBlock::Vec_FNumber U;
- MCFBlock::Vec_CNumber C;
+ const Index no = get_NOps();
+ std::vector< Index > radix( P.size() );
+ Index N = 1;
+ for( Index k = 0 ; k < P.size() ; ++k ) {
+  radix[ k ] = N;
+  N *= v_Domain[ P[ k ] ];
+  }
 
  // the position in P of variable v, P.size() if it is not there
  const auto pos = [ & ]( Index v ) {
@@ -4168,23 +4251,63 @@ MCFBlock * PlanningBlock::build_group_flow( Index i )
   };
  // the value of the k-th variable of P in node n
  const auto val = [ & ]( Index n , Index k ) {
-  return( ( n / v_radix[ i ][ k ] ) % v_Domain[ P[ k ] ] );
+  return( ( n / radix[ k ] ) % v_Domain[ P[ k ] ] );
+  };
+
+ // the mutexes, if the graphs are disambiguated and the goal is hard
+ const PlanningH2 * mx = ( f_h2dis && f_h2mx && ( f_gpen <= 0 ) ) ?
+                         f_h2mx.get() : nullptr;
+
+ // with the mutexes, whether the facts of each node contain one, and
+ // whether those of node n contain one with a fact of f, a fact of a
+ // variable of P in f agreeing with n
+ std::vector< char > bad;
+ if( mx ) {
+  bad.assign( N , 0 );
+  for( Index n = 0 ; n < N ; ++n )
+   for( Index k = 0 ; ( k < P.size() ) && ( ! bad[ n ] ) ; ++k )
+    for( Index h = k ; h < P.size() ; ++h )
+     if( mx->is_mutex( P[ k ] , val( n , k ) , P[ h ] , val( n , h ) ) ) {
+      bad[ n ] = 1;
+      break;
+      }
+  }
+ const auto clash = [ & ]( Index n , const std::vector< Prevail > & f ) {
+  if( bad[ n ] )
+   return( true );
+  for( Index k = 0 ; k < P.size() ; ++k )
+   for( const auto & [ w , e ] : f )
+    if( ( w != P[ k ] ) && mx->is_mutex( P[ k ] , val( n , k ) , w , e ) )
+     return( true );
+  return( false );
   };
 
  // the transitions of each operator that changes some variable of P: an
  // arc from each node where o can be applied to the one it leads to, if it
  // is another one; if o can leave the node as it is, the flow on its arcs
- // is at most its count
- using Trans = std::vector< std::pair< Index , Index > >;
- std::vector< Trans > trans( get_NOps() );
- std::vector< bool > leo( get_NOps() , false );
- for( Index o = 0 ; o < get_NOps() ; ++o ) {
+ // is at most its count; with the mutexes, the node before o and its
+ // preconditions, and the node after o and the facts true after it, have
+ // none
+ trans.assign( no , {} );
+ leo.assign( no , false );
+ std::vector< Prevail > pre , post;
+ for( Index o = 0 ; o < no ; ++o ) {
   const auto & op = v_Ops[ o ];
   if( std::none_of( op.f_effect.begin() , op.f_effect.end() ,
 		    [ & ]( const Effect & e ) {
 		     return( ( e.f_pre != int( e.f_post ) ) &&
 			     ( pos( e.f_var ) < P.size() ) ); } ) )
    continue;  // o changes no variable of P
+
+  if( mx ) {
+   pre = op.f_prevail;
+   post = op.f_prevail;
+   for( const auto & e : op.f_effect ) {
+    if( e.f_pre >= 0 )
+     pre.emplace_back( e.f_var , Index( e.f_pre ) );
+    post.emplace_back( e.f_var , e.f_post );
+    }
+   }
 
   for( Index n = 0 ; n < N ; ++n ) {
    bool ok = true;
@@ -4196,9 +4319,9 @@ MCFBlock * PlanningBlock::build_group_flow( Index i )
     if( const Index k = pos( e.f_var ) ; k < P.size() ) {
      if( ( e.f_pre >= 0 ) && ( val( n , k ) != Index( e.f_pre ) ) )
       ok = false;
-     m = m - val( n , k ) * v_radix[ i ][ k ] + e.f_post * v_radix[ i ][ k ];
+     m = m - val( n , k ) * radix[ k ] + e.f_post * radix[ k ];
      }
-   if( ! ok )
+   if( ( ! ok ) || ( mx && ( clash( n , pre ) || clash( m , post ) ) ) )
     continue;
    if( m == n )
     leo[ o ] = true;
@@ -4206,6 +4329,129 @@ MCFBlock * PlanningBlock::build_group_flow( Index i )
     trans[ o ].emplace_back( n , m );
    }
   }
+
+ // the arcs into the sink: open from the nodes that agree with the goal,
+ // unless, with the mutexes, they have one with a fact of the goal; the
+ // others are closed, or with a soft goal cost the penalty
+ std::vector< int > goal( get_NVars() , -1 );
+ for( const auto & [ v , d ] : v_Goal )
+  goal[ v ] = int( d );
+ sinkc.assign( N , 0 );
+ for( Index n = 0 ; n < N ; ++n ) {
+  bool agree = true;
+  for( Index k = 0 ; k < P.size() ; ++k )
+   if( ( goal[ P[ k ] ] >= 0 ) && ( val( n , k ) != Index( goal[ P[ k ] ] ) ) )
+    agree = false;
+  if( ! agree )
+   sinkc[ n ] = ( f_gpen > 0 ) ? f_gpen : Inf< double >();
+  else
+   if( mx && clash( n , v_Goal ) )
+    sinkc[ n ] = Inf< double >();
+  }
+ }  // end( PlanningBlock::group_transitions )
+
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// the coarsest bisimulation of the graph of the transitions trans of each
+/// operator, the nodes being first split by the cost sinkc of their arc
+/// into the sink: the class of each node, and their number in K. The
+/// classes are refined by the signature of each node, its class and the
+/// set of the pairs of an operator and the class of its successor, until
+/// no class splits (Kanellakis and Smolka, Inf. Comput. 1990)
+
+using Arcs = std::vector< std::pair< Block::Index , Block::Index > >;
+
+std::vector< Block::Index > bisimulation( const std::vector< Arcs > & trans ,
+					  const std::vector< double > & sinkc ,
+					  Block::Index & K )
+{
+ using Index = Block::Index;
+ const Index N = sinkc.size();
+
+ // the successors of each node, by operator
+ std::vector< std::vector< std::pair< Index , Index > > > out( N );
+ for( Index o = 0 ; o < trans.size() ; ++o )
+  for( const auto & [ n , m ] : trans[ o ] )
+   out[ n ].emplace_back( o , m );
+
+ std::vector< Index > cls( N );
+ {
+  std::map< double , Index > id;
+  for( Index n = 0 ; n < N ; ++n )
+   cls[ n ] = id.try_emplace( sinkc[ n ] , id.size() ).first->second;
+  K = id.size();
+  }
+
+ std::vector< Index > sig;
+ std::vector< std::pair< Index , Index > > succ;
+ for( ;; ) {
+  std::map< std::vector< Index > , Index > id;
+  std::vector< Index > nc( N );
+  for( Index n = 0 ; n < N ; ++n ) {
+   succ.clear();
+   for( const auto & [ o , m ] : out[ n ] )
+    succ.emplace_back( o , cls[ m ] );
+   std::sort( succ.begin() , succ.end() );
+   succ.erase( std::unique( succ.begin() , succ.end() ) , succ.end() );
+   sig.assign( 1 , cls[ n ] );
+   for( const auto & [ o , c ] : succ ) {
+    sig.push_back( o );
+    sig.push_back( c );
+    }
+   nc[ n ] = id.try_emplace( sig , id.size() ).first->second;
+   }
+  const Index nk = id.size();
+  cls = std::move( nc );
+  if( nk == K )
+   break;
+  K = nk;
+  }
+ return( cls );
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+MCFBlock * PlanningBlock::build_group_flow( Index i )
+{
+ std::vector< Trans > trans;
+ std::vector< bool > leo;
+ std::vector< double > sinkc;
+ group_transitions( v_fvars[ i ] , trans , leo , sinkc );
+
+ // the nodes: the assignments, or with the shrinking their classes, an
+ // arc of o between two classes once and one inside a class making the
+ // row of o a <= one
+ Index N = sinkc.size();
+ if( f_bisim ) {
+  Index K = 0;
+  auto cls = bisimulation( trans , sinkc , K );
+  std::vector< double > csink( K );
+  for( Index n = 0 ; n < N ; ++n )
+   csink[ cls[ n ] ] = sinkc[ n ];
+  for( Index o = 0 ; o < trans.size() ; ++o ) {
+   Trans t;
+   for( const auto & [ n , m ] : trans[ o ] )
+    if( cls[ n ] == cls[ m ] )
+     leo[ o ] = true;
+    else
+     t.emplace_back( cls[ n ] , cls[ m ] );
+   std::sort( t.begin() , t.end() );
+   t.erase( std::unique( t.begin() , t.end() ) , t.end() );
+   trans[ o ] = std::move( t );
+   }
+  sinkc = std::move( csink );
+  v_class[ i ] = std::move( cls );
+  N = K;
+  }
+ v_nnodes[ i ] = N;
+ const Index tau = N;  // the sink, 0-based
+ Subset Sn , En;
+ MCFBlock::Vec_FNumber U;
+ MCFBlock::Vec_CNumber C;
 
  // the labels: the operators with the same transitions and the same kind of
  // row, if they are combined, else one per operator, in the order of their
@@ -4254,13 +4500,13 @@ MCFBlock * PlanningBlock::build_group_flow( Index i )
  v_lab[ i ] = std::move( labels );
 
  // the arcs into the sink, one from each node, those from the nodes that
- // do not agree with the goal closed
+ // do not agree with the goal closed [see group_transitions()]
  v_sink[ i ] = Sn.size();
  for( Index n = 0 ; n < N ; ++n ) {
   Sn.push_back( n + 1 );
   En.push_back( tau + 1 );
   U.push_back( Inf< double >() );
-  C.push_back( goal_cost( i , n ) );
+  C.push_back( sinkc[ n ] );
   }
 
  MCFBlock::Vec_FNumber B( N + 1 , 0 );
@@ -4272,6 +4518,292 @@ MCFBlock * PlanningBlock::build_group_flow( Index i )
  return( mcf );
 
  }  // end( PlanningBlock::build_group_flow )
+
+/*--------------------------------------------------------------------------*/
+
+Block::Index PlanningBlock::group_node( const std::vector< Index > & P ,
+					const std::vector< Index > & s ) const
+{
+ Index n = 0 , r = 1;
+ for( auto v : P ) {
+  n += s[ v ] * r;
+  r *= v_Domain[ v ];
+  }
+ return( n );
+
+ }  // end( PlanningBlock::group_node )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::vector< Block::Index > >
+PlanningBlock::pair_candidates( void ) const
+{
+ // the default groups of at least two variables that are not factors, each
+ // once, with at most 1e6 assignments as the factors
+ std::set< std::vector< Index > > seen;
+ for( const auto & f : v_fvars ) {
+  auto g = f;
+  std::sort( g.begin() , g.end() );
+  seen.insert( std::move( g ) );
+  }
+ std::vector< std::vector< Index > > out;
+ for( auto g : v_groups_set.empty() ? default_groups() : v_groups_set ) {
+  if( g.size() < 2 )
+   continue;
+  double n = 1;
+  for( auto v : g )
+   n *= v_Domain[ v ];
+  if( n > 1e6 )
+   continue;
+  std::sort( g.begin() , g.end() );
+  if( seen.insert( g ).second )
+   out.push_back( std::move( g ) );
+  }
+ return( out );
+
+ }  // end( PlanningBlock::pair_candidates )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::pair_distances( PairRow & row ) const
+{
+ std::vector< Trans > trans;
+ std::vector< bool > leo;
+ std::vector< double > sinkc;
+ group_transitions( row.f_vars , trans , leo , sinkc );
+ const Index N = sinkc.size();
+
+ // the arcs into each node, with their cost under c', 0 for the operators
+ // with no coefficient
+ std::vector< double > cost( get_NOps() , 0 );
+ for( const auto & [ o , c ] : row.f_coef )
+  cost[ o ] = c;
+ std::vector< std::vector< std::pair< Index , double > > > in( N );
+ for( Index o = 0 ; o < trans.size() ; ++o )
+  for( const auto & [ n , m ] : trans[ o ] )
+   in[ m ].emplace_back( n , cost[ o ] );
+
+ // Bellman-Ford from the sink by a queue of the nodes whose distance has
+ // decreased; a node entering it more than N times would be on a cycle of
+ // negative cost, which a row separated at feasible potentials does not
+ // have: if it happens all the same, the row is made redundant
+ auto & d = row.f_dist;
+ d.assign( N , Inf< double >() );
+ std::vector< Index > queue , times( N , 0 );
+ std::vector< char > inq( N , 0 );
+ for( Index n = 0 ; n < N ; ++n )
+  if( sinkc[ n ] == 0 ) {
+   d[ n ] = 0;
+   queue.push_back( n );
+   inq[ n ] = 1;
+   }
+ for( Index h = 0 ; h < queue.size() ; ++h ) {
+  const Index m = queue[ h ];
+  inq[ m ] = 0;
+  for( const auto & [ n , c ] : in[ m ] )
+   if( d[ m ] + c < d[ n ] - 1e-12 ) {
+    d[ n ] = d[ m ] + c;
+    if( inq[ n ] )
+     continue;
+    if( ++times[ n ] > N ) {
+     d.assign( N , -Inf< double >() );
+     return;
+     }
+    queue.push_back( n );
+    inq[ n ] = 1;
+    }
+  }
+ }  // end( PlanningBlock::pair_distances )
+
+/*--------------------------------------------------------------------------*/
+
+bool PlanningBlock::separate_pair_row( const std::vector< Index > & P ,
+				       const std::vector< double > & Y ,
+				       BlockSolverConfig * bsc ,
+				       PairRow & row ) const
+{
+ static const std::string _prfx =
+                         "PlanningBlock::generate_dynamic_constraints: ";
+
+ std::vector< Trans > trans;
+ std::vector< bool > leo;
+ std::vector< double > sinkc;
+ group_transitions( P , trans , leo , sinkc );
+ const Index N = sinkc.size();
+ const Index n0 = group_node( P , v_Init );
+
+ // the operators with arcs in the graph of P, the others having none
+ std::vector< Index > ops;
+ Index na = 0;
+ for( Index o = 0 ; o < trans.size() ; ++o )
+  if( ! trans[ o ].empty() ) {
+   ops.push_back( o );
+   na += trans[ o ].size();
+   }
+ if( ops.empty() )
+  return( false );
+
+ // the linear program of the separation: phi_n, then c'_o, with the rows
+ // phi_n - phi_m - c'_o <= 0 of the arcs and the bounds of the Variable;
+ // the containers outlive the AbstractBlock, which does not delete them
+ std::vector< ColVariable > phi( N ) , cv( ops.size() );
+ std::vector< FRowConstraint > rows( na );
+ std::vector< BoxConstraint > box( N + ops.size() );
+ FRealObjective obj;
+ auto blk = new AbstractBlock();
+ BlockSolverConfig * cbsc = nullptr;
+ const auto cleanup = [ & ]() {
+  if( cbsc ) {
+   cbsc->clear();
+   cbsc->apply( blk );
+   delete cbsc;
+   }
+  delete blk;
+  };
+
+ bool found = false;
+ try {
+  blk->add_static_variable( phi , "phi" );
+  blk->add_static_variable( cv , "c" );
+  Index r = 0;
+  for( Index k = 0 ; k < ops.size() ; ++k )
+   for( const auto & [ n , m ] : trans[ ops[ k ] ] ) {
+    LinearFunction::v_coeff_pair coeffs = {
+     { & phi[ n ] , 1.0 } , { & phi[ m ] , -1.0 } , { & cv[ k ] , -1.0 } };
+    rows[ r ].set_rhs( 0 , eNoMod );
+    rows[ r ].set_lhs( -Inf< double >() , eNoMod );
+    rows[ r++ ].set_function( new LinearFunction( std::move( coeffs ) ) ,
+			      eNoMod );
+    }
+  blk->add_static_constraint( rows , "Arc" );
+  const double big = double( N ) + 1;
+  for( Index n = 0 ; n < N ; ++n ) {
+   box[ n ].set_variable( & phi[ n ] , eNoMod );
+   box[ n ].set_lhs( - big , eNoMod );
+   box[ n ].set_rhs( sinkc[ n ] == 0 ? 0 : big , eNoMod );
+   }
+  for( Index k = 0 ; k < ops.size() ; ++k ) {
+   auto & b = box[ N + k ];
+   b.set_variable( & cv[ k ] , eNoMod );
+   b.set_lhs( leo[ ops[ k ] ] ? 0 : -1 , eNoMod );
+   b.set_rhs( 1 , eNoMod );
+   }
+  blk->add_static_constraint( box , "Bounds" );
+
+  LinearFunction::v_coeff_pair coeffs = { { & phi[ n0 ] , 1.0 } };
+  for( Index k = 0 ; k < ops.size() ; ++k )
+   if( Y[ ops[ k ] ] != 0 )
+    coeffs.emplace_back( & cv[ k ] , - Y[ ops[ k ] ] );
+  obj.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
+  obj.set_sense( Objective::eMax , eNoMod );
+  blk->set_objective( & obj , eNoMod );
+
+  cbsc = bsc->clone();
+  cbsc->apply( blk );
+  if( blk->get_registered_solvers().empty() )
+   throw( std::logic_error( _prfx + "the BlockSolverConfig of the "
+			    "separation registers no Solver" ) );
+  auto solver = blk->get_registered_solvers().front();
+  const int status = solver->compute();
+  if( ( status != Solver::kOK ) && ( status != Solver::kLowPrecision ) )
+   throw( std::logic_error( _prfx + "the Solver of the separation ends "
+			    "with status " + std::to_string( status ) ) );
+  solver->get_var_solution();
+
+  // the coefficients, those of the operators that may leave the node as
+  // it is not negative; the exact distances under them, and the violation
+  row.f_vars = P;
+  row.f_coef.clear();
+  for( Index k = 0 ; k < ops.size() ; ++k ) {
+   double c = cv[ k ].get_value();
+   if( leo[ ops[ k ] ] )
+    c = std::max( c , 0.0 );
+   if( std::abs( c ) > 1e-9 )
+    row.f_coef.emplace_back( ops[ k ] , c );
+   }
+  pair_distances( row );
+  double lhs = 0;
+  for( const auto & [ o , c ] : row.f_coef )
+   lhs += c * Y[ o ];
+  found = ( row.f_dist[ n0 ] - lhs > f_peps );
+  }
+ catch( ... ) {
+  cleanup();
+  throw;
+  }
+
+ cleanup();
+ return( found );
+
+ }  // end( PlanningBlock::separate_pair_row )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::generate_dynamic_constraints( Configuration * dycc )
+{
+ static const std::string _prfx =
+                         "PlanningBlock::generate_dynamic_constraints: ";
+
+ Block::generate_dynamic_constraints();  // these of the sub-Block
+
+ if( ( ! f_pairs ) || ( ! f_YB ) || is_timed() ||
+     ( f_structure == kStar ) || ( ! ( AR & HasCns ) ) )
+  return;
+ if( f_gpen > 0 )
+  throw( std::logic_error( _prfx + "the pair rows need a hard goal" ) );
+
+ auto bsc = dynamic_cast< BlockSolverConfig * >( dycc );
+ if( ( ! bsc ) && f_BlockConfig )
+  bsc = dynamic_cast< BlockSolverConfig * >(
+		       f_BlockConfig->f_dynamic_constraints_Configuration );
+ if( ! bsc )
+  throw( std::logic_error( _prfx + "the separation of the pair rows needs "
+			   "a BlockSolverConfig" ) );
+
+ const auto Y = get_counts();
+ std::list< FRowConstraint > rows;
+ for( const auto & P : pair_candidates() ) {
+  PairRow r;
+  if( ! separate_pair_row( P , Y , bsc , r ) )
+   continue;
+  LinearFunction::v_coeff_pair coeffs;
+  coeffs.reserve( r.f_coef.size() );
+  for( const auto & [ o , c ] : r.f_coef )
+   coeffs.emplace_back( v_x[ o ] , c );
+  auto & row = rows.emplace_back();
+  row.set_rhs( Inf< double >() , eNoMod );
+  row.set_lhs( pair_lhs( r ) , eNoMod );
+  row.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
+  v_pptr.push_back( & row );
+  v_pcut.push_back( std::move( r ) );
+  }
+ if( ! rows.empty() )
+  f_YB->add_dynamic_constraints( v_prow , rows );
+
+ }  // end( PlanningBlock::generate_dynamic_constraints )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::update_pair_rows( ModParam issueAMod )
+{
+ for( Index k = 0 ; k < v_pcut.size() ; ++k )
+  if( const double r = pair_lhs( v_pcut[ k ] ) ;
+      r != v_pptr[ k ]->get_lhs() )
+   v_pptr[ k ]->set_lhs( r , issueAMod );
+
+ }  // end( PlanningBlock::update_pair_rows )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::vector< Block::Index > >
+PlanningBlock::get_pair_groups( void ) const
+{
+ std::vector< std::vector< Index > > out;
+ out.reserve( v_pcut.size() );
+ for( const auto & r : v_pcut )
+  out.push_back( r.f_vars );
+ return( out );
+ }
 
 /*--------------------------------------------------------------------------*/
 

@@ -1,0 +1,20 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - BCfg-S-D.txt  - - - - - - - - - - - - - - - -
+#
+# As BCfg-S.txt, with the graphs of the variables disambiguated by the h^2
+# mutexes, which also prune the task [see PlanningBlock::set_structure()].
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*BCfg-S.txt +
+
+1  # the number of slots that change
+
+extra SimpleConfiguration<std::map<std::string,Configuration*>>
+1  # the number of options
+h2_disambiguation  SimpleConfiguration<int>  1  # the disambiguation
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END BCfg-S-D.txt  - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

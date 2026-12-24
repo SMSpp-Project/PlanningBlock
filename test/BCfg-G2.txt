@@ -1,0 +1,20 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - BCfg-G2.txt - - - - - - - - - - - - - - - - -
+#
+# As BCfg-S.txt, with the structure kGroups over its default groups, the
+# pairs of variables that some operator links (the optimal cost
+# partitioning over them); the base of BCfg-G2-B.txt and BCfg-G2-D.txt.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*BCfg-S.txt +
+
+1  # the number of slots that change
+
+structure SimpleConfiguration<std::pair<int,double>>
+4 0  # kGroups, no bound on the optimal cost
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END BCfg-G2.txt - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

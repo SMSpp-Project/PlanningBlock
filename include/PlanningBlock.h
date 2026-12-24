@@ -54,6 +54,8 @@
 
 #include <map>
 
+#include <memory>
+
 #include <set>
 
 #include <stdexcept>
@@ -74,6 +76,7 @@ namespace SMSpp_di_unipi_it
  *  @{ */
 
 class PlanningLMCut;  // the LM-cut heuristic [see PlanningLandmarks.h]
+class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- CLASS PlanningBlock ---------------------------*/
@@ -223,7 +226,47 @@ class PlanningLMCut;  // the LM-cut heuristic [see PlanningLandmarks.h]
  *
  * With the pruning by the h^2 mutexes [see prune_task()], the operators
  * that no plan from \f$ s_0 \f$ can use are removed from the task before the
- * structure is built [see PlanningH2].
+ * structure is built [see PlanningH2]. With the disambiguation by the same
+ * mutexes [see set_structure()], the graphs of kStatic and kGroups also
+ * lose the arcs that no relevant state can use, as Fi\v{s}er, Hor\v{c}\'ik
+ * and Komenda (ICAPS 2020) do for the potential heuristics: an arc of
+ * \f$ o \f$ from a node with a fact mutex with a precondition of \f$ o \f$
+ * (e.g., the arcs \f$ ( d , q ) \f$ of an effect \f$ ( v , -1 , q ) \f$
+ * whose \f$ ( v , d ) \f$ is mutex with \f$ pre( o ) \f$), an arc into a
+ * node with a fact mutex with a fact true after \f$ o \f$, and the arc into
+ * the sink from a node with a fact mutex with a fact of the goal. Every
+ * plan from a state reachable from \f$ s_0 \f$ that can reach the goal
+ * visits only such states, hence uses none of these arcs: the relaxation
+ * stays a lower bound on the optimal cost from them, and is at least as
+ * high as without the disambiguation.
+ *
+ * With the pair rows [see generate_dynamic_constraints()], kStatic and
+ * kGroups have in the AbstractBlock of the operators the dynamic rows
+ * \f[
+ *  \sum_o c'_o Y_o \geq d_g^{c'}( n_g( s ) )
+ * \f]
+ * where \f$ g \f$ is a group of variables that is not a factor (by default
+ * one of the default groups of kGroups), \f$ c' \f$ a cost function on the
+ * operators, \f$ d_g^{c'}( n ) \f$ the distance from node \f$ n \f$ to the
+ * sink in the graph of \f$ g \f$ under \f$ c' \f$ and \f$ n_g( s ) \f$ the
+ * node of the initial state \f$ s \f$: a plan from \f$ s \f$ is a path of
+ * that graph of cost \f$ c'^\top Y \f$. By Farkas' lemma, the counts
+ * \f$ Y \f$ that satisfy them for every \f$ c' \f$ are those for which the
+ * flow of the factor \f$ g \f$ exists, so that the rows separated until
+ * none is violated give the continuous relaxation of the structure with
+ * the groups as factors, as the column generation of Pommerening et al.
+ * (ICAPS 2021) does over the cost functions of the projections; only
+ * their left-hand sides follow the initial state.
+ *
+ * With the shrinking by bisimulation [see set_structure()], each graph of
+ * kStatic and kGroups has a node per class of the coarsest bisimulation of
+ * the assignments to its variables, the classes separating the nodes by
+ * the cost of their arc into the sink: as bisimulation preserves the
+ * distances to the sink for every cost function of the operators
+ * (Helmert, Haslum, Hoffmann and Nissim, JACM 2014), the continuous
+ * relaxation, which is the optimal cost partitioning over the factors,
+ * keeps its value in every state, with fewer nodes and arcs
+ * [see get_state_nodes()].
  *
  * An effect that sets the value it requires changes nothing, and it is
  * dealt with as a prevail condition. An operator that has been disabled
@@ -399,6 +442,17 @@ class PlanningBlock : public Block
   *   mutexes [see prune_task()] if not 0, with "h2_time" and "h2_memory",
   *   two SimpleConfiguration< double >, its time in seconds and its memory
   *   in MiB (10 and 256 by default);
+  * - "h2_disambiguation", a SimpleConfiguration< int >, if not 0 the
+  *   graphs of kStatic and kGroups disambiguated by the h^2 mutexes [see
+  *   the class comments], which implies the pruning of "h2"; with a goal
+  *   penalty nothing is disambiguated;
+  * - "bisimulation", a SimpleConfiguration< int >, if not 0 the graphs of
+  *   kStatic and kGroups shrunk to their coarsest bisimulation [see the
+  *   class comments];
+  * - "pairs", a SimpleConfiguration< int >, if not 0 the list of the pair
+  *   rows of kStatic and kGroups [see generate_dynamic_constraints()], and
+  *   "pairs_eps", a SimpleConfiguration< double >, the violation above
+  *   which a row is added (1e-6 by default);
   * - "choice_solver", a BlockSolverConfig, and "choice_ratio",
   *   "choice_arcs" and "choice_time", three SimpleConfiguration< double >,
   *   the rule of kChoose (by default 1.2, 2e5 and 0.5).
@@ -416,6 +470,10 @@ class PlanningBlock : public Block
   * those of the f_static_variables_Configuration of the BlockConfig (say,
   * continuous) and no landmark row; the time is measured, and hence (iii)
   * depends on the machine and its load.
+  *
+  * The disambiguation and the shrinking hold for the goal of the build:
+  * once the structure is built with either, chg_goal() throws
+  * std::logic_error. None of the four options is saved in netCDF.
   *
   * The structure can be changed as long as the abstract representation has
   * not been generated, the sub-Block being thrown away and built anew;
@@ -575,6 +633,66 @@ class PlanningBlock : public Block
   }
 
 /*--------------------------------------------------------------------------*/
+ /// separates the pair rows violated by the current operator counts
+ /** With the option "pairs" [see set_structure()], separates the pair rows
+  * [see the class comments] violated by the current values \f$ Y^* \f$ of
+  * the Variable of the operators of kStatic and kGroups (those that a
+  * Solver has written, e.g., the :MILPSolver of a continuous relaxation
+  * with intRelaxIntVars 2, which calls this after each solve), and adds
+  * them to the dynamic list "Pair" of the AbstractBlock of the operators,
+  * issuing the Modification of Block::add_dynamic_constraints(); the
+  * sub-Block separate theirs first, as in Block. For each candidate group
+  * \f$ g \f$, i.e., each default group of kGroups [see
+  * set_variable_groups()] of at least two variables that is not a factor,
+  * the most violated row is found by the linear program
+  * \f[
+  *  \max \Bigl\{ \phi_{ n_g( s ) } - \sum_o c'_o Y^*_o \;:\;
+  *  \phi_n - \phi_m \leq c'_o \;\; \forall\, ( n , m ) \in A_g( o ) ,\;
+  *  \phi_n \leq 0 \;\; \forall\, ( n , \tau_g ) \text{ open} ,\;
+  *  -1 \leq c'_o \leq 1 \Bigr\}
+  * \f]
+  * (\f$ c'_o \geq 0 \f$ if \f$ o \f$ may leave the node of \f$ g \f$ as it
+  * is, and \f$ | \phi_n | \leq | N_g | + 1 \f$), whose \f$ \phi \f$ are
+  * potentials of the graph of \f$ g \f$ under \f$ c' \f$; it is an
+  * AbstractBlock solved by the first Solver that the BlockSolverConfig
+  * \p dycc registers to it (if \p dycc is nullptr, that of the
+  * f_dynamic_constraints_Configuration of the BlockConfig; if neither is a
+  * BlockSolverConfig, std::logic_error is thrown). The distances
+  * \f$ d_g^{c'} \f$ of all the nodes are then computed exactly, by the
+  * Bellman-Ford algorithm from the sink (\f$ \phi \f$ proves that there is
+  * no cycle of negative cost), and the row is added if
+  * \f$ d_g^{c'}( n_g( s ) ) - c'^\top Y^* \f$ is above "pairs_eps".
+  * The rows hold for every initial state, every availability of the
+  * operators (the graph has the arcs of all of them) and every cost;
+  * chg_init() moves their left-hand sides, and chg_goal() computes the
+  * distances again. A node that cannot reach the sink gives the left-hand
+  * side \f$ +\infty \f$, i.e., the initial state is a dead end. With no
+  * option, no structure, a structure over a horizon or no abstract
+  * constraint it does nothing but the sub-Block; with a goal penalty it
+  * throws std::logic_error. */
+
+ void generate_dynamic_constraints( Configuration * dycc = nullptr )
+  override;
+
+ /// whether the pair rows are separated [see generate_dynamic_constraints()]
+ [[nodiscard]] bool has_pair_rows( void ) const { return( f_pairs ); }
+
+ /// the list of the pair rows, empty if there are none
+ [[nodiscard]] const std::list< FRowConstraint > & get_pair_rows( void )
+  const { return( v_prow ); }
+
+ /// the group of variables of each pair row, in the order of get_pair_rows()
+ [[nodiscard]] std::vector< std::vector< Index > > get_pair_groups( void )
+  const;
+
+ /// whether the graphs are disambiguated by the h^2 mutexes [see
+ /// set_structure()]
+ [[nodiscard]] bool has_h2_disambiguation( void ) const { return( f_h2dis ); }
+
+ /// whether the graphs are shrunk by bisimulation [see set_structure()]
+ [[nodiscard]] bool has_bisimulation( void ) const { return( f_bisim ); }
+
+/*--------------------------------------------------------------------------*/
  /// prunes the task by the h^2 mutexes
  /** Computes the h^2 mutexes of the task, forward from the initial state and
   * backward from the goal [see PlanningH2], within \p max_time seconds and
@@ -590,7 +708,9 @@ class PlanningBlock : public Block
   * removed. If any operator is removed and there is any Solver attached,
   * an NBModification is issued; the structure, if built, is built again,
   * which throws std::logic_error once the abstract representation has been
-  * generated. Design costs, if any, are removed with their operators. */
+  * generated. Design costs, if any, are removed with their operators. With
+  * the disambiguation [see set_structure()] the mutexes are kept, and the
+  * graphs of the structure are built with them. */
 
  int prune_task( double max_time = 10 , double max_mbytes = 256 );
 
@@ -811,13 +931,15 @@ class PlanningBlock : public Block
 
  /// the number of nodes of the i-th MCFBlock of the current structure that
  /// are states (at step 0 over a horizon), i.e., the number of assignments
- /// to its variables
+ /// to its variables, or of their classes if the graph is shrunk by
+ /// bisimulation [see set_structure()]
  [[nodiscard]] Index get_state_nodes( Index i ) const {
-  return( factor_size( i ) );
+  return( factor_nodes( i ) );
   }
 
  /// the node of the i-th MCFBlock of the current structure that is the
- /// state s (at step 0 over a horizon), one value per variable: that whose
+ /// state s (at step 0 over a horizon), one value per variable (the class
+ /// of s if the graph is shrunk by bisimulation): that whose
  /// deficit chg_init() sets to -1 when s is the initial state, so that the
  /// value of the dual of the relaxation in another state changes by the
  /// potentials of these nodes alone [see MCFBlock::get_pi()]
@@ -1343,6 +1465,15 @@ class PlanningBlock : public Block
  Index f_h2mutex = 0;          ///< the mutexes found by the pruning
  Index f_h2unr = 0;            ///< the facts in no relevant state
 
+ bool f_h2dis = false;  ///< whether the graphs are disambiguated by h^2
+ bool f_bisim = false;  ///< whether the graphs are shrunk by bisimulation
+ bool f_pairs = false;  ///< whether there are pair rows
+ double f_peps = 1e-6;  ///< the violation of a new pair row
+
+ /// the mutexes of the last prune_task(), shared with the copies, kept
+ /// for the disambiguation
+ std::shared_ptr< const PlanningH2 > f_h2mx;
+
  /// the rule of kChoose [see set_structure()]
  double f_cratio = 1.2;
  double f_carcs = 2e5;   ///< see f_cratio
@@ -1386,6 +1517,19 @@ class PlanningBlock : public Block
 
  /// the place in v_tpair of each ( u , b , v )
  std::map< std::array< Index , 3 > , Index > m_tpair;
+
+ /// a pair row [see generate_dynamic_constraints()]: the group, the
+ /// coefficients c'_o of the operators and the distance to the sink from
+ /// each assignment to the group under c', +infinity if none
+ struct PairRow {
+  std::vector< Index > f_vars;                      ///< the group
+  std::vector< std::pair< Index , double > > f_coef;  ///< ( o , c'_o )
+  std::vector< double > f_dist;                     ///< d_g^{c'}( n )
+  };
+
+ std::list< FRowConstraint > v_prow;      ///< the pair rows
+ std::vector< PairRow > v_pcut;           ///< their data, as v_prow
+ std::vector< FRowConstraint * > v_pptr;  ///< the rows, as v_pcut
 
  /// the effects ( o , p , q ) on each variable, for e_S [see v_tpair]
  std::vector< std::vector< std::array< int , 3 > > > v_veff;
@@ -1443,6 +1587,13 @@ class PlanningBlock : public Block
 
  /// the factors of each variable, by increasing index
  std::vector< std::vector< Index > > v_vfact;
+
+ /// for each MCFBlock shrunk by bisimulation, the class of each assignment
+ /// to its variables, empty otherwise
+ std::vector< std::vector< Index > > v_class;
+
+ /// the number of nodes of each MCFBlock that are states, 0 if not set
+ std::vector< Index > v_nnodes;
 
  std::vector< MCFBlock * > v_flow;  ///< the MCFBlock, owned by the sub-Block
 
@@ -1597,8 +1748,54 @@ class PlanningBlock : public Block
  /// builds the master and the leaves of kStar
  void build_star( void );
 
+ /// the transitions of the operators in a graph with no time index, each
+ /// a pair of assignments ( n , m ) [see group_transitions()]
+ using Trans = std::vector< std::pair< Index , Index > >;
+
+ /// the transitions in the graph of the group P with no time index
+ /** Writes into \p trans, for each operator that changes some variable of
+  * \p P, its arcs ( n , m ), n != m, between the assignments to \p P (the
+  * k-th variable with the radix of the product of the domains of the
+  * first k), into \p leo whether it may leave an assignment as it is, and
+  * into \p sinkc the cost of the arc into the sink from each assignment;
+  * with the disambiguation [see set_structure()] the arcs, the assignments
+  * left as they are and the arcs into the sink that the h^2 mutexes
+  * exclude are not there [see the class comments]. */
+ void group_transitions( const std::vector< Index > & P ,
+			 std::vector< Trans > & trans ,
+			 std::vector< bool > & leo ,
+			 std::vector< double > & sinkc ) const;
+
  /// builds the i-th MCFBlock with no time index
  MCFBlock * build_group_flow( Index i );
+
+ /// the candidate groups of the pair rows [see
+ /// generate_dynamic_constraints()]
+ [[nodiscard]] std::vector< std::vector< Index > > pair_candidates( void )
+  const;
+
+ /// separates the most violated pair row of group P at the counts Y with
+ /// the BlockSolverConfig bsc, false if none is violated by more than
+ /// f_peps
+ bool separate_pair_row( const std::vector< Index > & P ,
+			 const std::vector< double > & Y ,
+			 BlockSolverConfig * bsc , PairRow & row ) const;
+
+ /// the distances of row.f_dist under the coefficients of row
+ void pair_distances( PairRow & row ) const;
+
+ /// the node of the assignment s in the graph of the group P, unshrunk
+ [[nodiscard]] Index group_node( const std::vector< Index > & P ,
+				 const std::vector< Index > & s ) const;
+
+ /// the left-hand side of a pair row in the current initial state
+ [[nodiscard]] double pair_lhs( const PairRow & row ) const {
+  return( row.f_dist[ group_node( row.f_vars , v_Init ) ] );
+  }
+
+ /// updates the left-hand sides of the pair rows after a change of the
+ /// initial state
+ void update_pair_rows( ModParam issueAMod );
 
  /// builds the i-th MCFBlock over the horizon, of one variable
  MCFBlock * build_time_flow( Index i );
@@ -1617,6 +1814,13 @@ class PlanningBlock : public Block
 
  /// the number of assignments to the variables of the i-th MCFBlock
  [[nodiscard]] Index factor_size( Index i ) const;
+
+ /// the number of nodes of the i-th MCFBlock that are states: the
+ /// classes if it is shrunk, else factor_size()
+ [[nodiscard]] Index factor_nodes( Index i ) const {
+  return( ( ( i < v_nnodes.size() ) && v_nnodes[ i ] ) ? v_nnodes[ i ]
+                                                     : factor_size( i ) );
+  }
 
  /// whether variable v is one of those of the i-th MCFBlock
  [[nodiscard]] bool in_factor( Index i , Index v ) const;

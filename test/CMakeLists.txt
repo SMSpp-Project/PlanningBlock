@@ -18,8 +18,16 @@ smspp_keep_modules()
 
 # ----- PlanningBlock_unit_test --------------------------------------------- #
 
-add_executable(${modName}_unit_test test.cpp)
+add_executable(${modName}_unit_test test.cpp test_relaxations.cpp)
 target_link_libraries(${modName}_unit_test PRIVATE ${modNamespace}::${modName})
+
+# The relaxations are solved by a HiGHSMILPSolver when the build has one;
+# MILPSolver comes after this module in the umbrella, hence the option is
+# looked at as well as the target. The module alone has none, and the
+# tester then skips them [see test_relaxations.cpp].
+if (TARGET SMS++::MILPSolver OR BUILD_MILPSolver)
+    target_link_libraries(${modName}_unit_test PRIVATE SMS++::MILPSolver)
+endif ()
 
 smspp_copy_runtime(${modName}_unit_test)
 
