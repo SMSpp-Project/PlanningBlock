@@ -791,7 +791,9 @@ std::vector< std::vector< char > > PlanningFactLandmarks::possibly_before(
  std::vector< std::uint32_t > left( no );
  std::vector< char > off( no , 0 );
  for( std::uint32_t o = 0 ; o < no ; ++o ) {
-  for( const auto & f : task.relaxed_effects( o ) )
+  // off if it gives la for sure, otherwise in a state where its
+  // conditions fail it may be applied without giving la
+  for( const auto & f : task.effects( o ) )
    if( atom( f ) == la )
     off[ o ] = 1;
   if( off[ o ] )
@@ -810,7 +812,8 @@ std::vector< std::vector< char > > PlanningFactLandmarks::possibly_before(
   };
  const auto fire = [ & ]( std::uint32_t o ) {
   for( const auto & f : task.relaxed_effects( o ) )
-   reach( atom( f ) );
+   if( atom( f ) != la )
+    reach( atom( f ) );
   };
  for( std::uint32_t v = 0 ; v < n ; ++v )
   reach( v_atombeg[ v ] + v_init[ v ] );

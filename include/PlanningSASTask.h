@@ -444,7 +444,10 @@ class PlanningSASTask
  * are its relaxed effects [see PlanningSASTask::relaxed_effects()], i.e.,
  * a conditional effect gives its fact whatever its conditions: a plan of
  * the task is one of this relaxation, whose landmarks are thus landmarks of
- * the task. */
+ * the task. possibly_before( l ) leaves out only the operators that give l
+ * by an unconditional effect, those that give it by a conditional one
+ * being kept without l, since they may be applied where their conditions
+ * fail. */
 
 class PlanningFactLandmarks
 {
