@@ -33,7 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   abstractions over the primary variables, and throws
   `std::invalid_argument` with those of `intPSSHeur` and `intPSSMaxSCP` 3
   to 5 if a condition of a conditional effect asks a derived variable;
-  test/derived.sas, of optimal cost 3, is the unit test case
+  test/derived.sas, of optimal cost 3, is the unit test case, which, as
+  the tasks with conditional effects, the `FastDownwardSolver` of A* with
+  LM-cut refuses and that of blind A* solves
 
 - conditional effects in `PlanningBlock`: `load()` reads the conditions of
   the effects of output.sas, kept in the order of the file

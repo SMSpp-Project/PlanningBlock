@@ -1762,9 +1762,10 @@ void test_fast_downward( const char * file , double opt ,
  if( fdbsc.empty() )
   return;
 
- // the 1st Solver, A* with LM-cut, refuses a task with conditional effects,
- // which LM-cut does not support in Fast Downward; the others solve it
- const bool refused = p.has_conditional_effects();
+ // the 1st Solver, A* with LM-cut, refuses a task with conditional effects
+ // or axioms, which LM-cut does not support in Fast Downward; the others
+ // solve it
+ const bool refused = p.has_conditional_effects() || p.has_axioms();
  Block::Index k = 0;
  for( auto slv : attach( p , fdbsc ) ) {
   auto s = dynamic_cast< FastDownwardSolver * >( slv );
