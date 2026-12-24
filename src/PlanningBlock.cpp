@@ -40,9 +40,15 @@
 
 #include <cmath>
 
+#include <functional>
+
+#include <iterator>
+
 #include <map>
 
 #include <numeric>
+
+#include <queue>
 
 #include <set>
 
@@ -1134,6 +1140,111 @@ Block::Index PlanningBlock::get_state_size( void ) const
   n += d;
  return( n );
  }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::get_dual_distances( Index i , std::vector< double > & d )
+ const
+{
+ static const std::string _prfx = "PlanningBlock::get_dual_distances: ";
+
+ // the copy of the state is only over a horizon [see build_structure()]
+ if( ( f_structure != kStatic ) && ( f_structure != kGroups ) )
+  throw( std::logic_error( _prfx + "only kStatic and kGroups" ) );
+ if( ! ( AR & HasCns ) )
+  throw( std::logic_error( _prfx + "the abstract constraints are not "
+			   "there" ) );
+
+ const MCFBlock * mcf = get_flow( i );
+ const Index na = mcf->get_NArcs();
+ const Index nn = mcf->get_NNodes();
+ const Index tau = factor_size( i );
+
+ // the dual of the linking row of each arc, 0 for those into the sink; the
+ // rows are in the order of generate_abstract_constraints()
+ std::vector< double > kappa( na , 0 );
+ Index k = 0;
+ for( Index o = 0 ; o < get_NOps() ; ++o )
+  for( Index e = 0 ; e < v_arcs[ o ].size() ; ++e ) {
+   const auto & [ f , arcs ] = v_arcs[ o ][ e ];
+   if( v_lab[ f ][ v_labof[ o ][ e ] ].front() != o )
+    continue;
+   if( k >= v_link.size() )
+    throw( std::logic_error( _prfx + "the linking rows do not match" ) );
+   if( f == i ) {
+    const double y = v_link[ k ].get_dual();
+    for( auto a : arcs )
+     kappa[ a ] = y;
+    }
+   ++k;
+   }
+
+ // the lengths max( d_a , 0 ) of the open arcs of positive capacity, < 0
+ // for the others
+ std::vector< double > pi( nn );
+ for( Index n = 0 ; n < nn ; ++n )
+  pi[ n ] = mcf->get_pi( n );
+ std::vector< double > len( na , -1 );
+ for( Index a = 0 ; a < na ; ++a ) {
+  if( mcf->is_deleted( a ) || mcf->is_closed( a ) )
+   continue;
+  const double C = mcf->get_C().empty() ? 0 : mcf->get_C( a );
+  const double U = mcf->get_U( a );
+  if( ( ! ( U > 0 ) ) || ( ! ( C < Inf< double >() ) ) )
+   continue;
+  const Index p = mcf->get_SN( a ) - 1;
+  const Index q = mcf->get_EN( a ) - 1;
+  const double da = C + pi[ p ] - pi[ q ] + kappa[ a ];
+  if( ( U == Inf< double >() ) && ( da < 0 ) ) {
+   const double tol = 1e-6 * std::max( 1.0 , std::abs( C ) +
+					std::abs( pi[ p ] ) +
+					std::abs( pi[ q ] ) +
+					std::abs( kappa[ a ] ) );
+   if( da < - tol )
+    throw( NegativeReducedCost( _prfx + "arc " + std::to_string( a ) +
+				" of factor " + std::to_string( i ) +
+				" has a negative reduced cost" ) );
+   }
+  len[ a ] = std::max( da , 0.0 );
+  }
+
+ // Dijkstra from the sink on the reversed graph, the arcs by end node
+ std::vector< Index > start( nn + 1 , 0 );
+ for( Index a = 0 ; a < na ; ++a )
+  if( len[ a ] >= 0 )
+   ++start[ mcf->get_EN( a ) ];
+ for( Index n = 0 ; n < nn ; ++n )
+  start[ n + 1 ] += start[ n ];
+ std::vector< Index > in( start[ nn ] );
+ {
+  std::vector< Index > pos( start.begin() , std::prev( start.end() ) );
+  for( Index a = 0 ; a < na ; ++a )
+   if( len[ a ] >= 0 )
+    in[ pos[ mcf->get_EN( a ) - 1 ]++ ] = a;
+  }
+ std::vector< double > dist( nn , Inf< double >() );
+ using QE = std::pair< double , Index >;
+ std::priority_queue< QE , std::vector< QE > , std::greater< QE > > heap;
+ dist[ tau ] = 0;
+ heap.push( { 0.0 , tau } );
+ while( ! heap.empty() ) {
+  const auto [ du , u ] = heap.top();
+  heap.pop();
+  if( du > dist[ u ] )
+   continue;
+  for( Index j = start[ u ] ; j < start[ u + 1 ] ; ++j ) {
+   const Index a = in[ j ];
+   const Index p = mcf->get_SN( a ) - 1;
+   if( const double dp = du + len[ a ] ; dp < dist[ p ] ) {
+    dist[ p ] = dp;
+    heap.push( { dp , p } );
+    }
+   }
+  }
+
+ d.assign( dist.begin() , std::next( dist.begin() , tau ) );
+
+ }  // end( PlanningBlock::get_dual_distances )
 
 /*--------------------------------------------------------------------------*/
 

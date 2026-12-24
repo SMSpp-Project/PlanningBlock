@@ -34,9 +34,16 @@
  * heuristic of PlanningLMCut is checked against the optimal cost in every
  * state, each of its landmarks against the plans, and the h^2 mutexes of
  * PlanningH2 against the relevant states, the task pruned by them keeping
- * its optimal cost; on line.sas and gripper.sas, the landmark rows follow
- * the initial state and are satisfied by the optimal plans, also with the
- * options read from BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
+ * its optimal cost; on them and on line.sas and gripper.sas, the tables of
+ * a dual solution written here [see PlanningBlock::get_dual_distances()]
+ * bound the optimal cost from below in every state (on line.sas they are
+ * equal to it), do not depend on the potentials of the dual solution, and
+ * give bounds h_P <= h_T; PlanningSearchSolver, with a CDASolver written
+ * here that gives such dual solutions, keeps their tables, refuses those
+ * above their own bound and those that disagree with the ones kept, and
+ * finds the optimal plans. On line.sas and gripper.sas, the landmark rows
+ * follow the initial state and are satisfied by the optimal plans, also with
+ * the options read from BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
  * transport row is violated by the operators of random walks, the optimal
  * plan without the moves of the robot violates some, and the rows added
  * follow the initial state.
@@ -63,6 +70,8 @@
 
 #include <iostream>
 
+#include <map>
+
 #include <memory>
 
 #include <numeric>
@@ -76,6 +85,10 @@
 #include <sstream>
 
 #include "BlockSolverConfig.h"
+
+#include "CDASolver.h"
+
+#include "LinearFunction.h"
 
 #include "PlanningBlock.h"
 
@@ -965,6 +978,327 @@ void test_lmcut( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the potentials pi[ i ][ n ] of the nodes of the flows of p, 0 for those
+/// not given
+
+void set_potentials( PlanningBlock & p ,
+		     const std::vector< std::vector< double > > & pi )
+{
+ for( Index i = 0 ; i < p.get_number_flows() ; ++i ) {
+  auto mcf = p.get_flow( i );
+  for( Index n = 0 ; n < mcf->get_NNodes() ; ++n )
+   mcf->set_pi( ( i < pi.size() ) && ( n < pi[ i ].size() ) ? pi[ i ][ n ]
+		                                             : 0.0 , n );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// writes into p, of kStatic or kGroups, the dual solution of the cost of
+/// each operator split evenly among its linking rows, with the potentials
+/// 0; false if p has no linking rows
+
+bool uniform_duals( PlanningBlock & p )
+{
+ p.generate_abstract_variables();
+ p.generate_abstract_constraints();
+ p.generate_objective();
+ auto link = p.get_static_constraint_v< FRowConstraint >( "Link" );
+ if( ! link )
+  return( false );
+
+ // the operators of each row, those with coefficient -1, and the rows of
+ // each operator
+ std::map< const Variable * , Index > op_of;
+ for( Index o = 0 ; o < p.get_NOps() ; ++o )
+  op_of[ & p.get_x( o ) ] = o;
+ std::vector< std::vector< Index > > ops( link->size() );
+ std::vector< Index > nrows( p.get_NOps() , 0 );
+ for( Index k = 0 ; k < link->size() ; ++k ) {
+  auto lf = static_cast< LinearFunction * >( ( *link )[ k ].get_function() );
+  for( Index j = 0 ; j < lf->get_num_active_var() ; ++j )
+   if( lf->get_coefficient( j ) < 0 ) {
+    const auto o = op_of.at( lf->get_active_var( j ) );
+    ops[ k ].push_back( o );
+    ++nrows[ o ];
+    }
+  }
+ for( Index k = 0 ; k < link->size() ; ++k ) {
+  double y = Inf< double >();
+  for( auto o : ops[ k ] )
+   y = std::min( y , p.get_Op( o ).f_cost / double( nrows[ o ] ) );
+  ( *link )[ k ].set_dual( y );
+  }
+ set_potentials( p , {} );
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------*/
+/// the distances of PlanningBlock::get_dual_distances() of all the flows
+
+std::vector< std::vector< double > > dual_distances( const PlanningBlock & p )
+{
+ std::vector< std::vector< double > > d( p.get_number_flows() );
+ for( Index i = 0 ; i < d.size() ; ++i )
+  p.get_dual_distances( i , d[ i ] );
+ return( d );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the tables of the dual solution of uniform_duals() [see
+/// PlanningBlock::get_dual_distances()], whose bound h_P is 0 and h_T the
+/// sum of the distances; h_T is at most the optimal cost in every state
+/// (equal to it if exact), and the potentials minus half the distances (at
+/// most 1000) give h_P = h_T / 2 and the same h_T; a potential that makes
+/// the reduced cost of an arc into the sink negative is refused
+
+void dual_tables( PlanningBlock & p , const std::string & sn , bool exact )
+{
+ const bool link = uniform_duals( p );
+ check( link , sn + "the linking rows" );
+ if( ! link )
+  return;
+
+ const Index nf = p.get_number_flows();
+ const auto set_pi = [ & ]( const std::vector< std::vector< double > > & pi ) {
+  set_potentials( p , pi );
+  };
+ const auto tables = [ & ]( void ) { return( dual_distances( p ) ); };
+ const auto sum = [ & ]( const std::vector< std::vector< double > > & t ,
+			 const std::vector< Index > & s ) {
+  double h = 0;
+  for( Index i = 0 ; i < nf ; ++i )
+   h += t[ i ][ p.get_state_node( i , s ) ];
+  return( h );
+  };
+
+ std::vector< std::vector< double > > pi( nf );
+ set_pi( pi );
+ const auto d0 = tables();
+ for( Index i = 0 ; i < nf ; ++i ) {
+  pi[ i ].resize( d0[ i ].size() );
+  for( Index n = 0 ; n < d0[ i ].size() ; ++n )
+   pi[ i ][ n ] = - std::min( d0[ i ][ n ] , 1000.0 ) / 2;
+  }
+ set_pi( pi );
+ const auto d1 = tables();
+
+ StateSpace ss( p );
+ bool ok = true;
+ for( Index k = 0 ; k < ss.f_n ; ++k ) {
+  const auto s = ss.state( k );
+  const double hs = ss.hstar( k );
+  const double h0 = sum( d0 , s );
+  if( ( h0 > hs + 1e-9 ) || ( exact && ( ( h0 < hs - 1e-9 ) ||
+					  ( ( hs == Inf< double >() ) !=
+					    ( h0 == Inf< double >() ) ) ) ) )
+   ok = false;
+  if( h0 == Inf< double >() ) {
+   ok = ok && ( sum( d1 , s ) == Inf< double >() );
+   continue;
+   }
+  double hp = 0;
+  for( Index i = 0 ; i < nf ; ++i )
+   hp -= pi[ i ][ p.get_state_node( i , s ) ];
+  const double h1 = hp + sum( d1 , s );
+  ok = ok && ( hp <= h1 + 1e-9 ) &&
+       ( std::abs( h1 - h0 ) <= 1e-9 * ( 1 + h0 ) ) &&
+       ( ( h0 > 1000 ) || ( std::abs( 2 * hp - h0 ) <= 1e-9 * ( 1 + h0 ) ) );
+  }
+ check( ok , sn + "h_P <= h_T <= h^* in every state" );
+
+ for( auto & v : pi[ 0 ] )
+  v = -1;
+ set_pi( pi );
+ bool thrown = false;
+ try {
+  ( void ) tables();
+  }
+ catch( PlanningBlock::NegativeReducedCost & ) {
+  thrown = true;
+  }
+ check( thrown , sn + "a negative reduced cost refused" );
+ }
+
+/// the tables of the dual solutions on line.sas, gripper.sas and random
+/// tasks, for kStatic and kGroups, with the labels combined and not
+
+void test_dual_tables( void )
+{
+ const std::string sn = "PlanningBlock::get_dual_distances, ";
+ using SC = SimpleConfiguration< std::pair< int , double > >;
+ for( const char * file : { "line.sas" , "gripper.sas" } )
+  for( int st : { PlanningBlock::kStatic , PlanningBlock::kGroups } )
+   for( bool lc : { false , true } ) {
+    PlanningBlock p;
+    load( p , file );
+    p.set_label_combination( lc );
+    SC sc( { st , 10 } );
+    p.set_structure( & sc );
+    dual_tables( p , sn + file + ", " + struct_name( st ) +
+		 ( lc ? " with labels: " : ": " ) ,
+		 std::string( file ) == "line.sas" );
+    }
+
+ std::mt19937 rng( 20261223 );
+ for( int t = 0 ; t < 100 ; ++t ) {
+  PlanningBlock p;
+  random_task( p , rng , 2 + t % 3 , 3 , 4 + t % 7 );
+  p.set_label_combination( t % 2 );
+  SC sc( { t % 4 < 2 ? PlanningBlock::kStatic : PlanningBlock::kGroups ,
+	   10 } );
+  p.set_structure( & sc );
+  dual_tables( p , sn + "random task " + std::to_string( t ) + ": " ,
+	       false );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the inner CDASolver of TestTables: in the state s of its PlanningBlock,
+/// of kStatic or kGroups, the dual solution of uniform_duals() with the
+/// potentials minus the distances d_i truncated at d_i( n_i( s ) ), which
+/// stays dual feasible, its value at s, \sum_i d_i( n_i( s ) ), being the
+/// lower bound; with f_mode 1 half of both, and with 2 the lower bound less
+/// 1 from the second compute() on, as an inexact Solver can give
+
+class TableTestSolver : public CDASolver
+{
+ public:
+
+ static inline int f_mode = 0;  ///< see the class comments
+
+ int compute( bool changedvars = true ) override {
+  auto & p = *static_cast< PlanningBlock * >( get_Block() );
+  uniform_duals( p );
+  const auto d = dual_distances( p );
+  const double h = ( f_mode == 1 ) ? 0.5 : 1.0;
+  const std::vector< Index > s( p.get_Init().begin() , p.get_Init().end() );
+  std::vector< std::vector< double > > pi( d.size() );
+  f_lb = 0;
+  for( Index i = 0 ; i < d.size() ; ++i ) {
+   const double c = d[ i ][ p.get_state_node( i , s ) ];
+   if( c == Inf< double >() )
+    return( kInfeasible );
+   pi[ i ].resize( d[ i ].size() );
+   for( Index n = 0 ; n < d[ i ].size() ; ++n )
+    pi[ i ][ n ] = - h * std::min( d[ i ][ n ] , c );
+   f_lb += h * c;
+   }
+  set_potentials( p , pi );
+  if( ( f_mode == 2 ) && ( f_calls++ > 0 ) )
+   f_lb -= 1;
+  return( kOK );
+  }
+
+ [[nodiscard]] OFValue get_lb( void ) override { return( f_lb ); }
+
+ [[nodiscard]] OFValue get_ub( void ) override {
+  return( Inf< OFValue >() );
+  }
+
+ void get_var_solution( Configuration * solc = nullptr ) override {}
+
+ /// the dual solution is written by compute()
+ void get_dual_solution( Configuration * solc = nullptr ) override {}
+
+ void add_Modification( sp_Mod & mod ) override {}
+
+ private:
+
+ double f_lb = 0;
+ int f_calls = 0;
+
+ SMSpp_insert_in_factory_h;
+ };
+
+ }  // end( namespace )
+
+SMSpp_insert_in_factory_cpp_0( TableTestSolver );
+
+namespace {
+
+/*--------------------------------------------------------------------------*/
+/// PlanningSearchSolver with the dual solutions of TableTestSolver
+/// (HeurBSCfg-Dual.txt) as their tables [see intPSSDualTables] on kStatic:
+/// exact ones are all kept as tables, which every bit of intPSSDualTables
+/// makes for the dual solutions it names alone; those whose tables exceed
+/// their own bound are refused; with bounds below the value of the dual
+/// solutions, the disagreement of the dual solutions kept stops the search
+/// with the potentials, while with the tables the dual solution is not kept
+
+void test_tables_search( void )
+{
+ using SC = SimpleConfiguration< std::pair< int , double > >;
+ using Ok = std::function< bool( bool , std::uint64_t , std::uint64_t ,
+				 std::uint64_t ) >;
+ const auto run = [ & ]( const char * file , double opt , int heur ,
+			 int tables , int mode , const std::string & what ,
+			 const Ok & ok ) {
+  const std::string sn = std::string( file ) + ", PlanningSearchSolver "
+                         "with intPSSDualTables " + std::to_string( tables ) +
+                         ": " + what;
+  PlanningBlock p;
+  load( p , file );
+  SC sc( { PlanningBlock::kStatic , 10 } );
+  p.set_structure( & sc );
+  auto s = dynamic_cast< PlanningSearchSolver * >(
+		    Solver::new_Solver( "PlanningSearchSolver" ) );
+  check( s , sn + " (the Solver factory)" );
+  if( ! s )
+   return;
+  p.register_Solver( s );
+  s->set_par( PlanningSearchSolver::str_PSS_BSCfg ,
+	      std::string( "HeurBSCfg-Dual.txt" ) );
+  s->set_par( PlanningSearchSolver::intPSSHeur , heur );
+  s->set_par( PlanningSearchSolver::intPSSLastPot , 1 );
+  s->set_par( PlanningSearchSolver::intPSSDualTables , tables );
+  TableTestSolver::f_mode = mode;
+  bool thrown = false;
+  int st = Solver::kError;
+  try {
+   st = s->compute();
+   }
+  catch( std::logic_error & ) {
+   thrown = true;
+   }
+  double cost = -1;
+  const bool plan = ( ! thrown ) && ( st == Solver::kOK ) &&
+                    ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+                    p.is_plan( s->get_plan() , & cost ) &&
+                    ( std::abs( cost - opt ) < 1e-9 );
+  check( ok( thrown || plan , s->get_dual_tables_kept() ,
+	     s->get_dual_tables_last() , s->get_dual_tables_refused() ) &&
+	 ( thrown || plan ) , sn );
+  check( thrown == ( ( mode == 2 ) && ( tables == 0 ) ) ,
+	 sn + " (the search stopped)" );
+  p.unregister_Solvers( true );
+  };
+
+ for( const auto & [ file , opt ] : { std::pair( "line.sas" , 3.0 ) ,
+				      std::pair( "gripper.sas" , 7.0 ) } ) {
+  run( file , opt , 2 , 1 , 0 , "the exact dual solutions kept as tables" ,
+       []( bool , auto kept , auto last , auto refused ) {
+	return( ( kept > 0 ) && ( last == 0 ) && ( refused == 0 ) ); } );
+  run( file , opt , 2 , 1 , 1 , "the tables above their bound refused" ,
+       []( bool , auto , auto , auto refused ) {
+	return( refused > 0 ); } );
+  run( file , opt , 1 , 1 , 0 , "bit 0, the dual solutions kept" ,
+       []( bool , auto kept , auto last , auto refused ) {
+	return( ( kept > 0 ) && ( last == 0 ) && ( refused == 0 ) ); } );
+  run( file , opt , 1 , 2 , 0 , "bit 1, the last dual solution" ,
+       []( bool , auto kept , auto last , auto refused ) {
+	return( ( kept == 0 ) && ( last > 0 ) && ( refused == 0 ) ); } );
+  run( file , opt , 1 , 3 , 0 , "bits 0 and 1" ,
+       []( bool , auto kept , auto last , auto refused ) {
+	return( ( kept > 0 ) && ( last > 0 ) && ( refused == 0 ) ); } );
+  }
+ run( "line.sas" , 3 , 2 , 0 , 2 , "the potentials disagree" ,
+      []( bool , auto , auto , auto ) { return( true ); } );
+ run( "line.sas" , 3 , 2 , 1 , 2 , "the tables disagree" ,
+      []( bool , auto , auto , auto refused ) { return( refused > 0 ); } );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the h^2 mutexes against the relevant states on random tasks, and the
 /// optimal cost of the pruned task
 
@@ -1555,6 +1889,8 @@ int main( int argc , char ** argv )
   test_state_copy();
   test_groups_labels();
   test_lmcut();
+  test_dual_tables();
+  test_tables_search();
   test_h2();
   test_landmark_rows();
   test_transport_rows();

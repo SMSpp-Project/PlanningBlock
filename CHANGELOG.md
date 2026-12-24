@@ -358,6 +358,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose rows go to the worker alone; `get_transport_rows_root()` and
   `get_transport_rows_state()` count them
 
+- `PlanningBlock::get_dual_distances()`, for kStatic and kGroups: the
+  distances of the state nodes of a factor to its sink under the reduced
+  costs of the dual solution written in the `PlanningBlock`, the potentials
+  of the nodes and the duals of the linking rows, by Dijkstra over the
+  open arcs of positive capacity with lengths max(d_a, 0); a negative
+  reduced cost on an arc of infinite capacity throws
+  `PlanningBlock::NegativeReducedCost`
+
+- `intPSSDualTables` of `PlanningSearchSolver` (0, none, by default), a bit
+  mask: the potentials of the dual solutions kept (bit 0) and of the last
+  one of `intPSSLastPot` (bit 1) less these distances, which raises the
+  bound from h_P to h_T, h_P <= h_T <= h_LP, at the same cost per state, a
+  state at an infinite distance being a dead end; a dual solution whose
+  tables exceed its own value, or whose reduced costs are refused, keeps
+  h_P, one with tables that disagrees with those kept is not kept, and
+  `get_dual_tables_kept()`, `get_dual_tables_last()` and
+  `get_dual_tables_refused()` count them
+
 ### Changed
 
 - `tools/install_fast_downward.sh` and `.ps1` take `--toolchain`

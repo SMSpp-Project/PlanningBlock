@@ -116,6 +116,38 @@ namespace SMSpp_di_unipi_it
  * been computed is an error (the dual solution and the bound of the inner
  * Solver do not agree), so that h_P is never used when it is not a bound.
  *
+ * With intPSSDualTables, a bit mask (0, the default, for none), the
+ * potentials of a dual solution are replaced by \f$ \pi_i - \bar{d}_i \f$,
+ * \f$ \bar{d}_i \f$ being the distances to the sink of the i-th MCFBlock
+ * under the reduced costs of the same dual solution [see
+ * PlanningBlock::get_dual_distances()], with kStatic and kGroups (the
+ * other structures keeping \f$ h_P \f$), so that the bound becomes
+ * \f[
+ *   h_T( s ) = h_P( s ) + \sum_i \bar{d}_i( n_i( s ) ) \; , \qquad
+ *   h_P( s ) \leq h_T( s ) \leq h_{LP}( s ) \; ,
+ * \f]
+ * at the same cost of a look-up per MCFBlock, a state from whose node some
+ * \f$ \bar{d}_i \f$ is infinite being a dead end: bit 0 does it for the
+ * dual solutions kept, bit 1 for the last one of intPSSLastPot, at one
+ * Dijkstra per MCFBlock each time a dual solution is read. The check of the
+ * dual solutions kept against each other's values then applies to
+ * \f$ h_T \f$, a bound that exceeds a value being no error if it is that of
+ * a table (a table can exceed a lower bound of the inner Solver below the
+ * value of its relaxation, e.g., one of a bundle method stopped at a gap):
+ * the new dual solution is then not kept. Besides, a dual solution keeps its
+ * potentials, i.e., \f$ h_P \f$, if its tables give more than the lower
+ * bound of the inner Solver in the state where it has been computed, or if
+ * PlanningBlock::get_dual_distances() refuses its reduced costs, i.e., an
+ * arc of infinite capacity has one negative beyond the tolerance;
+ * get_dual_tables_kept(), get_dual_tables_last() and
+ * get_dual_tables_refused() count the tables. \f$ h_T \f$ is
+ * consistent if the reduced costs of the arcs are not negative, i.e., the
+ * duals of their capacities are 0, and every other row \f$ k \f$ of the
+ * operators has \f$ a_{ko} y_k \leq 0 \f$ for every operator \f$ o \f$,
+ * \f$ y_k \f$ being its dual in the sign of RowConstraint (as the landmark
+ * rows \f$ \geq 1 \f$ have, not necessarily the transport rows), and it
+ * need not be otherwise.
+ *
  * intPSSHeur 3 computes the heuristic without the inner Solver (str_PSS_BSCfg
  * is not used), as the saturated cost partitioning of Seipp, Keller and
  * Helmert (JAIR 2020) over the projections of the task, on the factored
@@ -268,6 +300,7 @@ class PlanningSearchSolver : public Solver
   intPSSUBSearch ,              ///< the satisficing search of the bound
   intPSSTRounds ,               ///< the rounds of transport rows at s_0
   intPSSTState ,                ///< those in every state
+  intPSSDualTables ,            ///< the tables of the dual solutions
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -422,6 +455,25 @@ class PlanningSearchSolver : public Solver
   return( f_ubevaluated );
   }
 
+ /// the dual solutions kept as tables by the last compute() [see
+ /// intPSSDualTables]
+ [[nodiscard]] std::uint64_t get_dual_tables_kept( void ) const {
+  return( f_tkept );
+  }
+
+ /// the times the last dual solution became its tables in the last
+ /// compute(), with bit 1 of intPSSDualTables
+ [[nodiscard]] std::uint64_t get_dual_tables_last( void ) const {
+  return( f_tlast );
+  }
+
+ /// the tables refused by the last compute(): those above the bound of
+ /// their own state, those whose reduced costs are refused, and those not
+ /// kept since they disagree with the dual solutions kept
+ [[nodiscard]] std::uint64_t get_dual_tables_refused( void ) const {
+  return( f_trefused );
+  }
+
  /// the transport rows found at the initial state [see intPSSTRounds]
  [[nodiscard]] std::size_t get_transport_rows_root( void ) const {
   return( f_trowsroot );
@@ -461,8 +513,12 @@ class PlanningSearchSolver : public Solver
  int f_ubsearch = 0;                     ///< intPSSUBSearch
  int f_troots = 0;                       ///< intPSSTRounds
  int f_tstate = 0;                       ///< intPSSTState
+ int f_dualtables = 0;                   ///< intPSSDualTables
  std::size_t f_trowsroot = 0;            ///< get_transport_rows_root()
  std::uint64_t f_trowsstate = 0;         ///< get_transport_rows_state()
+ std::uint64_t f_tkept = 0;              ///< get_dual_tables_kept()
+ std::uint64_t f_tlast = 0;              ///< get_dual_tables_last()
+ std::uint64_t f_trefused = 0;           ///< get_dual_tables_refused()
  double f_carttime = 0;                  ///< dblPSSCartTime, 0 = no limit
  double f_ubtime = 0;                    ///< dblPSSUBTime, 0 = no limit
  double f_ubweight = 2;                  ///< dblPSSUBWeight
