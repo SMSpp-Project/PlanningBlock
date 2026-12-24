@@ -42,14 +42,15 @@ fences it.
 such as Scorpion) as an external program on the task as it is, written by
 `write_sas()`, and reads back its plan; the planner is a dependency of run
 time only, which `tools/install_fast_downward.sh` builds under a prefix
-(and `tools/install_fast_downward.ps1` on Windows), called by the
-installation scripts of the umbrella with `--toolchain`, a record of
-`toolchains.tsv` of the umbrella, whose compiler builds the planner. The
-driver is started as a process with its arguments one by one and no shell in
-between, so `strFDOptions` is split at white space, each word one argument
-(e.g., `--log-level warning`), and `strFDSearch` is one argument as it
-is; the process group of the driver is terminated if it runs past the time
-limit. `PlanningSearchSolver` finds an
+(and `tools/install_fast_downward.ps1` on Windows, both with Scorpion too
+by `--with-scorpion`, `-WithScorpion`), called by the installation scripts
+of the umbrella with `--toolchain`, a record of `toolchains.tsv` of the
+umbrella, whose compiler builds the planner. The driver is started as a
+process with its arguments one by one and no shell in between, so
+`strFDOptions` is split at white space, each word one argument (e.g.,
+`--log-level warning`), and `strFDSearch` is one argument as it is; the
+process group of the driver is terminated if it runs past the time limit.
+`PlanningSearchSolver` finds an
 optimal plan by A* over the states of the task (HDA* on several workers),
 with, as the heuristic of a state, the bound of an inner Solver of a copy
 of the `PlanningBlock` from that state, reoptimized from one state to the

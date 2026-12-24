@@ -3,10 +3,12 @@
 #                                                                             #
 #    The counterpart of install_fast_downward.sh: Fast Downward, built from   #
 #    its release by its own build.py with the compiler of Visual Studio, in   #
-#    the prefix (C:\fast-downward by default). It is idempotent:              #
+#    <prefix>\downward (C:\fast-downward by default), and with -WithScorpion  #
+#    also Scorpion, at the commit of its record in deps.tsv, in               #
+#    <prefix>\scorpion. It is idempotent:                                     #
 #                                                                             #
 #        .\install_fast_downward.ps1 [-Prefix <dir>] [-Version <release>]     #
-#                                    [-EnvFile <file>]                        #
+#                                    [-EnvFile <file>] [-WithScorpion]        #
 #                                    [-Toolchain <t>]                         #
 #                                                                             #
 #    It needs git and Python. It accepts the parameters common to the         #
@@ -15,7 +17,8 @@
 #    and the directory of fast-downward.py (BINDIR) into the -EnvFile, and    #
 #    does not change the PATH, which INSTALL.ps1 does from the -EnvFile. The  #
 #    driver is run by Python, which FastDownwardSolver is told by             #
-#    strFDPython, with strFDDriver the path of fast-downward.py.              #
+#    strFDPython, with strFDDriver the path of fast-downward.py (that of      #
+#    Scorpion for Scorpion).                                                  #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -28,7 +31,8 @@ param(
     [int]$Jobs = 0,
     [string]$EnvFile = "",
     [string]$Backend = "",
-    [string]$Toolchain = ""
+    [string]$Toolchain = "",
+    [switch]$WithScorpion
 )
 
 # ----- BEGIN smspp installer helpers --------------------------------------- #
@@ -553,34 +557,65 @@ Initialize-Tc
 
 if (-not $Version) { $Version = Get-DepVersion fast-downward }
 
-if (Test-VersionDiffers -Root $Prefix -Version $Version) {
-    Write-Host "Building Fast Downward $Version in $Prefix..."
-    Set-Aside -Root $Prefix
+$scorpionCommit = Get-DepVersion scorpion
+
+# Build the repository $Url at the reference $Ref in the directory $Dir,
+# unless it is there at that reference already, by build.py with NMake,
+# which needs the environment of the compiler of Visual Studio: entered
+# here, if cl is not there yet
+function Build-Planner
+{
+    param([string]$Url, [string]$Ref, [string]$Dir)
+
+    if (-not (Test-VersionDiffers -Root $Dir -Version $Ref)) {
+        Write-Host "$Dir already built at $Ref."
+        return
+    }
+    Set-Aside -Root $Dir
     try {
-        git clone --quiet --branch $Version https://github.com/aibasel/downward.git $Prefix
-        if ($LASTEXITCODE -ne 0) { throw "the clone of Fast Downward failed" }
-        # build.py builds with NMake, which needs the environment of the
-        # compiler of Visual Studio: entered here, if cl is not there yet
+        git clone --quiet $Url $Dir
+        if ($LASTEXITCODE -ne 0) { throw "the clone of $Url failed" }
+        git -C $Dir checkout --quiet $Ref
+        if ($LASTEXITCODE -ne 0) { throw "no $Ref in $Url" }
         if (-not (Get-Command cl -ErrorAction SilentlyContinue)) {
-            $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-            $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} `
+                "Microsoft Visual Studio\Installer\vswhere.exe"
+            $vs = & $vswhere -latest -products * -requires `
+                Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+                -property installationPath
             if (-not $vs) { throw "no Visual Studio with the C++ tools" }
-            Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
-            Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
+            Import-Module (Join-Path $vs `
+                "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+            Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation `
+                -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
         }
-        Push-Location $Prefix
+        Push-Location $Dir
         python build.py release
         $built = $LASTEXITCODE
         Pop-Location
-        if ($built -ne 0) { throw "the build of Fast Downward failed" }
-        Set-InstalledVersion -Root $Prefix -Version $Version
+        if ($built -ne 0) { throw "the build of $Dir failed" }
+        Set-InstalledVersion -Root $Dir -Version $Ref
     } catch {
-        Restore-SetAside -Root $Prefix
+        Restore-SetAside -Root $Dir
         throw
     }
-} else {
-    Write-Host "Fast Downward $Version already built in $Prefix."
 }
+
+New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
+Write-Host "Building Fast Downward $Version in $Prefix\downward..."
+Build-Planner https://github.com/aibasel/downward.git $Version `
+              "$Prefix\downward"
+if ($WithScorpion) {
+    Write-Host "Building Scorpion $scorpionCommit in $Prefix\scorpion..."
+    Build-Planner https://github.com/jendrikseipp/scorpion.git `
+                  $scorpionCommit "$Prefix\scorpion"
+}
+
 Write-Env FASTDOWNWARD_ROOT $Prefix
-Write-Env BINDIR $Prefix
-Write-Host "For FastDownwardSolver: strFDPython python, strFDDriver $Prefix\fast-downward.py"
+Write-Env BINDIR "$Prefix\downward"
+Write-Host ("For FastDownwardSolver: strFDPython python, strFDDriver " +
+            "$Prefix\downward\fast-downward.py")
+if ($WithScorpion) {
+    Write-Host ("The driver of Scorpion, for strFDDriver of " +
+                "FastDownwardSolver: $Prefix\scorpion\fast-downward.py")
+}

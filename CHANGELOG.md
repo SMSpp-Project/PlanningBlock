@@ -468,6 +468,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_fast_downward.ps1` takes `-WithScorpion`, as the `.sh`
+  takes `--with-scorpion`, and builds Fast Downward and Scorpion in
+  `<prefix>\downward` and `<prefix>\scorpion` at the references the
+  `.sh` takes, so that the two install the same planners in the same
+  places
+
 - `tools/install_fast_downward.sh` and `.ps1` take `--toolchain`
   (`-Toolchain`), the toolchain of `toolchains.tsv` of the umbrella that
   `INSTALL.sh` and `INSTALL.ps1` give them (by default the one of the
