@@ -12,7 +12,7 @@
 `PlanningBlock` is a SMS++ :Block for a classical planning task in the
 finite-domain (SAS+) representation, read from the file `output.sas` that the
 translator of Fast Downward writes out of a PDDL task, conditional effects
-included (axioms are not supported). It builds the trees of
+and axioms included. It builds the trees of
 sub-Blocks that `LagrangianDualSolver` relaxes, with one `MCFBlock` per state
 variable holding the flow on its domain transition graph: with no time index,
 linked by the counts of the operators (whose continuous relaxation is the
@@ -77,6 +77,16 @@ structures over a horizon refuse the task, the pruning by h^2 is skipped,
 LM-cut drops the conditions, and `PlanningSearchSolver` runs without
 strong stubborn sets, with the projections alone of `intPSSHeur` and
 `intPSSMaxSCP` 3 and 5, and refuses the Cartesian abstractions of 4.
+On a task with axioms the derived variables are a function of the primary
+ones, evaluated layer by layer after each operator (the stratified
+semantics of Thiébaux, Hoffmann and Nebel): the flows with no time index
+are over the primary variables, the derived facts of the preconditions
+and of the goal being dropped (a relaxation), the structures over a
+horizon refuse a task that asks a derived variable, the pruning by h^2 is
+skipped, LM-cut treats the axioms as operators of cost 0, and
+`PlanningSearchSolver` runs without strong stubborn sets, its
+abstractions over the primary variables, which it refuses if a condition
+of a conditional effect asks a derived variable.
 
 
 ## Getting started

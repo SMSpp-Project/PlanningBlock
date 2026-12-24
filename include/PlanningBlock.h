@@ -109,8 +109,30 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  * operators leading from \f$ s_0 \f$ to a state that agrees with
  * \f$ G \f$, and its cost, the sum of those of its operators, is to be
  * minimized. The task is load()-ed from the file output.sas that the
- * translator of Fast Downward writes out of a PDDL task; axioms are not
- * supported.
+ * translator of Fast Downward writes out of a PDDL task.
+ *
+ * A variable may be derived, i.e., have an axiom layer
+ * \f$ \lambda( w ) \geq 0 \f$ (-1 for the primary variables, which are the
+ * state proper) [see get_layer()], and then its value is a function of
+ * the primary ones, given by the axioms (rules) \f$ r = ( B_r , w_r , q_r )
+ * \f$, each setting the derived \f$ w_r \f$ to \f$ q_r \f$ when the
+ * partial assignment \f$ B_r \f$ (its body) holds [see Axiom]. The
+ * extended state \f$ \hat s \f$ of a state \f$ s \f$ is \f$ s \f$ with each
+ * derived variable at its default value \f$ \delta( w ) \f$, its value in
+ * \f$ s_0 \f$, and then, layer by layer from 0, the rules whose head is of
+ * the layer applied until none changes anything [see evaluate_axioms()];
+ * a body may ask a derived variable of a lower layer for any value, its
+ * default included (negation by failure), and one of its own layer only
+ * for a value other than the default, so that each layer is a monotone
+ * fixed point over those below, independent of the order of the rules
+ * (the stratified semantics of Thi\'ebaux, Hoffmann and Nebel, AIJ 2005).
+ * Operator \f$ o \f$ is applicable in \f$ s \f$ if \f$ \hat s \f$
+ * satisfies \f$ pre( o ) \f$, derived facts included, the conditions of
+ * its effects are read in \f$ \hat s \f$, and \f$ s \f$ is a goal state
+ * if \f$ \hat s \f$ agrees with \f$ G \f$; no effect is on a derived
+ * variable, and all the rules of one give it the same value. The derived
+ * variables keep their index in the file, and the states of applicable(),
+ * apply_op() and is_goal() are extended ones.
  *
  * Which tree of sub-Block the PlanningBlock has, if any, is chosen by
  * set_structure() [see structure_type]. All the trees but that of kStar
@@ -207,9 +229,21 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  *   systematic ones link the variables of the conditions to that of their
  *   effect, so that a group with both makes the effect sure or false.
  *
+ *   With axioms, the flows are over the primary variables: a derived
+ *   variable is in no group, and in kStatic its graph has no arc of an
+ *   operator, the flow staying at its default; the prevail conditions on
+ *   derived variables are ignored (as all those of kStatic, and in kGroups
+ *   those outside the group), the conditions on them are never sure, and
+ *   the derived facts of the goal are dropped. Each of
+ *   these drops a constraint of the task, so that the relaxation stays a
+ *   lower bound (0 if the goal is a single derived fact).
+ *
  *   kTimeExpanded throws std::invalid_argument on a task with conditional
  *   effects, whose exact model over a horizon would need a binary Variable
- *   per firing of an effect.
+ *   per firing of an effect, and on a task where a prevail condition, a
+ *   condition of an effect or the goal asks a derived variable, which that
+ *   model does not see; the derived variables that nothing asks have the
+ *   flow of a variable that no operator changes.
  *
  * - kStar: the flows of kTimeExpanded over the horizon \f$ T \f$, for the
  *   star topology of Gnad and Hoffmann (AIJ 2018): the variables are split
@@ -236,7 +270,7 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  *   the center is a vertex cover of the pairs of variables that some
  *   operator links, so that no operator touches two leaves. As
  *   kTimeExpanded, it throws std::invalid_argument on a task with
- *   conditional effects.
+ *   conditional effects or with a derived variable that something asks.
  *
  * - kChoose: kStatic or kGroups, chosen when the structure is set by a
  *   measurable rule [see set_structure()], kGroups when its continuous
@@ -333,7 +367,15 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  * NumEffectConds), with EffectCondStart (over NumEffects, the position of
  * the first condition of each effect, 0 for the first one, nondecreasing
  * and at most NumEffectConds); a file without them has no
- * conditional effect. The
+ * conditional effect. If some variable is derived, the optional variable
+ * Layer (over NumVars) holds the axiom layers, -1 for the primary
+ * variables, and the rules, if any, are the optional dimensions NumAxioms
+ * and NumAxiomConds with the variables AxiomVar and AxiomValue (the head
+ * of each rule, over NumAxioms), AxiomCondStart (over NumAxioms, the
+ * position of the first fact of the body of each rule, as
+ * EffectCondStart), AxiomCondVar and AxiomCondVal (the bodies, over
+ * NumAxiomConds, absent if all of them are empty); a file without Layer
+ * has no derived variable. The
  * structure, if any, is the pair of attributes Structure and StructureValue
  * (the horizon, or the bound on the optimal cost) [see set_structure()],
  * and a PlanningBlock read back builds it, unless its BlockConfig chooses
@@ -379,6 +421,14 @@ class PlanningBlock : public Block
   std::vector< Prevail > f_prevail; ///< the prevail conditions
   std::vector< Effect > f_effect;   ///< the effects
   double f_cost = 1;                ///< the cost, nonnegative
+  };
+
+ /// an axiom (a rule): it sets the derived variable f_var to f_value when
+ /// its body f_body holds in the extended state [see the class comments]
+ struct Axiom {
+  Index f_var;                    ///< the derived variable of the head
+  Index f_value;                  ///< the value it gives
+  std::vector< Prevail > f_body;  ///< the body, empty if always true
   };
 
  /// a transport row: the fact u = b, the variable v and the set S of its
@@ -443,15 +493,34 @@ class PlanningBlock : public Block
   * NBModification is issued. */
 
  void load( std::vector< Index > && Domain , std::vector< Index > && Init ,
-	    std::vector< Prevail > && Goal , std::vector< Operator > && Ops );
+	    std::vector< Prevail > && Goal , std::vector< Operator > && Ops ) {
+  load( std::move( Domain ) , std::move( Init ) , std::move( Goal ) ,
+	std::move( Ops ) , {} , {} );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// loads the task from memory, with derived variables and axioms
+ /** As the load() above, with the axiom layers \p Layer, one per variable
+  * (-1 for a primary one, the layer \f$ \geq 0 \f$ for a derived one),
+  * and the axioms \p Axioms, both moved [see the class comments]; the
+  * value of a derived variable in \p Init is its default. An empty \p Layer
+  * means that every variable is primary, and then \p Axioms must be empty
+  * too. */
+
+ void load( std::vector< Index > && Domain , std::vector< Index > && Init ,
+	    std::vector< Prevail > && Goal , std::vector< Operator > && Ops ,
+	    std::vector< int > && Layer , std::vector< Axiom > && Axioms );
 
 /*--------------------------------------------------------------------------*/
  /// loads the PlanningBlock out of an istream in the format of output.sas
  /** Loads the task out of \p input, in the format of the file output.sas
   * that the translator of Fast Downward writes (version 3); \p frmt is
   * ignored. With the metric 0 every operator costs 1. The effects may be
-  * conditional [see the class comments]; axioms throw
-  * std::invalid_argument, as does any syntax error. */
+  * conditional, and the variables derived with their axiom layers and the
+  * rules of the "begin_rule" blocks (the number of facts of the body, the
+  * facts, and the variable of the head with its default, which has to be
+  * its initial value, and the value it gives) [see the class comments];
+  * any syntax error throws std::invalid_argument. */
 
  void load( std::istream & input , char frmt = 0 ) override;
 
@@ -663,7 +732,8 @@ class PlanningBlock : public Block
   * \f$ v \f$ is left out if some producer does not fix \f$ v \f$. The
   * consumers in \f$ t_a \f$ are only the operators all whose effects on
   * \f$ u \f$ are unconditional, and \f$ e_S \f$ counts the conditional
-  * effects too, so that the row holds for every plan.
+  * effects too, so that the row holds for every plan. A derived variable
+  * carries no fact, its prevail conditions being left out.
   * \p Y has one count per operator, and \f$ s \f$ is the current initial
   * state. */
  void separate_transport_rows( const std::vector< double > & Y ,
@@ -770,7 +840,8 @@ class PlanningBlock : public Block
   * generated. Design costs, if any, are removed with their operators. With
   * the disambiguation [see set_structure()] the mutexes are kept, and the
   * graphs of the structure are built with them. On a task with conditional
-  * effects nothing is computed and nothing is pruned, the return value
+  * effects or axioms nothing is computed and nothing is pruned, the return
+  * value
   * being PlanningH2::kSkipped [see PlanningH2::compute()], and the graphs
   * are not disambiguated. */
 
@@ -968,6 +1039,36 @@ class PlanningBlock : public Block
   return( f_condeff );
   }
 
+ /// whether some variable is derived [see the class comments]
+ [[nodiscard]] bool has_axioms( void ) const { return( ! v_Layer.empty() ); }
+
+ /// whether the variable v is derived
+ [[nodiscard]] bool is_derived( Index v ) const {
+  return( ( ! v_Layer.empty() ) && ( v_Layer.at( v ) >= 0 ) );
+  }
+
+ /// the axiom layer of the variable v, -1 if it is primary
+ [[nodiscard]] int get_layer( Index v ) const {
+  return( v_Layer.empty() ? -1 : v_Layer.at( v ) );
+  }
+
+ /// the axioms, in the order of the file
+ [[nodiscard]] const std::vector< Axiom > & get_axioms( void ) const {
+  return( v_Axioms );
+  }
+
+ /// whether some prevail condition, condition of an effect or fact of the
+ /// goal asks a derived variable
+ [[nodiscard]] bool asks_derived( void ) const;
+
+ /// sets the derived entries of the state \p s to their values in its
+ /// extended state [see the class comments], the primary ones being read
+ /// and left as they are; nothing changes without derived variables
+ void evaluate_axioms( std::vector< Index > & s ) const {
+  if( ! v_Layer.empty() )
+   eval_axioms( s );
+  }
+
  /// whether the operator o is available, i.e., has not been disabled
  [[nodiscard]] bool get_available( Index o ) const {
   return( v_Avail.at( o ) );
@@ -1005,7 +1106,8 @@ class PlanningBlock : public Block
   }
 
  /// the node of the i-th MCFBlock of the current structure that is the
- /// state s (at step 0 over a horizon), one value per variable (the class
+ /// state s (at step 0 over a horizon), one value per variable, those of
+ /// the derived ones read as their defaults (the class
  /// of s if the graph is shrunk by bisimulation): that whose
  /// deficit chg_init() sets to -1 when s is the initial state, so that the
  /// value of the dual of the relaxation in another state changes by the
@@ -1153,7 +1255,8 @@ class PlanningBlock : public Block
 
  /// tells whether operator \p o applies to the state \p s
  /** True if \p o is available, its prevail conditions hold in \p s
-  * (one value per variable) and so do the values its effects require. */
+  * (one value per variable, an extended state with axioms [see
+  * evaluate_axioms()]) and so do the values its effects require. */
 
  [[nodiscard]] bool applicable( Index o , const std::vector< Index > & s )
   const {
@@ -1172,13 +1275,16 @@ class PlanningBlock : public Block
  /// applies operator \p o to the state \p s, in place
  /** Sets the variables of the effects of \p o that fire in \p s to their
   * new values, the last effect on a variable winning, with no check [see
-  * applicable() and the class comments]. */
+  * applicable() and the class comments]; with axioms, \p s is an extended
+  * state, and so is the result, the axioms being evaluated after the
+  * effects [see evaluate_axioms()]. */
 
  void apply_op( Index o , std::vector< Index > & s ) const {
   const auto & op = v_Ops[ o ];
   if( ! f_condeff ) {
    for( const auto & e : op.f_effect )
     s[ e.f_var ] = e.f_post;
+   evaluate_axioms( s );
    return;
    }
   // the conditions are read in s as it was before o
@@ -1190,9 +1296,11 @@ class PlanningBlock : public Block
     chg.emplace_back( e.f_var , e.f_post );
   for( const auto & [ v , q ] : chg )
    s[ v ] = q;
+  evaluate_axioms( s );
   }
 
- /// tells whether the state \p s agrees with the goal
+ /// tells whether the state \p s (an extended one with axioms) agrees
+ /// with the goal
  [[nodiscard]] bool is_goal( const std::vector< Index > & s ) const {
   for( const auto & [ v , d ] : v_Goal )
    if( s[ v ] != d )
@@ -1203,7 +1311,8 @@ class PlanningBlock : public Block
  /// tells whether \p plan is a plan of the task, and gives its cost
  /** Applies the operators of \p plan from the initial state, checking that
   * each is available and that its prevail conditions and the values its
-  * effects require hold, and then checks the goal. If it returns true and
+  * effects require hold, and then checks the goal, all in the extended
+  * states with axioms [see the class comments]. If it returns true and
   * \p cost is not nullptr, *cost is the cost of the plan. */
 
  [[nodiscard]] bool is_plan( const std::vector< Index > & plan ,
@@ -1267,7 +1376,10 @@ class PlanningBlock : public Block
   * of the landmark rows included, unless a landmark never met before adds
   * a row [see set_landmark_rows()]), are packed in one channel, and the
   * physical ones in another, so that a Solver sees the whole change as one
-  * group of new right-hand sides. */
+  * group of new right-hand sides. The value of a derived variable is not
+  * free [see the class comments]: giving it one other than its default
+  * throws std::invalid_argument, and giving it the default changes
+  * nothing. */
 
  void chg_init( MF_int_sp NInit , Range rng ,
 		ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
@@ -1281,7 +1393,9 @@ class PlanningBlock : public Block
   * this is -1 the variable leaves the goal: in the MCFBlock of each factor
   * of v, the arcs into the sink from the nodes that agree with the goal are
   * opened and the others closed [see MCFBlock::close_arcs() and
-  * MCFBlock::open_arcs()]. */
+  * MCFBlock::open_arcs()]. The variable may be derived, and then its goal
+  * value is one of the facts that the flows drop [see the class
+  * comments]. */
 
  void chg_goal( MF_int_sp NGoal , Range rng ,
 		ModParam issueMod = eNoBlck , ModParam issueAMod = eNoBlck );
@@ -1500,7 +1614,9 @@ class PlanningBlock : public Block
   * operators): the variables are named var<v> and their values v<v>=<d>,
   * the operators o<o>, o being the index of the operator in this
   * PlanningBlock, so that a plan found on the file is read back by the
-  * names; the disabled operators are left out. The costs are those of the
+  * names; the disabled operators are left out. The conditional effects,
+  * the axiom layers and the rules are written as they are, the default of
+  * a derived variable being its initial value. The costs are those of the
   * operators times \p scale, which must give integers (the format has
   * no others); throws std::invalid_argument otherwise. */
 
@@ -1521,6 +1637,10 @@ class PlanningBlock : public Block
  std::vector< Prevail > v_Goal;  ///< the goal
  std::vector< Operator > v_Ops;  ///< the operators
  bool f_condeff = false;         ///< whether some effect is conditional
+ std::vector< int > v_Layer;     ///< the axiom layers, empty if none
+ std::vector< Axiom > v_Axioms;  ///< the axioms
+ std::vector< Index > v_axord;   ///< the axioms by layer, stable
+ std::vector< Index > v_laybeg;  ///< where those of each layer start
  std::vector< bool > v_Avail;    ///< whether each operator is available
  std::vector< double > v_DCost;  ///< the design costs, empty if none
  bool f_future = false;          ///< whether there is a future cost
@@ -1782,6 +1902,18 @@ class PlanningBlock : public Block
  /// checks the data, throwing std::invalid_argument starting with \p prfx
  void check_data( const std::string & prfx ) const;
 
+ /// the layers and the axioms of the task, with the order of the axioms
+ /// by layer, after a load()
+ void set_axioms( std::vector< int > && Layer , std::vector< Axiom > && Ax );
+
+ /// evaluate_axioms() with some derived variable
+ void eval_axioms( std::vector< Index > & s ) const;
+
+ /// the variables of groups without the derived ones, the groups left
+ /// empty removed
+ [[nodiscard]] std::vector< std::vector< Index > > primary_groups(
+		     std::vector< std::vector< Index > > && groups ) const;
+
  /// builds the sub-Block of the structure
  void build_structure( void );
 
@@ -1910,7 +2042,8 @@ class PlanningBlock : public Block
  /// whether variable v is one of those of the i-th MCFBlock
  [[nodiscard]] bool in_factor( Index i , Index v ) const;
 
- /// whether node n of the i-th MCFBlock agrees with the goal
+ /// whether node n of the i-th MCFBlock agrees with the goal, its derived
+ /// facts dropped
  [[nodiscard]] bool agrees_with_goal( Index i , Index n ) const;
 
  /// with kStar, whether o changes some variable and only of the leaves

@@ -62,7 +62,8 @@ void compress( const std::vector< std::vector< Block::Index > > & lists ,
 PlanningLMCut::PlanningLMCut( const PlanningBlock & pb ) : f_pb( pb )
 {
  const Index nv = pb.get_NVars();
- f_no = pb.get_NOps();
+ f_nops = pb.get_NOps();
+ f_no = f_nops + pb.get_axioms().size();
 
  v_first.assign( nv + 1 , 0 );
  for( Index v = 0 ; v < nv ; ++v )
@@ -71,19 +72,35 @@ PlanningLMCut::PlanningLMCut( const PlanningBlock & pb ) : f_pb( pb )
  f_gfact = f_true + 1;
  f_nf = f_true;  // the two artificial facts are not counted
 
+ // the operators, then the axioms; a fact of a derived variable at its
+ // default is taken as true, hence left out of the preconditions
+ const auto & init = pb.get_Init();
+ const auto asked = [ & ]( Index w , Index d ) {
+  return( ( ! pb.is_derived( w ) ) || ( d != init[ w ] ) );
+  };
  std::vector< std::vector< Index > > pre( f_no ) , add( f_no );
  std::vector< std::vector< Index > > prec( f_gfact + 1 ) ,
                                      ach( f_gfact + 1 );
  for( Index o = 0 ; o < f_no ; ++o ) {
-  const auto & op = pb.get_Op( o );
   auto & p = pre[ o ];
-  for( const auto & [ w , d ] : op.f_prevail )
-   p.push_back( v_first[ w ] + d );
-  for( const auto & e : op.f_effect ) {
-   if( e.f_pre >= 0 )
-    p.push_back( v_first[ e.f_var ] + Index( e.f_pre ) );
-   if( e.f_pre != int( e.f_post ) )
-    add[ o ].push_back( v_first[ e.f_var ] + e.f_post );
+  if( o >= f_nops ) {
+   const auto & ax = pb.get_axioms()[ o - f_nops ];
+   for( const auto & [ w , d ] : ax.f_body )
+    if( asked( w , d ) )
+     p.push_back( v_first[ w ] + d );
+   add[ o ].push_back( v_first[ ax.f_var ] + ax.f_value );
+   }
+  else {
+   const auto & op = pb.get_Op( o );
+   for( const auto & [ w , d ] : op.f_prevail )
+    if( asked( w , d ) )
+     p.push_back( v_first[ w ] + d );
+   for( const auto & e : op.f_effect ) {
+    if( e.f_pre >= 0 )
+     p.push_back( v_first[ e.f_var ] + Index( e.f_pre ) );
+    if( e.f_pre != int( e.f_post ) )
+     add[ o ].push_back( v_first[ e.f_var ] + e.f_post );
+    }
    }
   p.push_back( f_true );
   std::sort( p.begin() , p.end() );
@@ -154,8 +171,8 @@ void PlanningLMCut::full_hmax( const std::vector< Index > & s )
  const Index nv = f_pb.get_NVars();
  std::fill( v_h.begin() , v_h.end() , Inf< double >() );
  for( Index o = 0 ; o < f_no ; ++o )
-  v_unsat[ o ] = f_pb.get_available( o ) ? v_pres[ o + 1 ] - v_pres[ o ]
-                                         : Inf< Index >();
+  v_unsat[ o ] = ( ( o >= f_nops ) || f_pb.get_available( o ) ) ?
+                 v_pres[ o + 1 ] - v_pres[ o ] : Inf< Index >();
  v_unsat[ f_no ] = v_goal.size();
 
  v_heap.clear();
@@ -247,14 +264,15 @@ double PlanningLMCut::compute( const std::vector< Index > & s ,
   v_isgoal[ p ] = false;
  v_goal.clear();
  for( const auto & [ v , d ] : f_pb.get_Goal() )
-  v_goal.push_back( v_first[ v ] + d );
+  if( ( ! f_pb.is_derived( v ) ) || ( d != f_pb.get_Init()[ v ] ) )
+   v_goal.push_back( v_first[ v ] + d );
  std::sort( v_goal.begin() , v_goal.end() );
  v_goal.erase( std::unique( v_goal.begin() , v_goal.end() ) ,
 	       v_goal.end() );
  for( auto p : v_goal )
   v_isgoal[ p ] = true;
  for( Index o = 0 ; o < f_no ; ++o )
-  v_cost[ o ] = f_pb.get_Op( o ).f_cost;
+  v_cost[ o ] = o < f_nops ? f_pb.get_Op( o ).f_cost : 0;  // axioms: 0
  v_cost[ f_no ] = 0;
 
  full_hmax( s );

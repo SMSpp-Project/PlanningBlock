@@ -57,7 +57,7 @@ bool has( const std::vector< Block::Index > & v , Block::Index x )
 
 PlanningH2::PlanningH2( const PlanningBlock & pb )
 {
- f_skip = pb.has_conditional_effects();
+ f_skip = pb.has_conditional_effects() || pb.has_axioms();
  f_nv = pb.get_NVars();
  v_first.assign( f_nv + 1 , 0 );
  for( Index v = 0 ; v < f_nv ; ++v )

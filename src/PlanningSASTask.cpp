@@ -77,8 +77,14 @@ struct StubbornMarks {
 PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
 {
  // the variables and their fields: by decreasing width, each in the first
- // word with room for it
+ // word with room for it, the derived ones after the primary ones
  const auto n = pb.get_NVars();
+ f_axioms = pb.has_axioms();
+ if( f_axioms ) {
+  v_isder.resize( n );
+  for( Block::Index v = 0 ; v < n ; ++v )
+   v_isder[ v ] = pb.is_derived( v );
+  }
  v_range.resize( n );
  v_field.resize( n );
  std::vector< std::uint32_t > width( n );
@@ -95,16 +101,24 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
  std::vector< std::uint32_t > order( n );
  std::iota( order.begin() , order.end() , 0 );
  std::stable_sort( order.begin() , order.end() ,
-		   [ & ]( auto a , auto b ) { return( width[ a ] >
-						      width[ b ] ); } );
+		   [ & ]( auto a , auto b ) {
+		    if( is_derived( a ) != is_derived( b ) )
+		     return( is_derived( b ) );
+		    return( width[ a ] > width[ b ] ); } );
  std::vector< std::uint32_t > used;  // the bits used in each word
+ std::size_t dfirst = 0;             // the first word for the derived ones
+ bool primary = true;
  for( auto v : order ) {
   auto & f = v_field[ v ];
   f.mask = width[ v ] ? ( Word( 1 ) << width[ v ] ) - 1 : 0;
   f.word = f.shift = 0;
   if( ! width[ v ] )
    continue;
-  std::size_t w = 0;
+  if( primary && is_derived( v ) ) {
+   primary = false;
+   dfirst = used.empty() ? 0 : used.size() - 1;
+   }
+  std::size_t w = dfirst;
   while( ( w < used.size() ) && ( used[ w ] + width[ v ] > 64 ) )
    ++w;
   if( w == used.size() )
@@ -152,6 +166,8 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
   };
  f_condeff = pb.has_conditional_effects();
  v_prebeg.push_back( 0 );
+ if( f_axioms )
+  v_gprebeg.push_back( 0 );
  v_effbeg.push_back( 0 );
  v_effwbeg.push_back( 0 );
  v_reffbeg.push_back( 0 );
@@ -210,6 +226,9 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
     cond[ i ].push_back( c );
     kind[ i ] = 1;
     }
+   if( kind[ i ] == 1 )
+    for( const auto & c : cond[ i ] )
+     f_dcond = f_dcond || is_derived( c.var );
    if( kind[ i ] == 0 )
     last[ effs[ i ].f_var ] = int( i );
    }
@@ -256,6 +275,14 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
   v_cost.push_back( op.f_cost );
   f_integer = f_integer && ( op.f_cost == std::floor( op.f_cost ) );
   f_maxcost = std::max( f_maxcost , op.f_cost );
+  if( f_axioms ) {  // the generator tests all, the description the primary
+   v_gpre.insert( v_gpre.end() , pre.begin() , pre.end() );
+   v_gprebeg.push_back( std::uint32_t( v_gpre.size() ) );
+   pre.erase( std::remove_if( pre.begin() , pre.end() ,
+			      [ & ]( const Fact & f ) {
+			       return( is_derived( f.var ) ); } ) ,
+	      pre.end() );
+   }
   v_pre.insert( v_pre.end() , pre.begin() , pre.end() );
   v_prebeg.push_back( std::uint32_t( v_pre.size() ) );
   v_eff.insert( v_eff.end() , eff.begin() , eff.end() );
@@ -278,7 +305,7 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
   v_effwbeg.push_back( std::uint32_t( v_effw.size() ) );
   }
 
- // the goal, also by word
+ // the goal, also by word, the words with the derived facts as well
  for( const auto & [ v , d ] : pb.get_Goal() )
   v_goal.push_back( value_of( v , d ) );
  std::sort( v_goal.begin() , v_goal.end() , by_var );
@@ -296,6 +323,10 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
   it->mask |= f.mask << f.shift;
   it->bits |= Word( g.value ) << f.shift;
   }
+ v_goal.erase( std::remove_if( v_goal.begin() , v_goal.end() ,
+			       [ & ]( const Fact & f ) {
+				return( is_derived( f.var ) ); } ) ,
+	       v_goal.end() );
 
  // the successor generator
  const auto nops = v_cost.size();
@@ -337,6 +368,62 @@ PlanningSASTask::PlanningSASTask( const PlanningBlock & pb ) : f_pb( pb )
    if( achieves( o , e ) )
     v_ach[ fa[ atom( e.var , e.value ) ]++ ] = o;
   }
+
+ if( ! f_axioms )
+  return;
+
+ // the defaults of the derived variables, by word
+ for( Block::Index v = 0 ; v < n ; ++v ) {
+  const auto & f = v_field[ v ];
+  if( ( ! v_isder[ v ] ) || ( ! f.mask ) )
+   continue;
+  auto it = std::find_if( v_dreset.begin() , v_dreset.end() ,
+			  [ & ]( const WordBits & b ) {
+			   return( b.word == f.word ); } );
+  if( it == v_dreset.end() ) {
+   v_dreset.push_back( { f.word , 0 , 0 } );
+   it = v_dreset.end() - 1;
+   }
+  it->mask |= f.mask << f.shift;
+  it->bits |= Word( pb.get_Init()[ v ] ) << f.shift;
+  }
+
+ // the rules by the layer of their head, in the order of the PlanningBlock
+ // within a layer, and for each fact of a derived variable the rules of
+ // its layer that ask it
+ const auto & axs = pb.get_axioms();
+ std::vector< std::uint32_t > rord( axs.size() );
+ std::iota( rord.begin() , rord.end() , 0 );
+ std::stable_sort( rord.begin() , rord.end() ,
+		   [ & ]( auto a , auto b ) {
+		    return( pb.get_layer( axs[ a ].f_var ) <
+			    pb.get_layer( axs[ b ].f_var ) ); } );
+ std::vector< std::vector< std::uint32_t > > watch( natoms );
+ for( auto a : rord ) {
+  const auto & ax = axs[ a ];
+  const auto r = std::uint32_t( v_rule.size() );
+  const int l = pb.get_layer( ax.f_var );
+  if( ( r == 0 ) || ( l != pb.get_layer( axs[ rord[ r - 1 ] ].f_var ) ) )
+   v_rlaybeg.push_back( r );
+  const auto h = value_of( ax.f_var , ax.f_value );
+  const auto & fd = v_field[ h.var ];
+  v_rule.push_back( { { fd.word , fd.mask << fd.shift ,
+			Word( h.value ) << fd.shift } , h ,
+		      std::uint32_t( v_rbody.size() ) , 0 } );
+  for( const auto & [ w , d ] : ax.f_body ) {
+   const auto b = value_of( w , d );
+   v_rbody.push_back( b );
+   if( pb.get_layer( w ) == l )
+    watch[ atom( b.var , b.value ) ].push_back( r );
+   }
+  v_rule.back().f_bend = std::uint32_t( v_rbody.size() );
+  }
+ v_rlaybeg.push_back( std::uint32_t( v_rule.size() ) );
+ v_watchbeg.assign( natoms + 1 , 0 );
+ for( std::uint32_t a = 0 ; a < natoms ; ++a )
+  v_watchbeg[ a + 1 ] = v_watchbeg[ a ] + std::uint32_t( watch[ a ].size() );
+ for( const auto & w : watch )
+  v_watch.insert( v_watch.end() , w.begin() , w.end() );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -362,6 +449,48 @@ void PlanningSASTask::apply_conditional( std::uint32_t o , Word * s ) const
    }
   if( fires && c.f_w.mask )
    s[ c.f_w.word ] = ( s[ c.f_w.word ] & ~c.f_w.mask ) | c.f_w.bits;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningSASTask::evaluate( Word * s ) const
+{
+ // the derived variables at their defaults, then each layer: the counter
+ // of each rule is the number of the facts of its body that do not hold,
+ // those of the same layer being values other than the default, which hold
+ // only once a rule has set them; a rule whose counter is 0 fires, and
+ // the variable it sets, at most once since all its rules give one value,
+ // decreases the counters of the rules of the layer that ask that value
+ for( const auto & b : v_dreset )
+  s[ b.word ] = ( s[ b.word ] & ~b.mask ) | b.bits;
+ thread_local std::vector< std::uint32_t > cnt , queue;
+ cnt.resize( v_rule.size() );
+ for( std::size_t l = 0 ; l + 1 < v_rlaybeg.size() ; ++l ) {
+  queue.clear();
+  for( auto r = v_rlaybeg[ l ] ; r < v_rlaybeg[ l + 1 ] ; ++r ) {
+   const auto & ru = v_rule[ r ];
+   std::uint32_t c = 0;
+   for( auto k = ru.f_bbeg ; k < ru.f_bend ; ++k )
+    if( value( s , v_rbody[ k ].var ) != v_rbody[ k ].value )
+     ++c;
+   cnt[ r ] = c;
+   if( c == 0 )
+    queue.push_back( r );
+   }
+  while( ! queue.empty() ) {
+   const auto r = queue.back();
+   queue.pop_back();
+   const auto & ru = v_rule[ r ];
+   if( value( s , ru.f_fact.var ) == ru.f_fact.value )
+    continue;
+   s[ ru.f_head.word ] = ( s[ ru.f_head.word ] & ~ru.f_head.mask ) |
+                         ru.f_head.bits;
+   const auto a = atom( ru.f_fact.var , ru.f_fact.value );
+   for( auto k = v_watchbeg[ a ] ; k < v_watchbeg[ a + 1 ] ; ++k )
+    if( --cnt[ v_watch[ k ] ] == 0 )
+     queue.push_back( v_watch[ k ] );
+   }
   }
  }
 
@@ -410,12 +539,11 @@ std::uint32_t PlanningSASTask::build_node( std::vector< std::uint32_t > & ops )
  const auto beg = std::uint32_t( v_genop.size() );
  std::uint32_t var = kNone;
  for( auto o : ops ) {
-  const auto k = v_prebeg[ o ] + v_genpos[ o ];
-  if( k == v_prebeg[ o + 1 ] )
+  if( v_genpos[ o ] == gen_pre_size( o ) )
    v_genop.push_back( o );
   else {
    rest.push_back( o );
-   var = std::min( var , v_pre[ k ].var );
+   var = std::min( var , gen_pre( o )[ v_genpos[ o ] ].var );
    }
   }
  v_gen[ node ].f_opbeg = beg;
@@ -428,7 +556,7 @@ std::uint32_t PlanningSASTask::build_node( std::vector< std::uint32_t > & ops )
  std::vector< std::vector< std::uint32_t > > byval( v_range[ var ] );
  std::vector< std::uint32_t > dontcare;
  for( auto o : rest ) {
-  const auto & f = v_pre[ v_prebeg[ o ] + v_genpos[ o ] ];
+  const auto & f = gen_pre( o )[ v_genpos[ o ] ];
   if( f.var == var ) {
    ++v_genpos[ o ];
    byval[ f.value ].push_back( o );
@@ -496,7 +624,7 @@ void PlanningSASTask::applicable( const Word * s ,
 void PlanningSASTask::strong_stubborn_set( const Word * s ,
 				  std::vector< std::uint32_t > & ops ) const
 {
- if( f_condeff )  // the interference does not hold
+ if( f_condeff || f_axioms )  // the interference does not hold
   return;
 
  thread_local StubbornMarks m;

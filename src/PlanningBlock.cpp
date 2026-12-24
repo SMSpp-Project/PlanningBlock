@@ -197,9 +197,18 @@ void put_vector( netCDF::NcGroup & group , const std::string & name ,
 void PlanningBlock::load( std::vector< Index > && Domain ,
 			  std::vector< Index > && Init ,
 			  std::vector< Prevail > && Goal ,
-			  std::vector< Operator > && Ops )
+			  std::vector< Operator > && Ops ,
+			  std::vector< int > && Layer ,
+			  std::vector< Axiom > && Axioms )
 {
  static const std::string _prfx = "PlanningBlock::load: ";
+
+ if( Layer.empty() && ( ! Axioms.empty() ) )
+  throw( std::invalid_argument( _prfx + "axioms with no derived "
+				"variable" ) );
+ if( ( ! Layer.empty() ) && ( Layer.size() != Domain.size() ) )
+  throw( std::invalid_argument( _prfx + "the layers are not one per "
+				"variable" ) );
 
  guts_of_destructor();  // discard the previous instance, if any
 
@@ -209,6 +218,7 @@ void PlanningBlock::load( std::vector< Index > && Domain ,
  v_Ops = std::move( Ops );
  v_Avail.assign( v_Ops.size() , true );
  f_condeff = has_conditions( v_Ops );
+ set_axioms( std::move( Layer ) , std::move( Axioms ) );
 
  check_data( _prfx );
 
@@ -238,11 +248,15 @@ void PlanningBlock::load( std::istream & input , char frmt )
  if( nv < 0 )
   throw( std::invalid_argument( _prfx + "negative number of variables" ) );
  std::vector< Index > Domain( nv );
- for( auto & dv : Domain ) {
+ std::vector< int > Layer( nv , -1 );
+ for( Index k = 0 ; k < Index( nv ) ; ++k ) {
+  auto & dv = Domain[ k ];
   in.expect( "begin_variable" );
   in.line( "the name of a variable" );
-  if( in.one( "the axiom layer" ) != -1 )
-   throw( std::invalid_argument( _prfx + "axioms are not supported" ) );
+  const auto l = in.one( "the axiom layer" );
+  if( l < -1 )
+   throw( std::invalid_argument( _prfx + "wrong axiom layer" ) );
+  Layer[ k ] = int( l );
   const auto d = in.one( "the size of a domain" );
   if( d <= 0 )
    throw( std::invalid_argument( _prfx + "empty domain" ) );
@@ -328,11 +342,40 @@ void PlanningBlock::load( std::istream & input , char frmt )
   in.expect( "end_operator" );
   }
 
- if( in.one( "the number of axioms" ) != 0 )
-  throw( std::invalid_argument( _prfx + "axioms are not supported" ) );
+ // the rules: the body, then the head, the variable with its default
+ // and the value it gives
+ const auto na = in.one( "the number of axioms" );
+ if( na < 0 )
+  throw( std::invalid_argument( _prfx + "negative number of axioms" ) );
+ std::vector< Axiom > Axioms( na );
+ for( auto & ax : Axioms ) {
+  in.expect( "begin_rule" );
+  const auto nb = in.one( "the size of the body of a rule" );
+  if( nb < 0 )
+   throw( std::invalid_argument( _prfx + "negative size of a body" ) );
+  ax.f_body.resize( nb );
+  for( auto & b : ax.f_body ) {
+   const auto f = in.ints( 2 , "a fact of the body of a rule" );
+   if( ( f[ 0 ] < 0 ) || ( f[ 1 ] < 0 ) )
+    throw( std::invalid_argument( _prfx + "negative fact in a body" ) );
+   b = { Index( f[ 0 ] ) , Index( f[ 1 ] ) };
+   }
+  const auto h = in.ints( 3 , "the head of a rule" );
+  if( ( h[ 0 ] < 0 ) || ( h[ 0 ] >= nv ) || ( h[ 1 ] < 0 ) || ( h[ 2 ] < 0 ) )
+   throw( std::invalid_argument( _prfx + "wrong head of a rule" ) );
+  if( Init[ h[ 0 ] ] != Index( h[ 1 ] ) )
+   throw( std::invalid_argument( _prfx + "the default of a rule is not the "
+				 "initial value of its variable" ) );
+  ax.f_var = Index( h[ 0 ] );
+  ax.f_value = Index( h[ 2 ] );
+  in.expect( "end_rule" );
+  }
 
+ if( std::none_of( Layer.begin() , Layer.end() ,
+		   []( int l ) { return( l >= 0 ); } ) )
+  Layer.clear();
  load( std::move( Domain ) , std::move( Init ) , std::move( Goal ) ,
-       std::move( Ops ) );
+       std::move( Ops ) , std::move( Layer ) , std::move( Axioms ) );
 
  }  // end( PlanningBlock::load( istream ) )
 
@@ -372,6 +415,25 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
   throw( std::invalid_argument( _prfx + "EffectCondStart does not start "
 				"from 0" ) );
 
+ // the layers and the axioms, if any
+ std::vector< int > layer;
+ if( ! group.getVar( "Layer" ).isNull() )
+  layer = get_vector< int >( group , "Layer" , nv , _prfx );
+ const auto na = dim_size( group , "NumAxioms" );
+ const auto nac = dim_size( group , "NumAxiomConds" );
+ auto avar = get_vector< int >( group , "AxiomVar" , na , _prfx );
+ auto aval = get_vector< int >( group , "AxiomValue" , na , _prfx );
+ auto ast = get_vector< int >( group , "AxiomCondStart" , nac ? na : 0 ,
+			       _prfx );
+ auto acvar = get_vector< int >( group , "AxiomCondVar" , nac , _prfx );
+ auto acval = get_vector< int >( group , "AxiomCondVal" , nac , _prfx );
+ if( ( ! ast.empty() ) && ( ast[ 0 ] != 0 ) )
+  throw( std::invalid_argument( _prfx + "AxiomCondStart does not start "
+				"from 0" ) );
+ for( auto l : layer )
+  if( l < -1 )
+   throw( std::invalid_argument( _prfx + "wrong Layer" ) );
+
  const auto nonneg = [ & ]( const std::vector< int > & v ,
 			    const char * what ) {
   for( auto x : v )
@@ -388,6 +450,30 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
  nonneg( epost , "EffectPost" );
  nonneg( cvar , "EffectCondVar" );
  nonneg( cval , "EffectCondVal" );
+ nonneg( avar , "AxiomVar" );
+ nonneg( aval , "AxiomValue" );
+ nonneg( acvar , "AxiomCondVar" );
+ nonneg( acval , "AxiomCondVal" );
+
+ std::vector< Axiom > axioms( na );
+ for( Index a = 0 ; a < na ; ++a ) {
+  axioms[ a ].f_var = Index( avar[ a ] );
+  axioms[ a ].f_value = Index( aval[ a ] );
+  if( nac ) {
+   const Index c0 = ast[ a ] , c1 = ( a + 1 < na ) ? ast[ a + 1 ] : nac;
+   if( ( ast[ a ] < 0 ) || ( c0 > c1 ) || ( c1 > nac ) )
+    throw( std::invalid_argument( _prfx + "wrong AxiomCondStart" ) );
+   for( Index k = c0 ; k < c1 ; ++k )
+    axioms[ a ].f_body.emplace_back( Index( acvar[ k ] ) ,
+				     Index( acval[ k ] ) );
+   }
+  }
+ if( std::none_of( layer.begin() , layer.end() ,
+		   []( int l ) { return( l >= 0 ); } ) )
+  layer.clear();
+ if( layer.empty() && na )
+  throw( std::invalid_argument( _prfx + "axioms with no derived "
+				"variable" ) );
 
  guts_of_destructor();
 
@@ -425,6 +511,7 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
   v_Avail[ o ] = avail[ o ];
   }
  f_condeff = has_conditions( v_Ops );
+ set_axioms( std::move( layer ) , std::move( axioms ) );
 
  check_data( _prfx );
 
@@ -771,7 +858,8 @@ double PlanningBlock::relaxation_bound( int st , Index sys , bool lcomb ,
   auto ops = v_Ops;
   pb->load( std::vector< Index >( v_Domain ) ,
 	    std::vector< Index >( v_Init ) ,
-	    std::vector< Prevail >( v_Goal ) , std::move( ops ) );
+	    std::vector< Prevail >( v_Goal ) , std::move( ops ) ,
+	    std::vector< int >( v_Layer ) , std::vector< Axiom >( v_Axioms ) );
   pb->v_Avail = v_Avail;
   pb->f_gpen = f_gpen;
   pb->f_sys = sys;
@@ -815,7 +903,8 @@ int PlanningBlock::choose_structure( Index sys , bool lcomb , double bound ,
  // (i) the size of the graphs of the groups
  const auto saved = f_sys;
  f_sys = sys;
- const auto groups = v_groups_set.empty() ? default_groups() : v_groups_set;
+ const auto groups = primary_groups( v_groups_set.empty() ? default_groups()
+			                                : v_groups_set );
  f_sys = saved;
  if( group_arcs( groups ) > f_carcs )
   return( kStatic );
@@ -1015,7 +1104,8 @@ PlanningBlock::systematic_groups( Index k ) const
  for( const auto & op : v_Ops ) {
   std::vector< Index > pre , eff;
   for( const auto & [ w , d ] : op.f_prevail )
-   pre.push_back( w );
+   if( ! is_derived( w ) )
+    pre.push_back( w );
   for( const auto & e : op.f_effect ) {
    eff.push_back( e.f_var );
    if( e.f_pre >= 0 )
@@ -1030,7 +1120,7 @@ PlanningBlock::systematic_groups( Index k ) const
   // the conditions of an effect are preconditions of its variable
   for( const auto & e : op.f_effect )
    for( const auto & [ u , d ] : e.f_cond )
-    if( u != e.f_var ) {
+    if( ( u != e.f_var ) && ( ! is_derived( u ) ) ) {
      succ[ u ].insert( e.f_var );
      effpre[ e.f_var ].insert( u );
      }
@@ -1057,7 +1147,8 @@ PlanningBlock::systematic_groups( Index k ) const
  // the SGA patterns, grown from the goal variables, by size
  std::vector< Pattern > sga;
  for( const auto & g : v_Goal )
-  enqueue( sga , { g.first } );
+  if( ! is_derived( g.first ) )
+   enqueue( sga , { g.first } );
  for( Index i = 0 ; i < sga.size() ; ++i ) {
   if( sga[ i ].size() >= k )
    continue;
@@ -1633,6 +1724,7 @@ bool PlanningBlock::is_plan( const std::vector< Index > & plan ,
 			     double * cost ) const
 {
  auto s = v_Init;
+ evaluate_axioms( s );
  double c = 0;
  for( auto o : plan ) {
   if( ! applicable( o , s ) )
@@ -1715,8 +1807,7 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
   if( timed )  // the other factors keep their value
    for( Index i = 0 ; i < nf ; ++i )
     if( ! moved[ i ] )
-     f[ i ][ v_keep[ i ][ s[ v_fvars[ i ].front() ] ] +
-	     t * v_step_arcs[ i ] ] = 1;
+     f[ i ][ v_keep[ i ][ node_of( i , s ) ] + t * v_step_arcs[ i ] ] = 1;
   }
 
  // the arcs into the sinks, from the final states
@@ -2163,7 +2254,8 @@ void PlanningBlock::copy_into( PlanningBlock * pb ) const
 {
  auto ops = v_Ops;
  pb->load( std::vector< Index >( v_Domain ) , std::vector< Index >( v_Init ) ,
-	   std::vector< Prevail >( v_Goal ) , std::move( ops ) );
+	   std::vector< Prevail >( v_Goal ) , std::move( ops ) ,
+	   std::vector< int >( v_Layer ) , std::vector< Axiom >( v_Axioms ) );
  pb->v_Avail = v_Avail;
  pb->v_DCost = v_DCost;
  pb->f_future = f_future;
@@ -2718,6 +2810,33 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
   put_vector( group , "EffectCondVal" , netCDF::NcInt() , dc , cval );
   }
 
+ // the layers, only if some variable is derived, and the axioms, if any,
+ // their bodies only if some is not empty
+ if( ! v_Layer.empty() ) {
+  put_vector( group , "Layer" , netCDF::NcInt() , dv , v_Layer );
+  std::vector< int > avar , aval , ast , acvar , acval;
+  for( const auto & ax : v_Axioms ) {
+   avar.push_back( ax.f_var );
+   aval.push_back( ax.f_value );
+   ast.push_back( acvar.size() );
+   for( const auto & [ w , d ] : ax.f_body ) {
+    acvar.push_back( w );
+    acval.push_back( d );
+    }
+   }
+  if( ! avar.empty() ) {
+   const auto da = group.addDim( "NumAxioms" , avar.size() );
+   put_vector( group , "AxiomVar" , netCDF::NcInt() , da , avar );
+   put_vector( group , "AxiomValue" , netCDF::NcInt() , da , aval );
+   if( ! acvar.empty() ) {
+    const auto dac = group.addDim( "NumAxiomConds" , acvar.size() );
+    put_vector( group , "AxiomCondStart" , netCDF::NcInt() , da , ast );
+    put_vector( group , "AxiomCondVar" , netCDF::NcInt() , dac , acvar );
+    put_vector( group , "AxiomCondVal" , netCDF::NcInt() , dac , acval );
+    }
+   }
+  }
+
  // the future cost, if asked for
  if( f_future )
   group.putAtt( "FutureCost" , netCDF::NcInt() , 1 );
@@ -2799,6 +2918,18 @@ void PlanningBlock::print( std::ostream & output , char vlvl ) const
    }
   output << std::endl;
   }
+ if( v_Layer.empty() )
+  return;
+ output << "layers:";
+ for( auto l : v_Layer )
+  output << " " << l;
+ output << std::endl;
+ for( const auto & ax : v_Axioms ) {
+  output << "axiom " << ax.f_var << "=" << ax.f_value << " if";
+  for( const auto & [ w , d ] : ax.f_body )
+   output << " " << w << "=" << d;
+  output << std::endl;
+  }
  }  // end( PlanningBlock::print )
 
 /*--------------------------------------------------------------------------*/
@@ -2822,7 +2953,8 @@ void PlanningBlock::write_sas( std::ostream & output , double scale ) const
  output << "begin_version\n3\nend_version\nbegin_metric\n1\nend_metric\n"
 	<< get_NVars() << "\n";
  for( Index v = 0 ; v < get_NVars() ; ++v ) {
-  output << "begin_variable\nvar" << v << "\n-1\n" << v_Domain[ v ] << "\n";
+  output << "begin_variable\nvar" << v << "\n" << get_layer( v ) << "\n"
+	 << v_Domain[ v ] << "\n";
   for( Index d = 0 ; d < v_Domain[ v ] ; ++d )
    output << "Atom v" << v << "=" << d << "()\n";
   output << "end_variable\n";
@@ -2851,7 +2983,15 @@ void PlanningBlock::write_sas( std::ostream & output , double scale ) const
    }
   output << cost[ o ] << "\nend_operator\n";
   }
- output << "0\n";
+ // the rules, the default of a derived variable being its initial value
+ output << v_Axioms.size() << "\n";
+ for( const auto & ax : v_Axioms ) {
+  output << "begin_rule\n" << ax.f_body.size() << "\n";
+  for( const auto & [ w , d ] : ax.f_body )
+   output << w << " " << d << "\n";
+  output << ax.f_var << " " << v_Init[ ax.f_var ] << " " << ax.f_value
+	 << "\nend_rule\n";
+  }
 
  }  // end( PlanningBlock::write_sas )
 
@@ -3045,8 +3185,146 @@ void PlanningBlock::check_data( const std::string & prfx ) const
 	 ( e2->f_post != e1->f_post ) )
       throw( std::invalid_argument( prfx + op.f_name + " gives two values "
 				    "to a variable" ) );
+  // the derived variables are not changed by the operators
+  for( const auto & e : op.f_effect )
+   if( is_derived( e.f_var ) )
+    throw( std::invalid_argument( prfx + op.f_name + " has an effect on a "
+				  "derived variable" ) );
+  }
+
+ // the axioms: the head on a derived variable, giving a value other than
+ // its default, the same one for all the rules of the variable, and the
+ // body on the primary variables, on the derived ones of lower layers and
+ // on those of the same layer at a value other than their default
+ if( ( ! v_Layer.empty() ) && ( v_Layer.size() != nv ) )
+  throw( std::invalid_argument( prfx + "the layers are not one per "
+				"variable" ) );
+ for( auto l : v_Layer )
+  if( l < -1 )
+   throw( std::invalid_argument( prfx + "wrong axiom layer" ) );
+ std::vector< int > given( nv , -1 );
+ for( const auto & ax : v_Axioms ) {
+  fact( ax.f_var , ax.f_value , "the head of an axiom" );
+  const int l = get_layer( ax.f_var );
+  if( l < 0 )
+   throw( std::invalid_argument( prfx + "the head of an axiom is not a "
+				 "derived variable" ) );
+  if( ax.f_value == v_Init[ ax.f_var ] )
+   throw( std::invalid_argument( prfx + "an axiom gives its default" ) );
+  if( ( given[ ax.f_var ] >= 0 ) &&
+      ( Index( given[ ax.f_var ] ) != ax.f_value ) )
+   throw( std::invalid_argument( prfx + "two axioms give two values to "
+				 "variable " + std::to_string( ax.f_var ) ) );
+  given[ ax.f_var ] = int( ax.f_value );
+  for( const auto & [ w , d ] : ax.f_body ) {
+   fact( w , d , "the body of an axiom" );
+   const int lw = get_layer( w );
+   if( ( lw > l ) || ( ( lw == l ) && ( d == v_Init[ w ] ) ) )
+    throw( std::invalid_argument( prfx + "the body of an axiom asks a "
+				  "derived variable of a higher layer, or "
+				  "of its own at the default" ) );
+   }
   }
  }  // end( PlanningBlock::check_data )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_axioms( std::vector< int > && Layer ,
+				std::vector< Axiom > && Ax )
+{
+ if( std::none_of( Layer.begin() , Layer.end() ,
+		   []( int l ) { return( l >= 0 ); } ) )
+  Layer.clear();
+ v_Layer = std::move( Layer );
+ v_Axioms = std::move( Ax );
+
+ // the axioms by the layer of their head, in the order of the file within
+ // a layer (the indices are checked by check_data())
+ const auto lay = [ & ]( Index a ) {
+  const Index w = v_Axioms[ a ].f_var;
+  return( w < v_Layer.size() ? v_Layer[ w ] : -1 );
+  };
+ v_axord.resize( v_Axioms.size() );
+ std::iota( v_axord.begin() , v_axord.end() , Index( 0 ) );
+ std::stable_sort( v_axord.begin() , v_axord.end() ,
+		   [ & ]( Index a , Index b ) { return( lay( a ) <
+							lay( b ) ); } );
+ v_laybeg.clear();
+ for( Index k = 0 ; k < v_axord.size() ; ++k )
+  if( ( k == 0 ) || ( lay( v_axord[ k ] ) != lay( v_axord[ k - 1 ] ) ) )
+   v_laybeg.push_back( k );
+ v_laybeg.push_back( v_axord.size() );
+
+ }  // end( PlanningBlock::set_axioms )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::eval_axioms( std::vector< Index > & s ) const
+{
+ // all the derived variables at their default, then each layer to its
+ // fixed point; with the bodies on the layers below, or on the same one at
+ // values other than the default, which are never undone, the fixed point
+ // does not depend on the order of the rules
+ for( Index v = 0 ; v < v_Layer.size() ; ++v )
+  if( v_Layer[ v ] >= 0 )
+   s[ v ] = v_Init[ v ];
+ for( Index k = 0 ; k + 1 < v_laybeg.size() ; ++k )
+  for( bool changed = true ; changed ; ) {
+   changed = false;
+   for( Index i = v_laybeg[ k ] ; i < v_laybeg[ k + 1 ] ; ++i ) {
+    const auto & ax = v_Axioms[ v_axord[ i ] ];
+    if( s[ ax.f_var ] == ax.f_value )
+     continue;
+    if( std::all_of( ax.f_body.begin() , ax.f_body.end() ,
+		     [ & ]( const Prevail & b ) {
+		      return( s[ b.first ] == b.second ); } ) ) {
+     s[ ax.f_var ] = ax.f_value;
+     changed = true;
+     }
+    }
+   }
+ }  // end( PlanningBlock::eval_axioms )
+
+/*--------------------------------------------------------------------------*/
+
+bool PlanningBlock::asks_derived( void ) const
+{
+ if( v_Layer.empty() )
+  return( false );
+ for( const auto & [ v , d ] : v_Goal )
+  if( is_derived( v ) )
+   return( true );
+ for( const auto & op : v_Ops ) {
+  for( const auto & [ w , d ] : op.f_prevail )
+   if( is_derived( w ) )
+    return( true );
+  for( const auto & e : op.f_effect )
+   for( const auto & [ w , d ] : e.f_cond )
+    if( is_derived( w ) )
+     return( true );
+  }
+ return( false );
+
+ }  // end( PlanningBlock::asks_derived )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::vector< Block::Index > > PlanningBlock::primary_groups(
+		     std::vector< std::vector< Index > > && groups ) const
+{
+ if( v_Layer.empty() )
+  return( std::move( groups ) );
+ std::vector< std::vector< Index > > out;
+ for( auto & g : groups ) {
+  g.erase( std::remove_if( g.begin() , g.end() ,
+			   [ & ]( Index v ) { return( is_derived( v ) ); } ) ,
+	   g.end() );
+  if( ! g.empty() )
+   out.push_back( std::move( g ) );
+  }
+ return( out );
+
+ }  // end( PlanningBlock::primary_groups )
 
 /*--------------------------------------------------------------------------*/
 
@@ -3104,9 +3382,12 @@ int PlanningBlock::goal_of( Index v ) const
 Block::Index PlanningBlock::node_of( Index i ,
 				     const std::vector< Index > & s ) const
 {
+ // a derived variable is read at its default, where its flow stays
  Index n = 0;
- for( Index k = 0 ; k < v_fvars[ i ].size() ; ++k )
-  n += s[ v_fvars[ i ][ k ] ] * v_radix[ i ][ k ];
+ for( Index k = 0 ; k < v_fvars[ i ].size() ; ++k ) {
+  const Index v = v_fvars[ i ][ k ];
+  n += ( is_derived( v ) ? v_Init[ v ] : s[ v ] ) * v_radix[ i ][ k ];
+  }
  if( ( i < v_class.size() ) && ( ! v_class[ i ].empty() ) )
   return( v_class[ i ][ n ] );  // the class, in a shrunk graph
  return( n );
@@ -3138,7 +3419,7 @@ bool PlanningBlock::agrees_with_goal( Index i , Index n ) const
 {
  for( Index k = 0 ; k < v_fvars[ i ].size() ; ++k ) {
   const Index v = v_fvars[ i ][ k ];
-  const int g = goal_of( v );
+  const int g = is_derived( v ) ? -1 : goal_of( v );  // derived: dropped
   if( ( g >= 0 ) &&
       ( ( n / v_radix[ i ][ k ] ) % v_Domain[ v ] != Index( g ) ) )
    return( false );
@@ -3224,6 +3505,9 @@ void PlanningBlock::set_init( MF_int_sp NInit , Subset && nms ,
    throw( std::invalid_argument( _prfx + "wrong value of variable " +
 				 std::to_string( v ) ) );
   if( v_Init[ v ] != Index( NInit[ i ] ) ) {
+   if( is_derived( v ) )
+    throw( std::invalid_argument( _prfx + "variable " + std::to_string( v )
+				  + " is derived" ) );
    chg.push_back( v );
    val.push_back( Index( NInit[ i ] ) );
    }
@@ -3301,6 +3585,9 @@ void PlanningBlock::set_goal( MF_int_sp NGoal , Subset && nms ,
    throw( std::invalid_argument( _prfx + "wrong value of variable " +
 				 std::to_string( v ) ) );
   if( goal_of( v ) != NGoal[ i ] ) {
+   if( is_timed() && is_derived( v ) && ( NGoal[ i ] >= 0 ) )
+    throw( std::invalid_argument( _prfx + "kTimeExpanded and kStar do not "
+				  "read derived variables" ) );
    chg.push_back( v );
    val.push_back( NGoal[ i ] );
    }
@@ -3534,18 +3821,21 @@ std::vector< std::pair< Block::Index , Block::Index > >
 PlanningBlock::interactions( void ) const
 {
  // { v , w } if some operator changes v and mentions w (in a prevail
- // condition, an effect or a condition of an effect), or vice versa
+ // condition, an effect or a condition of an effect), or vice versa, w
+ // being primary
  std::set< std::pair< Index , Index > > pairs;
  for( const auto & op : v_Ops ) {
   std::vector< Index > chg , all;
   for( const auto & [ w , d ] : op.f_prevail )
-   all.push_back( w );
+   if( ! is_derived( w ) )
+    all.push_back( w );
   for( const auto & e : op.f_effect ) {
    all.push_back( e.f_var );
    if( e.f_pre != int( e.f_post ) )
     chg.push_back( e.f_var );
    for( const auto & [ w , d ] : e.f_cond )
-    all.push_back( w );
+    if( ! is_derived( w ) )
+     all.push_back( w );
    }
   for( auto v : chg )
    for( auto w : all )
@@ -3575,7 +3865,7 @@ PlanningBlock::default_groups( void ) const
   covered[ v ] = covered[ w ] = true;
   }
  for( Index v = 0 ; v < get_NVars() ; ++v )
-  if( ! covered[ v ] )
+  if( ( ! covered[ v ] ) && ( ! is_derived( v ) ) )
    groups.push_back( { v } );
  return( groups );
 
@@ -3630,6 +3920,9 @@ void PlanningBlock::build_structure( void )
  if( timed && f_condeff )
   throw( std::invalid_argument( _prfx + "kTimeExpanded and kStar have no "
 				"conditional effects" ) );
+ if( timed && asks_derived() )
+  throw( std::invalid_argument( _prfx + "kTimeExpanded and kStar do not "
+				"read derived variables" ) );
  if( f_structure == kStar ) {
   if( ! v_DCost.empty() )
    throw( std::invalid_argument( _prfx + "kStar has no design Variable" ) );
@@ -3648,7 +3941,9 @@ void PlanningBlock::build_structure( void )
   auto ops = v_Ops;
   f_inner->load( std::vector< Index >( v_Domain ) ,
 		 std::vector< Index >( v_Init ) ,
-		 std::vector< Prevail >( v_Goal ) , std::move( ops ) );
+		 std::vector< Prevail >( v_Goal ) , std::move( ops ) ,
+		 std::vector< int >( v_Layer ) ,
+		 std::vector< Axiom >( v_Axioms ) );
   f_inner->v_Avail = v_Avail;
   f_inner->v_DCost = v_DCost;
   f_inner->f_future = true;
@@ -3667,7 +3962,8 @@ void PlanningBlock::build_structure( void )
  // the factors: the groups with kGroups, single variables otherwise
  v_fvars.clear();
  if( f_structure == kGroups )
-  v_fvars = v_groups_set.empty() ? default_groups() : v_groups_set;
+  v_fvars = primary_groups( v_groups_set.empty() ? default_groups()
+			                          : v_groups_set );
  else
   for( Index v = 0 ; v < nv ; ++v )
    v_fvars.push_back( { v } );
@@ -4024,10 +4320,11 @@ void PlanningBlock::transport_pairs( void )
    if( ! e.f_cond.empty() )
     cvar[ e.f_var ] = 1;
    }
-  for( const auto & [ w , d ] : op.f_prevail ) {
-   after[ o ].emplace_back( w , d );
-   before[ o ].emplace_back( w , d );
-   }
+  for( const auto & [ w , d ] : op.f_prevail )
+   if( ! is_derived( w ) ) {  // a derived variable carries nothing
+    after[ o ].emplace_back( w , d );
+    before[ o ].emplace_back( w , d );
+    }
   for( const auto & e : op.f_effect ) {
    if( e.f_cond.empty() && ( ! cvar[ e.f_var ] ) )
     after[ o ].emplace_back( e.f_var , e.f_post );
@@ -4402,9 +4699,10 @@ void PlanningBlock::group_transitions( const std::vector< Index > & P ,
   };
 
  // the mutexes, if the graphs are disambiguated and the goal is hard
- // (none with conditional effects [see prune_task()])
+ // (none with conditional effects or axioms [see prune_task()])
  const PlanningH2 * mx = ( f_h2dis && f_h2mx && ( f_gpen <= 0 ) &&
-			   ( ! f_condeff ) ) ? f_h2mx.get() : nullptr;
+			   ( ! f_condeff ) && v_Layer.empty() ) ?
+                         f_h2mx.get() : nullptr;
 
  // with the mutexes, whether the facts of each node contain one, and
  // whether those of node n contain one with a fact of f, a fact of a
@@ -4561,7 +4859,8 @@ void PlanningBlock::group_transitions( const std::vector< Index > & P ,
  // others are closed, or with a soft goal cost the penalty
  std::vector< int > goal( get_NVars() , -1 );
  for( const auto & [ v , d ] : v_Goal )
-  goal[ v ] = int( d );
+  if( ! is_derived( v ) )  // the derived facts are dropped
+   goal[ v ] = int( d );
  sinkc.assign( N , 0 );
  for( Index n = 0 ; n < N ; ++n ) {
   bool agree = true;
@@ -4773,7 +5072,8 @@ PlanningBlock::pair_candidates( void ) const
   seen.insert( std::move( g ) );
   }
  std::vector< std::vector< Index > > out;
- for( auto g : v_groups_set.empty() ? default_groups() : v_groups_set ) {
+ auto groups = v_groups_set.empty() ? default_groups() : v_groups_set;
+ for( auto g : primary_groups( std::move( groups ) ) ) {
   if( g.size() < 2 )
    continue;
   double n = 1;

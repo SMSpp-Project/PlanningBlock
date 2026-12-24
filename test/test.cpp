@@ -63,7 +63,12 @@
  * 3), on lights.sas the saturated cost partitionings over the projections
  * with at most the expansions of h = 0, or refuses the Cartesian
  * abstractions; on a task written here, the last effect that fires on a
- * variable wins.
+ * variable wins. On derived.sas, with axioms, the same is checked,
+ * chg_init() refuses a derived variable, each PlanningSearchSolver of
+ * PSSBSCfg-Axioms.txt finds the optimal plan (3), and so does each
+ * PlanningRelaxationSolver of PRSBSCfg.txt; on a task written here, a
+ * condition on a derived variable makes the saturated cost partitionings
+ * refuse it, and the malformed axioms are refused.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -1778,7 +1783,11 @@ void test_fast_downward( const char * file , double opt ,
   if( ! plan.empty() ) {
    const auto init = p.get_Init();
    auto x = init;
+   p.evaluate_axioms( x );
    p.apply_op( plan[ 0 ] , x );
+   for( Index v = 0 ; v < x.size() ; ++v )  // derived: back to the default
+    if( p.is_derived( v ) )
+     x[ v ] = init[ v ];
    const std::vector< int > xi( x.begin() , x.end() );
    p.chg_init( xi , Block::Range( 0 , xi.size() ) );
    const double rest = opt - p.get_Op( plan[ 0 ] ).f_cost;
@@ -1994,9 +2003,10 @@ bool same_effects( const PlanningBlock & p , const PlanningBlock & q )
  return( true );
  }
 
-/// whether, in every state reachable in p, the PlanningSASTask of p has the
-/// operators that PlanningBlock::applicable() accepts, the same goal test
-/// and the successors of PlanningBlock::apply_op()
+/// whether, in every state reachable in p (extended with axioms), the
+/// PlanningSASTask of p has the same initial state, the operators that
+/// PlanningBlock::applicable() accepts, the same goal test and the
+/// successors of PlanningBlock::apply_op()
 
 bool same_semantics( const PlanningBlock & p )
 {
@@ -2004,10 +2014,16 @@ bool same_semantics( const PlanningBlock & p )
  using Word = PlanningSASTask::Word;
  std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
  auto w2 = w;
- std::set< std::vector< Index > > seen = { p.get_Init() };
- std::vector< std::vector< Index > > stack = { p.get_Init() };
- std::vector< std::uint32_t > ops;
+ auto s0 = p.get_Init();
+ p.evaluate_axioms( s0 );
  std::vector< Index > mine , theirs , x;
+ task.initial_state( w.data() );
+ task.unpack( w.data() , x );
+ if( x != s0 )
+  return( false );
+ std::set< std::vector< Index > > seen = { s0 };
+ std::vector< std::vector< Index > > stack = { s0 };
+ std::vector< std::uint32_t > ops;
  while( ! stack.empty() ) {
   const auto s = stack.back();
   stack.pop_back();
@@ -2229,6 +2245,236 @@ void test_conditional_effects( void )
 
 /*--------------------------------------------------------------------------*/
 
+/// whether the layers and the axioms of p and q are the same
+
+bool same_axioms( const PlanningBlock & p , const PlanningBlock & q )
+{
+ if( ( p.get_NVars() != q.get_NVars() ) ||
+     ( p.get_axioms().size() != q.get_axioms().size() ) )
+  return( false );
+ for( Index v = 0 ; v < p.get_NVars() ; ++v )
+  if( p.get_layer( v ) != q.get_layer( v ) )
+   return( false );
+ for( Index k = 0 ; k < p.get_axioms().size() ; ++k ) {
+  const auto & a = p.get_axioms()[ k ];
+  const auto & b = q.get_axioms()[ k ];
+  if( ( a.f_var != b.f_var ) || ( a.f_value != b.f_value ) ||
+      ( a.f_body != b.f_body ) )
+   return( false );
+  }
+ return( true );
+ }
+
+/// the axioms, on derived.sas: a robot goes from p0 to p2 through p1, where
+/// the door opens (the derived open, of layer 0) if it holds the key; the
+/// goal asks the derived ok, of layer 0 too, true if the door opens, and
+/// the robot passes from p1 to p2 by the door if it opens or sneaks if it
+/// is closed (the derived closed, of layer 1, true if open is not, by
+/// negation by failure); the key costs 2 at p0 and 1 at p2. The plans of
+/// the given cost and the sequences that are not, write_sas() and netCDF
+/// read back the same, PlanningSASTask and apply_op() agree in every
+/// reachable state, the flows of kStatic and kGroups carry the optimal
+/// plan, kTimeExpanded and kStar refuse the task, prune_task() skips it,
+/// chg_init() refuses a derived variable, and each PlanningSearchSolver of
+/// PSSBSCfg-Axioms.txt finds the optimal plan; on a task written here,
+/// whose conditional effect asks a derived variable, the saturated cost
+/// partitionings refuse it
+
+void test_axioms( void )
+{
+ // 0 to p1, 3 sneaks to p2, 5 takes the key there (cost 3); 4 takes the
+ // key at p0, 0 to p1, 2 passes by the door (cost 4); sneaking with the key
+ // and stopping at p2 without it are not plans
+ const std::vector< Task > tasks = {
+  { "derived.sas" , { 0 , 3 , 5 } , 3 , { 0 , 3 } } ,
+  { "derived.sas" , { 4 , 0 , 2 } , 4 , { 4 , 0 , 3 } } };
+ const double opt = 3;
+
+ for( const auto & task : tasks ) {
+  const std::string name = std::string( task.f_file ) + ", axioms: ";
+  PlanningBlock p;
+  load( p , task.f_file );
+  check( p.has_axioms() && ( p.get_axioms().size() == 3 ) &&
+	 ( p.get_layer( 0 ) == -1 ) && ( p.get_layer( 1 ) == 0 ) &&
+	 ( p.get_layer( 2 ) == -1 ) && ( p.get_layer( 3 ) == 0 ) &&
+	 ( p.get_layer( 4 ) == 1 ) && p.is_derived( 4 ) &&
+	 ( ! p.is_derived( 2 ) ) && p.asks_derived() , name + "the layers" );
+  auto s0 = p.get_Init();
+  p.evaluate_axioms( s0 );
+  check( ( s0 == std::vector< Index >{ 0 , 0 , 0 , 1 , 1 } ) &&
+	 ( p.get_Init() == std::vector< Index >{ 0 , 0 , 0 , 1 , 0 } ) ,
+	 name + "the extended initial state" );
+  double cost = -1;
+  check( p.is_plan( task.f_plan , & cost ) &&
+	 ( std::abs( cost - task.f_cost ) < 1e-9 ) , name + "the plan" );
+  check( ! p.is_plan( task.f_wrong ) , name + "a sequence that is not a "
+	 "plan" );
+
+  // write_sas() and load(), serialize() and deserialize()
+  {
+   std::ostringstream os;
+   p.write_sas( os );
+   std::istringstream is( os.str() );
+   PlanningBlock q;
+   q.load( is );
+   check( same_axioms( p , q ) && same_effects( p , q ) &&
+	  ( q.get_Init() == p.get_Init() ) &&
+	  ( q.get_Goal() == p.get_Goal() ) ,
+	  name + "write_sas() read back" );
+   }
+  {
+   const auto file = std::filesystem::temp_directory_path() / "pbax.nc4";
+   {
+    netCDF::NcFile f( file.string() , netCDF::NcFile::replace );
+    auto g = f.addGroup( "Block_0" );
+    p.serialize( g );
+    }
+   {
+    netCDF::NcFile f( file.string() , netCDF::NcFile::read );
+    PlanningBlock q;
+    q.deserialize( f.getGroup( "Block_0" ) );
+    check( same_axioms( p , q ) && same_effects( p , q ) &&
+	   ( q.get_Init() == p.get_Init() ) ,
+	   name + "netCDF round trip" );
+    }
+   std::filesystem::remove( file );
+   }
+
+  check( same_semantics( p ) , name + "PlanningSASTask and apply_op()" );
+
+  // the flows with no time index carry the plan, the timed ones refuse
+  for( int st : { PlanningBlock::kStatic , PlanningBlock::kGroups } ) {
+   const std::string sn = name + struct_name( st ) + ": ";
+   PlanningBlock q;
+   load( q , task.f_file );
+   SimpleConfiguration< std::pair< int , double > > sc( { st ,
+							  task.f_cost } );
+   q.set_structure( & sc );
+   q.generate_abstract_variables();
+   q.generate_abstract_constraints();
+   q.generate_objective();
+   q.set_plan_solution( task.f_plan );
+   check( q.is_feasible( true ) , sn + "the plan is feasible" );
+   check( std::abs( operator_cost( q ) - task.f_cost ) < 1e-9 ,
+	  sn + "the value of the Objective" );
+   auto & x = q.get_x( task.f_plan.front() );
+   x.set_value( x.get_value() - 1 );
+   check( ! q.is_feasible( true ) , sn + "one use less is infeasible" );
+   }
+  for( int st : { PlanningBlock::kTimeExpanded , PlanningBlock::kStar } ) {
+   PlanningBlock q;
+   load( q , task.f_file );
+   SimpleConfiguration< std::pair< int , double > > sc( { st , 4 } );
+   bool thrown = false;
+   try {
+    q.set_structure( & sc );
+    }
+   catch( std::invalid_argument & ) {
+    thrown = true;
+    }
+   check( thrown , name + struct_name( st ) + " refused" );
+   }
+
+  // h^2 is skipped, and nothing is pruned
+  {
+   PlanningBlock q;
+   load( q , task.f_file );
+   check( ( q.prune_task() == PlanningH2::kSkipped ) &&
+	  ( q.get_NOps() == p.get_NOps() ) && q.get_pruned_ops().empty() ,
+	  name + "prune_task() skipped" );
+   }
+  }
+
+ // chg_init(): the default of a derived variable changes nothing, another
+ // value throws, a primary variable changes
+ {
+  PlanningBlock p;
+  load( p , "derived.sas" );
+  p.chg_init( std::vector< int >{ 0 } , Block::Range( 4 , 5 ) );
+  bool thrown = false;
+  try {
+   p.chg_init( std::vector< int >{ 1 } , Block::Range( 4 , 5 ) );
+   }
+  catch( std::invalid_argument & ) {
+   thrown = true;
+   }
+  p.chg_init( std::vector< int >{ 1 } , Block::Range( 2 , 3 ) );
+  auto s = p.get_Init();
+  p.evaluate_axioms( s );
+  check( thrown && ( s == std::vector< Index >{ 0 , 1 , 1 , 0 , 0 } ) ,
+	 "derived.sas, axioms: chg_init()" );
+  }
+
+ // the searches
+ using PSS = PlanningSearchSolver;
+ const auto search = [ & ]( PlanningBlock & p , const std::string & name ,
+			    double best , bool refuse_scp ) {
+  const auto slvs = attach( p , "PSSBSCfg-Axioms.txt" );
+  check( ! slvs.empty() , name + ": PSSBSCfg-Axioms.txt" );
+  for( auto slv : slvs ) {
+   auto s = dynamic_cast< PSS * >( slv );
+   if( ! s )
+    continue;
+   const auto par = [ s ]( Solver::idx_type i ) {
+    return( std::to_string( s->get_int_par( i ) ) );
+    };
+   const std::string sn = name + ", PlanningSearchSolver on " +
+                          par( Solver::intMaxThread ) + " workers, " +
+                          "intPSSStubborn " + par( PSS::intPSSStubborn ) +
+                          ", intPSSHeur " + par( PSS::intPSSHeur ) +
+                          ", intPSSMaxSCP " + par( PSS::intPSSMaxSCP ) +
+                          ", intPSSUBSearch " + par( PSS::intPSSUBSearch ) +
+                          ": ";
+   if( refuse_scp && ( ( s->get_int_par( PSS::intPSSHeur ) >= 3 ) ||
+		       ( s->get_int_par( PSS::intPSSMaxSCP ) > 0 ) ) ) {
+    bool thrown = false;
+    try {
+     s->compute();
+     }
+    catch( std::invalid_argument & ) {
+     thrown = true;
+     }
+    check( thrown , sn + "refused" );
+    continue;
+    }
+   double cost;
+   check( ( s->compute() == Solver::kOK ) &&
+	  ( std::abs( s->get_lb() - best ) < 1e-9 ) &&
+	  p.is_plan( s->get_plan() , & cost ) &&
+	  ( std::abs( cost - best ) < 1e-9 ) , sn + "the optimal plan" );
+   }
+  p.unregister_Solvers( true );
+  };
+ {
+  PlanningBlock p;
+  load( p , "derived.sas" );
+  search( p , "derived.sas" , opt , false );
+  }
+
+ // v := 1 by o, and w := 1 by p if the derived d, true if v = 1, is: the
+ // plan o, p of cost 2; the condition of p on d, which an abstraction of the
+ // primary variables cannot read, makes the cost partitionings refuse it
+ {
+  std::istringstream in( "begin_version\n3\nend_version\nbegin_metric\n1\n"
+			 "end_metric\n3\nbegin_variable\nv\n-1\n2\na\nb\n"
+			 "end_variable\nbegin_variable\nd\n0\n2\na\nb\n"
+			 "end_variable\nbegin_variable\nw\n-1\n2\na\nb\n"
+			 "end_variable\n0\nbegin_state\n0\n0\n0\nend_state\n"
+			 "begin_goal\n1\n2 1\nend_goal\n2\n"
+			 "begin_operator\no\n0\n1\n0 0 -1 1\n1\nend_operator\n"
+			 "begin_operator\np\n0\n1\n1 1 1 2 -1 1\n1\n"
+			 "end_operator\n1\nbegin_rule\n1\n0 1\n1 0 1\n"
+			 "end_rule\n" );
+  PlanningBlock p;
+  p.load( in );
+  check( p.is_plan( { 0 , 1 } ) && ( ! p.is_plan( { 1 } ) ) &&
+	 same_semantics( p ) , "axioms: a derived condition" );
+  search( p , "a derived condition" , 2 , true );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( int argc , char ** argv )
 {
  // the BlockSolverConfig of FastDownwardSolver, if given, for its test
@@ -2284,6 +2530,10 @@ int main( int argc , char ** argv )
   test_landmarks( "rotate.sas" );
   test_fast_downward( "lights.sas" , 7 , fdbsc );
   test_fast_downward( "rotate.sas" , 3 , fdbsc );
+  test_axioms();
+  test_landmarks( "derived.sas" );
+  test_relaxation( "derived.sas" , 3 );
+  test_fast_downward( "derived.sas" , 3 , fdbsc );
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );
@@ -2292,13 +2542,31 @@ int main( int argc , char ** argv )
  // the relaxations with the options of the structure, by a :MILPSolver
  f_fail += test_relaxations();
 
- // an axiom is refused
- {
-  std::istringstream in( "begin_version\n3\nend_version\nbegin_metric\n0\n"
-			 "end_metric\n1\nbegin_variable\nv\n-1\n2\na\nb\n"
-			 "end_variable\n0\nbegin_state\n0\nend_state\n"
-			 "begin_goal\n1\n0 1\nend_goal\n1\nbegin_operator\n"
-			 "o\n0\n1\n0 0 0 1\n1\nend_operator\n1\n" );
+ // the axioms that are refused: a rule on a primary variable, one whose
+ // default is not the initial value, one that gives the default, one whose
+ // body asks a derived variable of its layer at the default, and an effect
+ // on a derived variable; v is primary, d and e derived of layer 0
+ struct Bad {
+  const char * f_rule;
+  const char * f_effect;
+  const char * f_what;
+  };
+ for( const auto & bad : {
+	Bad{ "1\n0 1\n0 0 1" , "0 0 -1 1" , "a rule on a primary variable" } ,
+	Bad{ "1\n0 1\n1 1 0" , "0 0 -1 1" , "a rule whose default is not the "
+	     "initial value" } ,
+	Bad{ "1\n0 1\n1 0 0" , "0 0 -1 1" , "a rule that gives the default" } ,
+	Bad{ "1\n2 0\n1 0 1" , "0 0 -1 1" , "a body at the default of its "
+	     "layer" } ,
+	Bad{ "1\n0 1\n1 0 1" , "0 1 -1 1" , "an effect on a derived "
+	     "variable" } } ) {
+  std::istringstream in( std::string( "begin_version\n3\nend_version\n"
+	"begin_metric\n0\nend_metric\n3\nbegin_variable\nv\n-1\n2\na\nb\n"
+	"end_variable\nbegin_variable\nd\n0\n2\na\nb\nend_variable\n"
+	"begin_variable\ne\n0\n2\na\nb\nend_variable\n0\nbegin_state\n0\n0\n"
+	"0\nend_state\nbegin_goal\n1\n0 1\nend_goal\n1\nbegin_operator\no\n0\n"
+	"1\n" ) + bad.f_effect + "\n1\nend_operator\n1\nbegin_rule\n" +
+	bad.f_rule + "\nend_rule\n" );
   PlanningBlock pb;
   bool thrown = false;
   try {
@@ -2307,7 +2575,7 @@ int main( int argc , char ** argv )
   catch( std::invalid_argument & ) {
    thrown = true;
    }
-  check( thrown , "an axiom is refused" );
+  check( thrown , std::string( bad.f_what ) + " is refused" );
   }
 
  // a prevail condition on the variable of a conditional effect is refused:

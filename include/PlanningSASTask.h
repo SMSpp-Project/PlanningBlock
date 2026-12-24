@@ -105,6 +105,20 @@ namespace SMSpp_di_unipi_it
  * fire; strong_stubborn_set() does not prune, since its interference
  * assumes that an operator changes only the variables of eff( o ).
  *
+ * With axioms [see PlanningBlock], the states are the extended ones: the
+ * derived variables have their fields after those of the primary ones,
+ * and, being a function of them, keep the hashing and the comparison of
+ * all the words correct. apply() and initial_state() evaluate the axioms
+ * after the effects, on the words, layer by layer by the counters of the
+ * Horn forward chaining of Dowling and Gallier (J. Logic Programming
+ * 1984): each rule of the layer counts the facts of its body that do not
+ * hold, those whose counter is 0 fire, and setting a derived variable
+ * decreases the counters of the rules of the layer that ask its new value,
+ * so that a layer costs time linear in the size of its rules. The
+ * successor generator and is_goal() test the derived facts as the others,
+ * and strong_stubborn_set() does not prune, an operator changing the
+ * derived facts that its effects support.
+ *
  * The PlanningSASTask also reads as a factored description of the task:
  * num_variables(), range(), num_operators(), operator_cost(),
  * preconditions(), effects(), for_each_precondition(), for_each_effect(),
@@ -113,8 +127,11 @@ namespace SMSpp_di_unipi_it
  * has_conditional_effects() and for_each_conditional_effect() for the
  * conditional effects; relaxed_effects() gives eff( o ) and the values of
  * the conditional effects of o, i.e., the effects of the relaxation that
- * drops their conditions. All the const members may be called by many
- * threads at once. */
+ * drops their conditions. With axioms, the derived facts are left out of
+ * preconditions(), for_each_precondition() and for_each_goal_fact(), which
+ * gives a relaxation of the task, and kept in the conditions of the
+ * conditional effects, which have_derived_conditions() tells. All the
+ * const members may be called by many threads at once. */
 
 class PlanningSASTask
 {
@@ -171,7 +188,8 @@ class PlanningSASTask
  /// the largest cost of an operator, 0 if there is none
  [[nodiscard]] double max_cost( void ) const { return( f_maxcost ); }
 
- /// the precondition of the operator o, by increasing variable
+ /// the precondition of the operator o, by increasing variable, without
+ /// the derived facts
  [[nodiscard]] std::span< const Fact > preconditions( std::uint32_t o )
   const {
   return( std::span< const Fact >( v_pre.data() + v_prebeg[ o ] ,
@@ -196,6 +214,19 @@ class PlanningSASTask
  /// true if some operator has a conditional effect
  [[nodiscard]] bool has_conditional_effects( void ) const {
   return( f_condeff );
+  }
+
+ /// true if some variable is derived
+ [[nodiscard]] bool has_axioms( void ) const { return( f_axioms ); }
+
+ /// true if the variable v is derived
+ [[nodiscard]] bool is_derived( std::uint32_t v ) const {
+  return( f_axioms && v_isder[ v ] );
+  }
+
+ /// true if a condition of some conditional effect asks a derived variable
+ [[nodiscard]] bool have_derived_conditions( void ) const {
+  return( f_dcond );
   }
 
  /// calls f( v , d , c ) for each conditional effect of o, setting v to d
@@ -226,7 +257,7 @@ class PlanningSASTask
    f( x.var , x.value );
   }
 
- /// calls f( v , d ) for each fact of the goal
+ /// calls f( v , d ) for each fact of the goal, the derived ones left out
  template< class F >
  void for_each_goal_fact( F && f ) const {
   for( const auto & x : v_goal )
@@ -253,8 +284,12 @@ class PlanningSASTask
  /// entries
  void values( const Word * s , std::span< std::uint32_t > x ) const;
 
- /// the initial state, packed into s
- void initial_state( Word * s ) const { pack( f_pb.get_Init() , s ); }
+ /// the initial state, packed into s, extended with axioms
+ void initial_state( Word * s ) const {
+  pack( f_pb.get_Init() , s );
+  if( f_axioms )
+   evaluate( s );
+  }
 
  /// the value of the variable v in the state s
  [[nodiscard]] std::uint32_t value( const Word * s , std::uint32_t v )
@@ -263,7 +298,7 @@ class PlanningSASTask
   return( std::uint32_t( ( s[ f.word ] >> f.shift ) & f.mask ) );
   }
 
- /// true if the state s agrees with the goal
+ /// true if the state s agrees with the goal, derived facts included
  [[nodiscard]] bool is_goal( const Word * s ) const {
   for( const auto & g : v_goalw )
    if( ( s[ g.word ] & g.mask ) != g.bits )
@@ -271,16 +306,18 @@ class PlanningSASTask
   return( true );
   }
 
- /// applies the operator o to the state s, in place, with no check
+ /// applies the operator o to the state s, in place, with no check, and
+ /// then the axioms
  void apply( std::uint32_t o , Word * s ) const {
-  if( f_condeff && ( v_cebeg[ o ] < v_cebeg[ o + 1 ] ) ) {
+  if( f_condeff && ( v_cebeg[ o ] < v_cebeg[ o + 1 ] ) )
    apply_conditional( o , s );
-   return;
-   }
-  for( auto k = v_effwbeg[ o ] ; k < v_effwbeg[ o + 1 ] ; ++k ) {
-   const auto & e = v_effw[ k ];
-   s[ e.word ] = ( s[ e.word ] & ~e.mask ) | e.bits;
-   }
+  else
+   for( auto k = v_effwbeg[ o ] ; k < v_effwbeg[ o + 1 ] ; ++k ) {
+    const auto & e = v_effw[ k ];
+    s[ e.word ] = ( s[ e.word ] & ~e.mask ) | e.bits;
+    }
+  if( f_axioms )
+   evaluate( s );
   }
 
  /// a 64-bit hash of the state s
@@ -305,7 +342,7 @@ class PlanningSASTask
  /// reduces ops, the operators applicable to the state s by increasing
  /// index, to those of a strong stubborn set of s [see the class
  /// comments], keeping their order; s must not be a goal. With conditional
- /// effects ops is left as it is
+ /// effects or axioms ops is left as it is
  void strong_stubborn_set( const Word * s ,
 			   std::vector< std::uint32_t > & ops ) const;
 
@@ -355,6 +392,31 @@ class PlanningSASTask
  /// apply() of an operator with conditional effects
  void apply_conditional( std::uint32_t o , Word * s ) const;
 
+ /// a rule: the field of its head, with its value, and its body, the
+ /// facts v_rbody[ f_bbeg , f_bend )
+ struct Rule {
+  WordBits f_head;
+  Fact f_fact;
+  std::uint32_t f_bbeg;
+  std::uint32_t f_bend;
+  };
+
+ /// the derived variables of s set to their values in the extended state
+ void evaluate( Word * s ) const;
+
+ /// the precondition of o that the successor generator tests, derived
+ /// facts included
+ [[nodiscard]] const Fact * gen_pre( std::uint32_t o ) const {
+  return( f_axioms ? v_gpre.data() + v_gprebeg[ o ]
+	           : v_pre.data() + v_prebeg[ o ] );
+  }
+
+ /// the size of gen_pre( o )
+ [[nodiscard]] std::uint32_t gen_pre_size( std::uint32_t o ) const {
+  return( f_axioms ? v_gprebeg[ o + 1 ] - v_gprebeg[ o ]
+	           : v_prebeg[ o + 1 ] - v_prebeg[ o ] );
+  }
+
  /// the node of the generator of the operators in ops, the first
  /// v_genpos[ o ] preconditions of each o tested above it
  std::uint32_t build_node( std::vector< std::uint32_t > & ops );
@@ -394,8 +456,21 @@ class PlanningSASTask
  std::vector< Fact > v_cond;               ///< their conditions
  std::vector< WordBits > v_condw;          ///< the same, by word
 
- std::vector< Fact > v_goal;               ///< the goal
- std::vector< WordBits > v_goalw;          ///< the goal, by word
+ std::vector< Fact > v_goal;               ///< the goal, primary facts
+ std::vector< WordBits > v_goalw;          ///< the goal, by word, all
+
+ bool f_axioms = false;                    ///< some variable is derived
+ bool f_dcond = false;                     ///< a condition is derived
+ std::vector< char > v_isder;              ///< whether each is derived
+ std::vector< Fact > v_gpre;               ///< the preconditions, all
+ std::vector< std::uint32_t > v_gprebeg;   ///< where those of o start
+ std::vector< WordBits > v_dreset;         ///< the defaults, by word
+ std::vector< Rule > v_rule;               ///< the rules, by layer
+ std::vector< std::uint32_t > v_rlaybeg;   ///< where those of a layer start
+ std::vector< Fact > v_rbody;              ///< their bodies
+ std::vector< std::uint32_t > v_watchbeg;  ///< the rules of the same layer
+ std::vector< std::uint32_t > v_watch;     ///< that ask a fact a, from
+                                           ///< v_watch[ v_watchbeg[ a ] ]
 
  std::vector< GenNode > v_gen;             ///< the successor generator
  std::vector< std::uint32_t > v_genchild;  ///< the children of its nodes

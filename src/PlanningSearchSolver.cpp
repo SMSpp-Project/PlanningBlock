@@ -340,12 +340,18 @@ class Potentials {
 
 /// the PlanningSASTask as a factored domain over the unpacked states, the
 /// cost of an operator being its cost in the task in units of 2^-k, rounded
-/// down
+/// down; with axioms, its variables are the primary ones of the task,
+/// renumbered in their order, and the derived facts are left out of the
+/// preconditions and of the goal [see PlanningSASTask], a relaxation of
+/// the task, the conditions of the conditional effects having none
 class SASFactoredView {
  public:
 
  using state_type = TaskState;
  using cost_type = std::int64_t;
+
+ /// the variable of no index, a derived one
+ static constexpr std::uint32_t kNoVar = 0xFFFFFFFF;
 
  SASFactoredView( const PlanningSASTask & task , unsigned k )
   : f_task( task ) , v_cost( task.num_operators() ) {
@@ -354,24 +360,47 @@ class SASFactoredView {
   std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
   task.initial_state( w.data() );
   task.unpack( w.data() , v_init );
+  if( ! task.has_axioms() )
+   return;
+  v_pos.assign( task.num_variables() , kNoVar );
+  for( std::uint32_t v = 0 ; v < task.num_variables() ; ++v )
+   if( ! task.is_derived( v ) ) {
+    v_pos[ v ] = std::uint32_t( v_var.size() );
+    v_var.push_back( v );
+    }
   }
 
  [[nodiscard]] std::size_t num_variables( void ) const {
-  return( f_task.num_variables() );
+  return( v_pos.empty() ? f_task.num_variables() : v_var.size() );
+  }
+
+ /// the variable of the task of the variable v of the view
+ [[nodiscard]] std::uint32_t task_var( std::uint32_t v ) const {
+  return( v_pos.empty() ? v : v_var[ v ] );
+  }
+
+ /// the variable of the view of the variable v of the task, kNoVar if v is
+ /// derived
+ [[nodiscard]] std::uint32_t view_var( std::uint32_t v ) const {
+  return( v_pos.empty() ? v : v_pos[ v ] );
   }
 
  [[nodiscard]] std::size_t range( std::uint32_t v ) const {
-  return( f_task.range( v ) );
+  return( f_task.range( task_var( v ) ) );
   }
 
  [[nodiscard]] TaskState initial_state( void ) const { return( v_init ); }
 
  [[nodiscard]] std::uint32_t value( const TaskState & s , std::uint32_t v )
-  const { return( std::uint32_t( s[ v ] ) ); }
+  const { return( std::uint32_t( s[ task_var( v ) ] ) ); }
 
  void values( const TaskState & s , std::span< std::uint32_t > x ) const {
-  for( std::size_t v = 0 ; v < x.size() ; ++v )
-   x[ v ] = std::uint32_t( s[ v ] );
+  if( v_pos.empty() )
+   for( std::size_t v = 0 ; v < x.size() ; ++v )
+    x[ v ] = std::uint32_t( s[ v ] );
+  else
+   for( std::size_t v = 0 ; v < x.size() ; ++v )
+    x[ v ] = std::uint32_t( s[ v_var[ v ] ] );
   }
 
  [[nodiscard]] std::size_t num_operators( void ) const {
@@ -384,16 +413,34 @@ class SASFactoredView {
 
  template< class F >
  void for_each_precondition( std::uint32_t o , F && f ) const {
-  f_task.for_each_precondition( o , f );
+  if( v_pos.empty() )
+   f_task.for_each_precondition( o , f );
+  else
+   f_task.for_each_precondition( o , [ & ]( std::uint32_t v ,
+					    std::uint32_t d ) {
+    f( v_pos[ v ] , d );
+    } );
   }
 
  template< class F >
  void for_each_effect( std::uint32_t o , F && f ) const {
-  f_task.for_each_effect( o , f );
+  if( v_pos.empty() )
+   f_task.for_each_effect( o , f );
+  else
+   f_task.for_each_effect( o , [ & ]( std::uint32_t v , std::uint32_t d ) {
+    f( v_pos[ v ] , d );
+    } );
   }
 
  template< class F >
- void for_each_goal_fact( F && f ) const { f_task.for_each_goal_fact( f ); }
+ void for_each_goal_fact( F && f ) const {
+  if( v_pos.empty() )
+   f_task.for_each_goal_fact( f );
+  else
+   f_task.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t d ) {
+    f( v_pos[ v ] , d );
+    } );
+  }
 
  [[nodiscard]] std::string_view operator_name( std::uint32_t o ) const {
   return( f_task.operator_name( o ) );
@@ -413,8 +460,8 @@ class SASFactoredView {
 						 std::span< const Fact > cf ) {
    c.clear();
    for( const auto & x : cf )
-    c.push_back( { x.var , x.value } );
-   f( v , d , std::span< const pbefs::FactoredFact >( c ) );
+    c.push_back( { view_var( x.var ) , x.value } );
+   f( view_var( v ) , d , std::span< const pbefs::FactoredFact >( c ) );
    } );
   }
 
@@ -423,6 +470,8 @@ class SASFactoredView {
  const PlanningSASTask & f_task;
  std::vector< cost_type > v_cost;
  TaskState v_init;
+ std::vector< std::uint32_t > v_var;  ///< with axioms, the primary ones
+ std::vector< std::uint32_t > v_pos;  ///< and the place of each in them
  };
 
 static_assert( pbefs::BulkFactoredDomain< SASFactoredView > );
@@ -442,8 +491,9 @@ constexpr std::uint64_t kMaxSCPTotal = std::uint64_t( 1 ) << 24;
 /// the states sampled to choose the orders of the cost partitioning
 constexpr std::size_t kSCPSamples = 1000;
 
-/// the subtasks of the Cartesian abstractions of the landmark subtasks of
-/// task (Seipp and Helmert, JAIR 2018): the goal of one fact each, the fact
+/// the subtasks over the view d of the Cartesian abstractions of the
+/// landmark subtasks of task (Seipp and Helmert, JAIR 2018), the facts of
+/// the derived variables left out: the goal of one fact each, the fact
 /// landmarks of task not true in its initial state and the facts of its
 /// goal, by decreasing layer of the relaxed exploration (the unreached
 /// facts first) and then by variable and value; the initial states are the
@@ -451,13 +501,15 @@ constexpr std::size_t kSCPSamples = 1000;
 /// the Cartesian set of the facts possibly before l [see
 /// PlanningFactLandmarks::possibly_before()]
 std::vector< pbefs::CartesianSubtask > subtasks( const PlanningSASTask & task ,
+						 const SASFactoredView & d ,
 						 bool pbinit )
 {
  using Fact = PlanningSASTask::Fact;
  const PlanningFactLandmarks lm( task );
  std::vector< Fact > f;
  for( std::size_t i = 0 ; i < lm.landmarks().size() ; ++i )
-  if( ! lm.initially_true( i ) )
+  if( ( ! lm.initially_true( i ) ) &&
+      ( ! task.is_derived( lm.landmarks()[ i ].var ) ) )
    f.push_back( lm.landmarks()[ i ] );
  task.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t d ) {
   f.push_back( { v , d } );
@@ -475,21 +527,23 @@ std::vector< pbefs::CartesianSubtask > subtasks( const PlanningSASTask & task ,
   } ) , f.end() );
  std::vector< pbefs::CartesianSubtask > g( f.size() );
  for( std::size_t i = 0 ; i < f.size() ; ++i ) {
-  const pbefs::FactoredFact ff{ f[ i ].var , f[ i ].value };
+  const pbefs::FactoredFact ff{ d.view_var( f[ i ].var ) , f[ i ].value };
   g[ i ].goal = pbefs::CartesianGoal::of_facts(
-		  task.num_variables() ,
+		  d.num_variables() ,
 		  std::span< const pbefs::FactoredFact >( & ff , 1 ) );
   const auto l = lm.layer( f[ i ] );
   if( ( ! pbinit ) || ( ! lm.solvable() ) || ( l == 0 ) ||
       ( l == PlanningFactLandmarks::kUnreached ) )
    continue;                         // from the initial state of task
   const auto pb = lm.possibly_before( task , f[ i ] );
-  g[ i ].init = pbefs::CartesianSet::any( task.num_variables() );
-  for( std::uint32_t v = 0 ; v < pb.size() ; ++v )
-   if( std::find( pb[ v ].begin() , pb[ v ].end() , 0 ) != pb[ v ].end() )
-    for( std::uint32_t d = 0 ; d < pb[ v ].size() ; ++d )
-     if( pb[ v ][ d ] )
-      g[ i ].init.values[ v ].push_back( d );
+  g[ i ].init = pbefs::CartesianSet::any( d.num_variables() );
+  for( std::uint32_t k = 0 ; k < d.num_variables() ; ++k ) {
+   const auto & r = pb[ d.task_var( k ) ];
+   if( std::find( r.begin() , r.end() , 0 ) != r.end() )
+    for( std::uint32_t x = 0 ; x < r.size() ; ++x )
+     if( r[ x ] )
+      g[ i ].init.values[ k ].push_back( x );
+   }
   }
  return( g );
  }
@@ -564,7 +618,7 @@ class SCPHeuristic {
      pats.push_back( std::move( p ) );
   const std::size_t np = proj.size();
   if( cartesian ) {
-   const auto sub = subtasks( task , pbinit );
+   const auto sub = subtasks( task , d , pbinit );
    auto cart = pbefs::additive_cartesian(
 		  d , std::span< const pbefs::CartesianSubtask >( sub ) , c ,
 		  limits );
@@ -859,7 +913,8 @@ class TaskHeuristic {
  void sample( int n ) const {
   if( f_bscfg.empty() )
    return;
-  const TaskState s0 = f_pb->get_Init();
+  TaskState s0 = f_pb->get_Init();
+  f_pb->evaluate_axioms( s0 );
   const double h0 = relaxation( s0 , true );
   if( h0 == pbefs::infinite_cost< double >() )
    return;
@@ -1017,6 +1072,10 @@ class TaskHeuristic {
   if( memo && ( ! lm ) && look_up( w , s , false , v ) )
    return( v );
   w.x.assign( s.begin() , s.end() );
+  if( f_pb->has_axioms() )  // the derived variables are not free
+   for( Index k = 0 ; k < w.x.size() ; ++k )
+    if( f_pb->is_derived( k ) )
+     w.x[ k ] = int( f_pb->get_Init()[ k ] );
   w.pb->chg_init( w.x , Block::Range( 0 , w.x.size() ) );
   if( memo && lm && look_up( w , s , true , v ) )
    return( v );
@@ -1935,8 +1994,11 @@ int PlanningSearchSolver::compute( bool changedvars )
  const PlanningSASTask task( *f_pb );
 
  // the cost partitionings of intPSSHeur 3 to 5, or of intPSSMaxSCP; with
- // conditional effects only the projections, no strong stubborn sets
+ // conditional effects only the projections, no strong stubborn sets, and
+ // with axioms no strong stubborn sets, and no abstraction if a condition
+ // asks a derived variable
  const bool condeff = task.has_conditional_effects();
+ const bool axioms = task.has_axioms();
  const bool scph = ( f_heur >= 3 ) && ( f_heur <= 5 );
  const bool maxh = ( f_maxscp > 0 ) && ( f_heur >= 0 ) && ( f_heur <= 2 );
  const int scp = scph ? f_heur : maxh ? f_maxscp : 0;
@@ -1948,9 +2010,18 @@ int PlanningSearchSolver::compute( bool changedvars )
  if( condeff && ( scp == 5 ) && f_log )
   *f_log << "PlanningSearchSolver: conditional effects, the projections "
 	    "alone" << std::endl;
+ if( ( scp > 0 ) && task.have_derived_conditions() )
+  throw( std::invalid_argument( "PlanningSearchSolver::compute: the "
+				"abstractions of intPSSHeur and intPSSMaxSCP "
+				"3 to 5 are not defined on a task with "
+				"conditional effects whose conditions ask "
+				"derived variables" ) );
  if( condeff && f_stubborn && f_log )
   *f_log << "PlanningSearchSolver: conditional effects, no strong stubborn "
 	    "sets" << std::endl;
+ if( axioms && f_stubborn && f_log )
+  *f_log << "PlanningSearchSolver: axioms, no strong stubborn sets"
+	 << std::endl;
 
  TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
 		     f_lastpot != 0 , task.integer_costs() , f_tstate ,
@@ -1966,8 +2037,8 @@ int PlanningSearchSolver::compute( bool changedvars )
 		  f_carttime ,
 		  f_scporders , f_scpgreedy != 0 );
  StubbornPruning pruning;
- const StubbornPruning * const pr = ( f_stubborn && ! condeff ) ? & pruning
-                                                                  : nullptr;
+ const StubbornPruning * const pr = ( f_stubborn && ! condeff && ! axioms )
+                                    ? & pruning : nullptr;
  const bool lazy = ( f_heur == 1 );
  const auto limit = f_maxiter == Inf< int >() ? std::size_t( 0 ) :
                     std::size_t( std::max( f_maxiter , 0 ) );

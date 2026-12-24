@@ -149,7 +149,9 @@ class PlanningStepChange : public PlanningBlockChange
  * branch() gives one PlanningStepChange for each available operator that
  * applies to the state, i.e., whose prevail conditions and preconditions
  * hold in it: the plans with the prefix are those that go on with one of
- * them, so that the children partition the node.
+ * them, so that the children partition the node. With axioms [see
+ * PlanningBlock], the goal and the operators are tested on the extended
+ * state, and a PlanningStepChange changes only the primary variables.
  *
  * With intPRSTransp 1, a state reached by a prefix whose cost is larger
  * than that of another prefix reaching it seen before is an empty node: the
@@ -301,8 +303,10 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
  /// detaches the inner Solver
  void detach_inner( void );
 
- /// true if operator o applies to the initial state of the PlanningBlock
- [[nodiscard]] bool applies( Block::Index o ) const;
+ /// true if operator o applies to x, the extended initial state of the
+ /// PlanningBlock
+ [[nodiscard]] bool applies( Block::Index o ,
+			     const std::vector< Block::Index > & x ) const;
 
  PlanningBlock * f_pb = nullptr;  ///< the PlanningBlock
  Solver * f_inner = nullptr;      ///< the inner Solver

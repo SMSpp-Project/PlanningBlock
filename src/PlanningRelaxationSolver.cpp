@@ -294,7 +294,9 @@ int PlanningRelaxationSolver::compute( bool changedvars )
   }
 
  // the prefix is a plan: the costs being nonnegative, the node is solved
- if( f_pb->is_goal( s ) ) {
+ auto x = s;
+ f_pb->evaluate_axioms( x );
+ if( f_pb->is_goal( x ) ) {
   f_lb = f_ub = f_g;
   return( kOK );
   }
@@ -302,7 +304,7 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  // no operator applies: no plan goes on from here
  bool any = false;
  for( Index o = 0 ; ( o < f_pb->get_NOps() ) && ( ! any ) ; ++o )
-  any = applies( o );
+  any = applies( o , x );
  if( ! any ) {
   f_lb = Inf< OFValue >();
   return( kInfeasible );
@@ -375,18 +377,20 @@ Change * PlanningRelaxationSolver::apply( Change * chg , bool doUndo )
 std::vector< Change * > PlanningRelaxationSolver::branch( void )
 {
  std::vector< Change * > children;
- const auto & s = f_pb->get_Init();
+ auto s = f_pb->get_Init();
+ f_pb->evaluate_axioms( s );
  std::vector< Index > t;
  for( Index o = 0 ; o < f_pb->get_NOps() ; ++o ) {
-  if( ! applies( o ) )
+  if( ! applies( o , s ) )
    continue;
-  // the variables whose value o changes, its conditional effects included
+  // the primary variables whose value o changes, its conditional effects
+  // included, the derived ones following them
   t = s;
   f_pb->apply_op( o , t );
   Block::Subset nms;
   std::vector< double > val;
   for( Index v = 0 ; v < t.size() ; ++v )
-   if( t[ v ] != s[ v ] ) {
+   if( ( t[ v ] != s[ v ] ) && ( ! f_pb->is_derived( v ) ) ) {
     nms.push_back( v );
     val.push_back( double( t[ v ] ) );
     }
@@ -441,9 +445,10 @@ void PlanningRelaxationSolver::detach_inner( void )
 
 /*--------------------------------------------------------------------------*/
 
-bool PlanningRelaxationSolver::applies( Index o ) const
+bool PlanningRelaxationSolver::applies( Index o ,
+					const std::vector< Index > & x ) const
 {
- return( f_pb->applicable( o , f_pb->get_Init() ) );
+ return( f_pb->applicable( o , x ) );
  }
 
 /*--------------------------------------------------------------------------*/

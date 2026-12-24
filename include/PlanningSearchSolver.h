@@ -286,6 +286,21 @@ namespace SMSpp_di_unipi_it
  * to 2 use the relaxation of the structure, which kStatic and kGroups
  * define on them [see PlanningBlock].
  *
+ * A task with axioms [see PlanningBlock] is searched over the extended
+ * states of the PlanningSASTask, the derived variables being a function of
+ * the primary ones, so that A* and HDA* return an optimal plan as above;
+ * the strong stubborn sets are off whatever intPSSStubborn is (an
+ * operator changes the derived facts that its effects support), with a
+ * line in the log if there is one. The abstractions of intPSSHeur and
+ * intPSSMaxSCP 3 to 5 are built on the primary variables alone, the
+ * derived facts being left out of the preconditions and of the goal, which
+ * is a relaxation of the task and keeps them admissible (they give 0 if
+ * the goal is only derived facts); if a condition of a conditional effect
+ * asks a derived variable, which an abstraction cannot leave open, they
+ * throw std::invalid_argument. intPSSHeur 0 to 2 use the relaxation of
+ * the structure, which kStatic and kGroups define on these tasks too, the
+ * derived variables of the states given to its copies at their defaults.
+ *
  * With intPSSUBSearch 1 or 2 (0, the default, for none) a satisficing
  * search over the same states, with the same heuristic, gives a plan
  * before A*: with 1 the greedy best-first search, which selects the state
