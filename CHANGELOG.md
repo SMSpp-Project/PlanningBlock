@@ -653,6 +653,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FastDownwardSolver` holds the mutex of the `Solver` until it ends, a
   throw included, so that a call from another thread waits for it
 
+- `PlanningSearchSolver` builds with Clang 18 (that of Ubuntu 24.04), which
+  crashed on the check that the searches see the stubborn sets inside the
+  generic lambda of the search: the check is made out of it, on both domains
+
 - `PlanningSearchSolver` has no bound on the states stored with
   `intMaxIter` at `Inf< int >()`, the default of `Solver`, as with 0: a
   `ComputeConfig` with `f_diff` 0, which gives it that default, made the
