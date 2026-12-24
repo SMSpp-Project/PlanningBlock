@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- conditional effects in `PlanningBlock`: `load()` reads the conditions of
+  the effects of output.sas, kept in the order of the file
+  (`Effect::f_cond`, `has_conditional_effects()`), `write_sas()` writes
+  them back and netCDF has the optional dimension `NumEffectConds` with
+  `EffectCondStart`, `EffectCondVar` and `EffectCondVal`; `apply_op()`,
+  `is_plan()` and `PlanningSASTask` read the conditions in the state before
+  the operator, the last effect that fires on a variable winning, and two
+  unconditional effects on a variable with different values are refused;
+  kStatic and kGroups give an operator an arc from each node to every node
+  of the product of the values its effects may give there, with the
+  conditions in the default and systematic groups, kTimeExpanded and kStar
+  throw `std::invalid_argument`, `prune_task()` returns the new
+  `PlanningH2::kSkipped`, LM-cut drops the conditions, the transport rows
+  count a conditional producer only if it fixes the variable, and no
+  consumer with a conditional effect on the variable of the fact, and
+  `PlanningSearchSolver` runs without strong stubborn sets and throws
+  `std::invalid_argument` with `intPSSHeur` or `intPSSMaxSCP` 3 to 5;
+  test/lights.sas and test/rotate.sas, of optimal costs 7 and 3, are the
+  unit test cases
+
 - `PlanningSASTask`, the task of a `PlanningBlock` in the compact form of a
   search: its states packed in words of bits, the operators applicable to
   a state found by the successor generator (a decision tree on the
