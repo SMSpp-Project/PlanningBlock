@@ -2310,6 +2310,27 @@ int main( int argc , char ** argv )
   check( thrown , "an axiom is refused" );
   }
 
+ // a prevail condition on the variable of a conditional effect is refused:
+ // the operator o requires v = 0 and sets v := 1 if w = 0
+ {
+  std::istringstream in( "begin_version\n3\nend_version\nbegin_metric\n0\n"
+			 "end_metric\n2\nbegin_variable\nv\n-1\n2\na\nb\n"
+			 "end_variable\nbegin_variable\nw\n-1\n2\na\nb\n"
+			 "end_variable\n0\nbegin_state\n0\n0\nend_state\n"
+			 "begin_goal\n1\n0 1\nend_goal\n1\n"
+			 "begin_operator\no\n1\n0 0\n1\n1 1 0 0 -1 1\n1\n"
+			 "end_operator\n0\n" );
+  PlanningBlock pb;
+  bool thrown = false;
+  try {
+   pb.load( in );
+   }
+  catch( std::invalid_argument & ) {
+   thrown = true;
+   }
+  check( thrown , "a prevail condition on a conditional effect is refused" );
+  }
+
  if( f_fail ) {
   std::cerr << "PlanningBlock: " << f_fail << " checks failed" << std::endl;
   return( 1 );

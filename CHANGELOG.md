@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `EffectCondStart`, `EffectCondVar` and `EffectCondVal`; `apply_op()`,
   `is_plan()` and `PlanningSASTask` read the conditions in the state before
   the operator, the last effect that fires on a variable winning, and two
-  unconditional effects on a variable with different values are refused;
+  unconditional effects on a variable with different values are refused,
+  as is a prevail condition on the variable of a conditional effect;
   kStatic and kGroups give an operator an arc from each node to every node
   of the product of the values its effects may give there, with the
   conditions in the default and systematic groups, kTimeExpanded and kStar

@@ -368,6 +368,9 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
 			       _prfx );
  auto cvar = get_vector< int >( group , "EffectCondVar" , nc , _prfx );
  auto cval = get_vector< int >( group , "EffectCondVal" , nc , _prfx );
+ if( ( ! cst.empty() ) && ( cst[ 0 ] != 0 ) )
+  throw( std::invalid_argument( _prfx + "EffectCondStart does not start "
+				"from 0" ) );
 
  const auto nonneg = [ & ]( const std::vector< int > & v ,
 			    const char * what ) {
@@ -692,10 +695,13 @@ double PlanningBlock::group_arcs(
 {
  // for each group and each operator that changes one of its variables,
  // the assignments to the group that agree with the conditions of the
- // operator on it, and the arcs into the sink
+ // operator on it, times the values that its effects may give to each
+ // variable there (at most one more than its conditional effects on it),
+ // and the arcs into the sink
  double arcs = 0;
  std::vector< int > cond( get_NVars() , -1 );
  std::vector< bool > chg( get_NVars() , false );
+ std::vector< Index > nce( get_NVars() , 0 );
  for( const auto & op : v_Ops ) {
   for( const auto & [ w , d ] : op.f_prevail )
    cond[ w ] = int( d );
@@ -704,6 +710,8 @@ double PlanningBlock::group_arcs(
     cond[ e.f_var ] = e.f_pre;
    if( e.f_pre != int( e.f_post ) )
     chg[ e.f_var ] = true;
+   if( ! e.f_cond.empty() )
+    ++nce[ e.f_var ];
    }
   for( const auto & g : groups ) {
    bool touched = false;
@@ -712,6 +720,8 @@ double PlanningBlock::group_arcs(
     touched = touched || chg[ v ];
     if( cond[ v ] < 0 )
      n *= v_Domain[ v ];
+    if( nce[ v ] > 0 )
+     n *= std::min( v_Domain[ v ] , nce[ v ] + 1 );
     }
    if( touched )
     arcs += n;
@@ -721,6 +731,7 @@ double PlanningBlock::group_arcs(
   for( const auto & e : op.f_effect ) {
    cond[ e.f_var ] = -1;
    chg[ e.f_var ] = false;
+   nce[ e.f_var ] = 0;
    }
   }
  for( const auto & g : groups ) {
@@ -3018,6 +3029,14 @@ void PlanningBlock::check_data( const std::string & prfx ) const
    for( const auto & [ w , d ] : e.f_cond )
     fact( w , d , "a condition of an effect" );
    }
+  // a prevail condition on a variable that a conditional effect may change
+  // would not hold after the operator, and no structure knows that
+  for( const auto & [ w , d ] : op.f_prevail )
+   for( const auto & e : op.f_effect )
+    if( ( ! e.f_cond.empty() ) && ( e.f_var == w ) )
+     throw( std::invalid_argument( prfx + op.f_name + " has a prevail "
+				   "condition on a variable of a "
+				   "conditional effect" ) );
   // two unconditional effects on a variable must give it the same value
   for( auto e1 = op.f_effect.begin() ; e1 != op.f_effect.end() ; ++e1 )
    if( e1->f_cond.empty() )

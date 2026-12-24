@@ -104,7 +104,8 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  * effect on \f$ v \f$ that fires, in the order of the effects of
  * \f$ o \f$, and \f$ s[ v ] \f$ if none does (the format does not say
  * what two effects on \f$ v \f$ that fire together with different values
- * give; two unconditional ones are refused). A plan is a sequence of
+ * give; two unconditional ones are refused, and so is a prevail condition
+ * on a variable of a conditional effect). A plan is a sequence of
  * operators leading from \f$ s_0 \f$ to a state that agrees with
  * \f$ G \f$, and its cost, the sum of those of its operators, is to be
  * minimized. The task is load()-ed from the file output.sas that the
@@ -330,7 +331,8 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  * effect is conditional, the optional dimension NumEffectConds holds the
  * variables EffectCondVar and EffectCondVal (the conditions, over
  * NumEffectConds), with EffectCondStart (over NumEffects, the position of
- * the first condition of each effect); a file without them has no
+ * the first condition of each effect, 0 for the first one, nondecreasing
+ * and at most NumEffectConds); a file without them has no
  * conditional effect. The
  * structure, if any, is the pair of attributes Structure and StructureValue
  * (the horizon, or the bound on the optimal cost) [see set_structure()],
@@ -1815,7 +1817,10 @@ class PlanningBlock : public Block
  [[nodiscard]] int choose_structure( Index sys , bool lcomb ,
 				     double bound , BlockSolverConfig * bsc );
 
- /// the number of arcs of the graphs of the groups, the labels not combined
+ /// the number of arcs of the graphs of the groups, the labels not
+ /// combined; with conditional effects, those to the product of the values
+ /// that the effects may give, at most one more than the conditional ones
+ /// on a variable
  [[nodiscard]] double group_arcs( const std::vector< std::vector< Index > > &
 				  groups ) const;
 
