@@ -11,10 +11,12 @@
 #   position in the sorted list, and shard <shard> (from 0) is translated:    #
 #   each task goes to <out dir>/<domain>/<task>.sas, and the line             #
 #   "<domain> <task> <status> <seconds> <axioms> <conditional effects>" to    #
-#   <out dir>/manifest-<shard>.txt, the status being ok, timeout or error,    #
-#   and the two counts those of the task translated (- if it is not). The     #
-#   versions are pinned by the variables below, and so is the time limit of   #
-#   a task.                                                                   #
+#   <out dir>/manifest-<shard>.txt, the status being ok, timeout, memory or   #
+#   error, and the two counts those of the task translated (- if it is not),  #
+#   the last lines of whose log go to <out dir>/<domain>/<task>.log. The      #
+#   versions are pinned by the variables below, and so are the limits of a    #
+#   task (those of the IPC 2023); DOMAINS, if set, keeps only the domains it  #
+#   lists.                                                                    #
 #                                                                             #
 ###############################################################################
 
@@ -24,7 +26,8 @@ FD_TAG="${FD_TAG:-release-24.06.1}"
 BENCH_SHA="${BENCH_SHA:-e21d49c2cb61d147a46c5966f2581bf6fd422b9f}"
 SUITE="${SUITE:-optimal_strips}"
 TIME_LIMIT="${TIME_LIMIT:-1800}"     # seconds per task
-MEM_LIMIT="${MEM_LIMIT:-7340032}"    # KiB per task (ulimit -v)
+MEM_LIMIT="${MEM_LIMIT:-8388608}"    # KiB per task (ulimit -v)
+DOMAINS="${DOMAINS:-}"               # the domains kept, all if empty
 
 shard="$1"
 shards="$2"
@@ -42,6 +45,10 @@ git -C "$work/bench" checkout --quiet "$BENCH_SHA"
 mapfile -t domains < <(python3 "$work/bench/suites.py" "$SUITE" |
                        python3 -c 'import json,sys
 for d in json.load(sys.stdin): print(d)')
+if [ -n "$DOMAINS" ]; then
+  mapfile -t domains < <(printf '%s\n' "${domains[@]}" |
+                         grep -Fxf <(tr ' ' '\n' <<< "$DOMAINS"))
+fi
 manifest="$out/manifest-$shard.txt"
 : > "$manifest"
 
@@ -100,6 +107,8 @@ for i in "${!domains[@]}"; do
         status=ok
       elif [ $rc -eq 124 ]; then
         status=timeout
+      elif [ $rc -eq 20 ] || grep -q MemoryError "$work/log"; then
+        status=memory
       fi
     fi
     secs=$(( $(date +%s) - start ))
@@ -107,6 +116,7 @@ for i in "${!domains[@]}"; do
       c="$(counts "$out/$dom/$name.sas")"
     else
       rm -f "$out/$dom/$name.sas"
+      tail -n 20 "$work/log" > "$out/$dom/$name.log" 2>/dev/null || true
       c="- -"
     fi
     echo "$dom $name $status $secs $c" >> "$manifest"
