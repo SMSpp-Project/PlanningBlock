@@ -93,11 +93,23 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  * \f$ ( w , d ) \f$, with \f$ w \f$ not changed by \f$ o \f$), its effects
  * (triples \f$ ( v , p , q ) \f$, setting \f$ v \f$ to \f$ q \f$ and
  * requiring the value \f$ p \f$ before, or any value if \f$ p = -1 \f$) and
- * its cost \f$ c( o ) \geq 0 \f$. A plan is a sequence of operators leading
- * from \f$ s_0 \f$ to a state that agrees with \f$ G \f$, and its cost, the
- * sum of those of its operators, is to be minimized. The task is load()-ed
- * from the file output.sas that the translator of Fast Downward writes out
- * of a PDDL task; conditional effects and axioms are not supported.
+ * its cost \f$ c( o ) \geq 0 \f$. An effect may be conditional, i.e., have
+ * a partial assignment \f$ C_e \f$ (its conditions, empty for an
+ * unconditional effect): it fires in the state \f$ s \f$ where \f$ o \f$
+ * is applied if \f$ s \f$ agrees with \f$ C_e \f$, all the conditions
+ * being read in \f$ s \f$, before any change. The precondition
+ * \f$ pre( o ) \f$ is the set of the prevail conditions and of the values
+ * \f$ p \neq -1 \f$ of all the effects, conditional ones included; in the
+ * successor \f$ s' \f$, \f$ s'[ v ] \f$ is the new value of the last
+ * effect on \f$ v \f$ that fires, in the order of the effects of
+ * \f$ o \f$, and \f$ s[ v ] \f$ if none does (the format does not say
+ * what two effects on \f$ v \f$ that fire together with different values
+ * give; two unconditional ones are refused). A plan is a sequence of
+ * operators leading from \f$ s_0 \f$ to a state that agrees with
+ * \f$ G \f$, and its cost, the sum of those of its operators, is to be
+ * minimized. The task is load()-ed from the file output.sas that the
+ * translator of Fast Downward writes out of a PDDL task; axioms are not
+ * supported.
  *
  * Which tree of sub-Block the PlanningBlock has, if any, is chosen by
  * set_structure() [see structure_type]. All the trees but that of kStar
@@ -128,10 +140,11 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  *   \f$ o \f$ sets \f$ v \f$ whatever its value, since then \f$ o \f$ may
  *   also leave \f$ v \f$ as it is). Its continuous relaxation is the
  *   state equation heuristic, which ignores the order of the operators and
- *   their prevail conditions. With the bound \f$ \bar{C} \f$ on the cost of
- *   an optimal plan given to set_structure(), or, with a soft goal of
- *   penalty \f$ p \f$ [see set_goal_penalty()], \f$ \bar{C} = p \f$ times
- *   the number of factors (the cost of the empty plan at most),
+ *   their prevail conditions [see kGroups for the conditional effects].
+ *   With the bound \f$ \bar{C} \f$ on the cost of an optimal plan given to
+ *   set_structure(), or, with a soft goal of penalty \f$ p \f$ [see
+ *   set_goal_penalty()], \f$ \bar{C} = p \f$ times the number of factors
+ *   (the cost of the empty plan at most),
  *   \f$ U_o = \lfloor \bar{C} / c( o ) \rfloor \f$ if \f$ c( o ) > 0 \f$,
  *   and \f$ U_o = +\infty \f$ otherwise; without either, there is no bound
  *   on any operator. Some optimal plan satisfies the bound, since its cost
@@ -176,6 +189,27 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  *   of variables that some operator links, one changing and the other
  *   changed or read, and the variables in no pair alone.
  *
+ *   With conditional effects (in kStatic too, its groups being single
+ *   variables), at a node \f$ n \f$ where \f$ o \f$ can be applied an
+ *   effect on a variable of \f$ P \f$ is false (a condition disagrees with
+ *   \f$ n \f$ or with \f$ pre( o ) \f$), sure (every condition agrees with
+ *   \f$ n \f$ or is in \f$ pre( o ) \f$) or open (otherwise); the possible
+ *   values \f$ Q_v( n , o ) \f$ of \f$ v \in P \f$ after \f$ o \f$ are that
+ *   of the last sure effect on \f$ v \f$ (or \f$ n[ v ] \f$ if there is
+ *   none) and those of the open ones after it, and \f$ o \f$ has an arc
+ *   from \f$ n \f$ to every other node of the product of the
+ *   \f$ Q_v( n , o ) \f$, its row being \f$ \leq \f$ if the product of
+ *   some node contains the node itself. The projection of a plan is still a
+ *   path of the graph, one arc per application of \f$ o \f$ that changes
+ *   \f$ P \f$, so that the relaxation stays a lower bound, weaker since two
+ *   open effects may not fire together; the default groups and the
+ *   systematic ones link the variables of the conditions to that of their
+ *   effect, so that a group with both makes the effect sure or false.
+ *
+ *   kTimeExpanded throws std::invalid_argument on a task with conditional
+ *   effects, whose exact model over a horizon would need a binary Variable
+ *   per firing of an effect.
+ *
  * - kStar: the flows of kTimeExpanded over the horizon \f$ T \f$, for the
  *   star topology of Gnad and Hoffmann (AIJ 2018): the variables are split
  *   into a center [see set_star_center()] and leaves, and the plans are
@@ -199,7 +233,9 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  *   flow with some arcs closed, whose continuous relaxation has an integer
  *   solution, and hence the cuts of its linear dual are exact. By default,
  *   the center is a vertex cover of the pairs of variables that some
- *   operator links, so that no operator touches two leaves.
+ *   operator links, so that no operator touches two leaves. As
+ *   kTimeExpanded, it throws std::invalid_argument on a task with
+ *   conditional effects.
  *
  * - kChoose: kStatic or kGroups, chosen when the structure is set by a
  *   measurable rule [see set_structure()], kGroups when its continuous
@@ -290,7 +326,12 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  * NumOperators, the position of the first prevail condition and of the
  * first effect of each operator), PrevailVar and PrevailVal (over
  * NumPrevails), EffectVar, EffectPre and EffectPost (over NumEffects),
- * and, if there are design costs, DesignCost (over NumOperators). The
+ * and, if there are design costs, DesignCost (over NumOperators). If some
+ * effect is conditional, the optional dimension NumEffectConds holds the
+ * variables EffectCondVar and EffectCondVal (the conditions, over
+ * NumEffectConds), with EffectCondStart (over NumEffects, the position of
+ * the first condition of each effect); a file without them has no
+ * conditional effect. The
  * structure, if any, is the pair of attributes Structure and StructureValue
  * (the horizon, or the bound on the optimal cost) [see set_structure()],
  * and a PlanningBlock read back builds it, unless its BlockConfig chooses
@@ -319,11 +360,15 @@ class PlanningBlock : public Block
  /// a prevail condition, the variable and its value
  using Prevail = std::pair< Index , Index >;
 
- /// an effect: the variable, the value required (-1 for any) and the new one
+ /// an effect: the variable, the value required (-1 for any), the new one
+ /// and the conditions under which it fires, none if it is unconditional;
+ /// the effects of an operator are kept in the order of the file, which
+ /// decides the last one that fires on a variable
  struct Effect {
   Index f_var;  ///< the variable changed
   int f_pre;    ///< the value it must have before, -1 for any
   Index f_post; ///< the value it has after
+  std::vector< Prevail > f_cond = {};  ///< the conditions, empty if none
   };
 
  /// an operator of the task
@@ -402,8 +447,9 @@ class PlanningBlock : public Block
  /// loads the PlanningBlock out of an istream in the format of output.sas
  /** Loads the task out of \p input, in the format of the file output.sas
   * that the translator of Fast Downward writes (version 3); \p frmt is
-  * ignored. With the metric 0 every operator costs 1. Conditional effects
-  * and axioms throw std::invalid_argument, as does any syntax error. */
+  * ignored. With the metric 0 every operator costs 1. The effects may be
+  * conditional [see the class comments]; axioms throw
+  * std::invalid_argument, as does any syntax error. */
 
  void load( std::istream & input , char frmt = 0 ) override;
 
@@ -515,7 +561,9 @@ class PlanningBlock : public Block
   * preconditions of the operators that change the pattern, and then the
   * unions of two disjoint ones, the second containing a variable that the
   * first reaches by a precondition-to-effect or effect-to-effect arc of the
-  * causal graph and that is not a precondition of its operators. */
+  * causal graph and that is not a precondition of its operators. The
+  * conditions of an effect are preconditions of it, as in the causal graph
+  * of Pommerening, Röger and Helmert. */
 
  [[nodiscard]] std::vector< std::vector< Index > > systematic_groups( Index k )
   const;
@@ -604,7 +652,16 @@ class PlanningBlock : public Block
   * depends on \f$ s \f$. For each such pair of \f$ u = b \f$ and
   * \f$ v \f$ the most violated row is found by a minimum cut in the domain
   * transition graph of \f$ v \f$; it is appended if it is violated by more
-  * than \p eps and is not a row already [see add_transport_rows()].
+  * than \p eps and is not a row already [see add_transport_rows()]. With
+  * conditional effects, a producer is an effect \f$ ( u , p , b ) \f$ with
+  * any conditions, and \f$ v \f$ is fixed by \f$ o \f$ if \f$ o \f$ sets
+  * it unconditionally and no conditional effect of \f$ o \f$ is on it, or
+  * else if \f$ o \f$ does not change it and \f$ pre( o ) \f$ or the
+  * conditions of the effect give its value; the pair of \f$ u = b \f$ and
+  * \f$ v \f$ is left out if some producer does not fix \f$ v \f$. The
+  * consumers in \f$ t_a \f$ are only the operators all whose effects on
+  * \f$ u \f$ are unconditional, and \f$ e_S \f$ counts the conditional
+  * effects too, so that the row holds for every plan.
   * \p Y has one count per operator, and \f$ s \f$ is the current initial
   * state. */
  void separate_transport_rows( const std::vector< double > & Y ,
@@ -710,7 +767,10 @@ class PlanningBlock : public Block
   * which throws std::logic_error once the abstract representation has been
   * generated. Design costs, if any, are removed with their operators. With
   * the disambiguation [see set_structure()] the mutexes are kept, and the
-  * graphs of the structure are built with them. */
+  * graphs of the structure are built with them. On a task with conditional
+  * effects nothing is computed and nothing is pruned, the return value
+  * being PlanningH2::kSkipped [see PlanningH2::compute()], and the graphs
+  * are not disambiguated. */
 
  int prune_task( double max_time = 10 , double max_mbytes = 256 );
 
@@ -899,6 +959,11 @@ class PlanningBlock : public Block
  /// the operator o
  [[nodiscard]] const Operator & get_Op( Index o ) const {
   return( v_Ops.at( o ) );
+  }
+
+ /// whether some effect of some operator is conditional
+ [[nodiscard]] bool has_conditional_effects( void ) const {
+  return( f_condeff );
   }
 
  /// whether the operator o is available, i.e., has not been disabled
@@ -1103,12 +1168,26 @@ class PlanningBlock : public Block
   }
 
  /// applies operator \p o to the state \p s, in place
- /** Sets the variables of the effects of \p o to their new values, with no
-  * check [see applicable()]. */
+ /** Sets the variables of the effects of \p o that fire in \p s to their
+  * new values, the last effect on a variable winning, with no check [see
+  * applicable() and the class comments]. */
 
  void apply_op( Index o , std::vector< Index > & s ) const {
-  for( const auto & e : v_Ops[ o ].f_effect )
-   s[ e.f_var ] = e.f_post;
+  const auto & op = v_Ops[ o ];
+  if( ! f_condeff ) {
+   for( const auto & e : op.f_effect )
+    s[ e.f_var ] = e.f_post;
+   return;
+   }
+  // the conditions are read in s as it was before o
+  std::vector< std::pair< Index , Index > > chg;
+  for( const auto & e : op.f_effect )
+   if( std::all_of( e.f_cond.begin() , e.f_cond.end() ,
+		    [ & ]( const Prevail & c ) {
+		     return( s[ c.first ] == c.second ); } ) )
+    chg.emplace_back( e.f_var , e.f_post );
+  for( const auto & [ v , q ] : chg )
+   s[ v ] = q;
   }
 
  /// tells whether the state \p s agrees with the goal
@@ -1439,6 +1518,7 @@ class PlanningBlock : public Block
  std::vector< Index > v_Init;    ///< the initial state
  std::vector< Prevail > v_Goal;  ///< the goal
  std::vector< Operator > v_Ops;  ///< the operators
+ bool f_condeff = false;         ///< whether some effect is conditional
  std::vector< bool > v_Avail;    ///< whether each operator is available
  std::vector< double > v_DCost;  ///< the design costs, empty if none
  bool f_future = false;          ///< whether there is a future cost

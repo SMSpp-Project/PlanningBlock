@@ -135,6 +135,18 @@ class SASReader {
  };
 
 /*--------------------------------------------------------------------------*/
+/// whether some effect of some operator of \p ops has conditions
+
+bool has_conditions( const std::vector< PlanningBlock::Operator > & ops )
+{
+ for( const auto & op : ops )
+  for( const auto & e : op.f_effect )
+   if( ! e.f_cond.empty() )
+    return( true );
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the dimension of \p group of name \p name, 0 if it is not there
 
 Block::Index dim_size( const netCDF::NcGroup & group ,
@@ -196,6 +208,7 @@ void PlanningBlock::load( std::vector< Index > && Domain ,
  v_Goal = std::move( Goal );
  v_Ops = std::move( Ops );
  v_Avail.assign( v_Ops.size() , true );
+ f_condeff = has_conditions( v_Ops );
 
  check_data( _prfx );
 
@@ -288,18 +301,27 @@ void PlanningBlock::load( std::istream & input , char frmt )
   const auto ne = in.one( "the number of effects" );
   op.f_effect.resize( ne );
   for( auto & e : op.f_effect ) {
+   // the number of conditions, the conditions, the variable, the value
+   // required and the new one
    std::istringstream is( in.line( "an effect" ) );
    long nc , v , pre , post;
-   if( ! ( is >> nc ) )
+   if( ! ( is >> nc ) || ( nc < 0 ) )
     throw( std::invalid_argument( _prfx + "error reading an effect" ) );
-   if( nc != 0 )
-    throw( std::invalid_argument( _prfx + "conditional effects are not "
-				  "supported" ) );
+   std::vector< Prevail > cond( nc );
+   for( auto & c : cond ) {
+    long w , d;
+    if( ! ( is >> w >> d ) )
+     throw( std::invalid_argument( _prfx + "error reading an effect" ) );
+    if( ( w < 0 ) || ( d < 0 ) )
+     throw( std::invalid_argument( _prfx + "negative condition of an "
+				   "effect" ) );
+    c = { Index( w ) , Index( d ) };
+    }
    if( ! ( is >> v >> pre >> post ) )
     throw( std::invalid_argument( _prfx + "error reading an effect" ) );
    if( ( v < 0 ) || ( pre < -1 ) || ( post < 0 ) )
     throw( std::invalid_argument( _prfx + "wrong effect" ) );
-   e = { Index( v ) , int( pre ) , Index( post ) };
+   e = { Index( v ) , int( pre ) , Index( post ) , std::move( cond ) };
    }
   const auto c = in.one( "the cost of an operator" );
   op.f_cost = metric ? double( c ) : 1;
@@ -340,6 +362,13 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
  auto epre = get_vector< int >( group , "EffectPre" , ne , _prfx );
  auto epost = get_vector< int >( group , "EffectPost" , ne , _prfx );
 
+ // the conditions of the effects, if any
+ const auto nc = dim_size( group , "NumEffectConds" );
+ auto cst = get_vector< int >( group , "EffectCondStart" , nc ? ne : 0 ,
+			       _prfx );
+ auto cvar = get_vector< int >( group , "EffectCondVar" , nc , _prfx );
+ auto cval = get_vector< int >( group , "EffectCondVal" , nc , _prfx );
+
  const auto nonneg = [ & ]( const std::vector< int > & v ,
 			    const char * what ) {
   for( auto x : v )
@@ -354,6 +383,8 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
  nonneg( pval , "PrevailVal" );
  nonneg( evar , "EffectVar" );
  nonneg( epost , "EffectPost" );
+ nonneg( cvar , "EffectCondVar" );
+ nonneg( cval , "EffectCondVal" );
 
  guts_of_destructor();
 
@@ -376,11 +407,21 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
   op.f_cost = cost[ o ];
   for( Index i = p0 ; i < p1 ; ++i )
    op.f_prevail.emplace_back( Index( pvar[ i ] ) , Index( pval[ i ] ) );
-  for( Index i = e0 ; i < e1 ; ++i )
+  for( Index i = e0 ; i < e1 ; ++i ) {
+   std::vector< Prevail > cond;
+   if( nc ) {
+    const Index c0 = cst[ i ] , c1 = ( i + 1 < ne ) ? cst[ i + 1 ] : nc;
+    if( ( cst[ i ] < 0 ) || ( c0 > c1 ) || ( c1 > nc ) )
+     throw( std::invalid_argument( _prfx + "wrong EffectCondStart" ) );
+    for( Index k = c0 ; k < c1 ; ++k )
+     cond.emplace_back( Index( cvar[ k ] ) , Index( cval[ k ] ) );
+    }
    op.f_effect.push_back( { Index( evar[ i ] ) , epre[ i ] ,
-			    Index( epost[ i ] ) } );
+			    Index( epost[ i ] ) , std::move( cond ) } );
+   }
   v_Avail[ o ] = avail[ o ];
   }
+ f_condeff = has_conditions( v_Ops );
 
  check_data( _prfx );
 
@@ -974,6 +1015,13 @@ PlanningBlock::systematic_groups( Index k ) const
     if( u != v ) {
      succ[ u ].insert( v );
      effpre[ v ].insert( u );
+     }
+  // the conditions of an effect are preconditions of its variable
+  for( const auto & e : op.f_effect )
+   for( const auto & [ u , d ] : e.f_cond )
+    if( u != e.f_var ) {
+     succ[ u ].insert( e.f_var );
+     effpre[ e.f_var ].insert( u );
      }
   for( auto v1 : eff )
    for( auto v2 : eff )
@@ -1618,12 +1666,15 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
  for( Index i = 0 ; i < nf ; ++i )
   f[ i ].assign( v_flow[ i ]->get_NArcs() , 0 );
 
- // the arc of o in the graph of factor i leaving the node n at step 0
- const auto arc_from = [ & ]( Index o , Index i , Index n ) {
+ // the arc of o in the graph of factor i leaving the node n at step 0,
+ // into the node m with no time index (with conditional effects o may have
+ // several arcs from n)
+ const auto arc_from = [ & ]( Index o , Index i , Index n , Index m ) {
   for( const auto & [ g , arcs ] : v_arcs[ o ] )
    if( g == i )
     for( auto a : arcs )
-     if( v_flow[ i ]->get_SN( a ) == n + 1 )
+     if( ( v_flow[ i ]->get_SN( a ) == n + 1 ) &&
+	 ( timed || ( v_flow[ i ]->get_EN( a ) == m + 1 ) ) )
       return( a );
   throw( std::logic_error( _prfx + "no arc of an operator of the plan" ) );
   };
@@ -1636,17 +1687,17 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
    const Index o = plan[ t ];
    y[ timed ? o + t * no : o ] += 1;
    auto s2 = s;
-   for( const auto & e : v_Ops[ o ].f_effect )
-    s2[ e.f_var ] = e.f_post;
+   apply_op( o , s2 );
    for( const auto & [ i , arcs ] : v_arcs[ o ] ) {
     const Index cur = node_of( i , s );
+    const Index nxt = node_of( i , s2 );
     if( timed ) {  // there is an arc also when the value stays the same
-     f[ i ][ arc_from( o , i , cur ) + t * v_step_arcs[ i ] ] = 1;
+     f[ i ][ arc_from( o , i , cur , nxt ) + t * v_step_arcs[ i ] ] = 1;
      moved[ i ] = true;
      }
     else
-     if( cur != node_of( i , s2 ) )
-      f[ i ][ arc_from( o , i , cur ) ] += 1;
+     if( cur != nxt )
+      f[ i ][ arc_from( o , i , cur , nxt ) ] += 1;
     }
    s = std::move( s2 );
    }
@@ -2600,7 +2651,7 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
   }
  std::vector< double > cost( no );
  std::vector< int > avail( no ) , pst( no ) , est( no );
- std::vector< int > pvar , pval , evar , epre , epost;
+ std::vector< int > pvar , pval , evar , epre , epost , cst , cvar , cval;
  for( Index o = 0 ; o < no ; ++o ) {
   cost[ o ] = v_Ops[ o ].f_cost;
   avail[ o ] = v_Avail[ o ];
@@ -2614,6 +2665,11 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
    evar.push_back( e.f_var );
    epre.push_back( e.f_pre );
    epost.push_back( e.f_post );
+   cst.push_back( cvar.size() );
+   for( const auto & [ w , d ] : e.f_cond ) {
+    cvar.push_back( w );
+    cval.push_back( d );
+    }
    }
   }
 
@@ -2642,6 +2698,14 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
  put_vector( group , "EffectVar" , netCDF::NcInt() , de , evar );
  put_vector( group , "EffectPre" , netCDF::NcInt() , de , epre );
  put_vector( group , "EffectPost" , netCDF::NcInt() , de , epost );
+
+ // the conditions of the effects, only if some effect has one
+ if( ! cvar.empty() ) {
+  const auto dc = group.addDim( "NumEffectConds" , cvar.size() );
+  put_vector( group , "EffectCondStart" , netCDF::NcInt() , de , cst );
+  put_vector( group , "EffectCondVar" , netCDF::NcInt() , dc , cvar );
+  put_vector( group , "EffectCondVal" , netCDF::NcInt() , dc , cval );
+  }
 
  // the future cost, if asked for
  if( f_future )
@@ -2711,8 +2775,17 @@ void PlanningBlock::print( std::ostream & output , char vlvl ) const
   for( const auto & [ w , d ] : op.f_prevail )
    output << " " << w << "=" << d;
   output << ", effects:";
-  for( const auto & e : op.f_effect )
-   output << " " << e.f_var << ":" << e.f_pre << "->" << e.f_post;
+  for( const auto & e : op.f_effect ) {
+   output << " ";
+   if( ! e.f_cond.empty() ) {
+    output << "[";
+    for( Index k = 0 ; k < e.f_cond.size() ; ++k )
+     output << ( k ? "," : "" ) << e.f_cond[ k ].first << "="
+	    << e.f_cond[ k ].second;
+    output << "]";
+    }
+   output << e.f_var << ":" << e.f_pre << "->" << e.f_post;
+   }
   output << std::endl;
   }
  }  // end( PlanningBlock::print )
@@ -2759,8 +2832,12 @@ void PlanningBlock::write_sas( std::ostream & output , double scale ) const
   for( const auto & [ w , d ] : op.f_prevail )
    output << w << " " << d << "\n";
   output << op.f_effect.size() << "\n";
-  for( const auto & e : op.f_effect )
-   output << "0 " << e.f_var << " " << e.f_pre << " " << e.f_post << "\n";
+  for( const auto & e : op.f_effect ) {
+   output << e.f_cond.size();
+   for( const auto & [ w , d ] : e.f_cond )
+    output << " " << w << " " << d;
+   output << " " << e.f_var << " " << e.f_pre << " " << e.f_post << "\n";
+   }
   output << cost[ o ] << "\nend_operator\n";
   }
  output << "0\n";
@@ -2938,7 +3015,17 @@ void PlanningBlock::check_data( const std::string & prfx ) const
    fact( e.f_var , e.f_post , "an effect" );
    if( e.f_pre >= 0 )
     fact( e.f_var , Index( e.f_pre ) , "an effect" );
+   for( const auto & [ w , d ] : e.f_cond )
+    fact( w , d , "a condition of an effect" );
    }
+  // two unconditional effects on a variable must give it the same value
+  for( auto e1 = op.f_effect.begin() ; e1 != op.f_effect.end() ; ++e1 )
+   if( e1->f_cond.empty() )
+    for( auto e2 = std::next( e1 ) ; e2 != op.f_effect.end() ; ++e2 )
+     if( e2->f_cond.empty() && ( e2->f_var == e1->f_var ) &&
+	 ( e2->f_post != e1->f_post ) )
+      throw( std::invalid_argument( prfx + op.f_name + " gives two values "
+				    "to a variable" ) );
   }
  }  // end( PlanningBlock::check_data )
 
@@ -3427,7 +3514,8 @@ void PlanningBlock::set_available( Subset && ops , bool avail ,
 std::vector< std::pair< Block::Index , Block::Index > >
 PlanningBlock::interactions( void ) const
 {
- // { v , w } if some operator changes v and mentions w, or vice versa
+ // { v , w } if some operator changes v and mentions w (in a prevail
+ // condition, an effect or a condition of an effect), or vice versa
  std::set< std::pair< Index , Index > > pairs;
  for( const auto & op : v_Ops ) {
   std::vector< Index > chg , all;
@@ -3437,6 +3525,8 @@ PlanningBlock::interactions( void ) const
    all.push_back( e.f_var );
    if( e.f_pre != int( e.f_post ) )
     chg.push_back( e.f_var );
+   for( const auto & [ w , d ] : e.f_cond )
+    all.push_back( w );
    }
   for( auto v : chg )
    for( auto w : all )
@@ -3516,7 +3606,11 @@ void PlanningBlock::build_structure( void )
  const bool timed = is_timed();
  const Index T = timed ? f_horizon : 1;
 
- // what kStar does not have, checked before anything is built
+ // what the structures over a horizon and kStar do not have, checked
+ // before anything is built
+ if( timed && f_condeff )
+  throw( std::invalid_argument( _prfx + "kTimeExpanded and kStar have no "
+				"conditional effects" ) );
  if( f_structure == kStar ) {
   if( ! v_DCost.empty() )
    throw( std::invalid_argument( _prfx + "kStar has no design Variable" ) );
@@ -3889,31 +3983,65 @@ void PlanningBlock::transport_pairs( void )
 
  // the value of each variable that o fixes after its application, and the
  // one it requires before, -1 if none; an effect that sets the value it
- // requires is a prevail condition
+ // requires is a prevail condition. A variable that a conditional effect of
+ // o changes is not fixed by o, and one that o does not change is fixed,
+ // after a conditional effect, also by the conditions of the effect: the
+ // facts fixed after each producing effect are after[ k ], k being o for
+ // the unconditional effects of o
  std::vector< std::vector< std::pair< Index , Index > > > after( no );
  std::vector< std::vector< std::pair< Index , Index > > > before( no );
  v_veff.assign( nv , {} );
- // the producers and the consumers of each fact
- std::map< std::pair< Index , Index > , std::vector< Index > > prod , cons;
+ // the producers of each fact, with the place in after of the facts fixed
+ // after them, and its consumers, the operators all whose effects on its
+ // variable are unconditional
+ std::map< std::pair< Index , Index > ,
+	   std::vector< std::pair< Index , Index > > > prod;
+ std::map< std::pair< Index , Index > , std::vector< Index > > cons;
+ std::vector< char > cvar( nv , 0 ) , touched( nv , 0 );
  for( Index o = 0 ; o < no ; ++o ) {
   const auto & op = v_Ops[ o ];
+  for( const auto & e : op.f_effect ) {
+   touched[ e.f_var ] = 1;
+   if( ! e.f_cond.empty() )
+    cvar[ e.f_var ] = 1;
+   }
   for( const auto & [ w , d ] : op.f_prevail ) {
    after[ o ].emplace_back( w , d );
    before[ o ].emplace_back( w , d );
    }
   for( const auto & e : op.f_effect ) {
-   after[ o ].emplace_back( e.f_var , e.f_post );
+   if( e.f_cond.empty() && ( ! cvar[ e.f_var ] ) )
+    after[ o ].emplace_back( e.f_var , e.f_post );
    if( e.f_pre >= 0 )
     before[ o ].emplace_back( e.f_var , Index( e.f_pre ) );
+   }
+  std::sort( after[ o ].begin() , after[ o ].end() );
+  after[ o ].erase( std::unique( after[ o ].begin() , after[ o ].end() ) ,
+		    after[ o ].end() );
+  std::sort( before[ o ].begin() , before[ o ].end() );
+  for( const auto & e : op.f_effect ) {
    if( e.f_pre == int( e.f_post ) )
     continue;
    v_veff[ e.f_var ].push_back( { int( o ) , e.f_pre , int( e.f_post ) } );
-   prod[ { e.f_var , e.f_post } ].push_back( o );
-   if( e.f_pre >= 0 )
+   Index k = o;
+   if( ! e.f_cond.empty() ) {
+    // after a conditional effect: what o fixes, and the conditions on the
+    // variables that o does not change
+    k = after.size();
+    auto fx = after[ o ];
+    for( const auto & [ w , d ] : e.f_cond )
+     if( ! touched[ w ] )
+      fx.emplace_back( w , d );
+    std::sort( fx.begin() , fx.end() );
+    fx.erase( std::unique( fx.begin() , fx.end() ) , fx.end() );
+    after.push_back( std::move( fx ) );
+    }
+   prod[ { e.f_var , e.f_post } ].emplace_back( o , k );
+   if( ( e.f_pre >= 0 ) && ( ! cvar[ e.f_var ] ) )
     cons[ { e.f_var , Index( e.f_pre ) } ].push_back( o );
    }
-  std::sort( after[ o ].begin() , after[ o ].end() );
-  std::sort( before[ o ].begin() , before[ o ].end() );
+  for( const auto & e : op.f_effect )
+   touched[ e.f_var ] = cvar[ e.f_var ] = 0;
   }
 
  auto value = []( const std::vector< std::pair< Index , Index > > & vals ,
@@ -3924,7 +4052,7 @@ void PlanningBlock::transport_pairs( void )
 	  int( it->second ) : -1 );
   };
 
- static const std::vector< Index > none;
+ static const std::vector< std::pair< Index , Index > > none;
  v_tpair.clear();
  m_tpair.clear();
  for( const auto & [ fact , cs ] : cons ) {
@@ -3937,16 +4065,16 @@ void PlanningBlock::transport_pairs( void )
    for( const auto & [ v , a ] : before[ o ] )
     if( v != u )
      vs.insert( v );
-  for( auto o : ps )
+  for( const auto & [ o , k ] : ps )
    for( auto it = vs.begin() ; it != vs.end() ; )
-    if( value( after[ o ] , *it ) < 0 )
+    if( value( after[ k ] , *it ) < 0 )
      it = vs.erase( it );
     else
      ++it;
   for( auto v : vs ) {
    TransportPair P{ u , b , v , {} , {} };
-   for( auto o : ps )
-    P.v_src.emplace_back( o , Index( value( after[ o ] , v ) ) );
+   for( const auto & [ o , k ] : ps )
+    P.v_src.emplace_back( o , Index( value( after[ k ] , v ) ) );
    for( auto o : cs )
     if( const int a = value( before[ o ] , v ) ; a >= 0 )
      P.v_snk.emplace_back( o , Index( a ) );
@@ -4255,8 +4383,9 @@ void PlanningBlock::group_transitions( const std::vector< Index > & P ,
   };
 
  // the mutexes, if the graphs are disambiguated and the goal is hard
- const PlanningH2 * mx = ( f_h2dis && f_h2mx && ( f_gpen <= 0 ) ) ?
-                         f_h2mx.get() : nullptr;
+ // (none with conditional effects [see prune_task()])
+ const PlanningH2 * mx = ( f_h2dis && f_h2mx && ( f_gpen <= 0 ) &&
+			   ( ! f_condeff ) ) ? f_h2mx.get() : nullptr;
 
  // with the mutexes, whether the facts of each node contain one, and
  // whether those of node n contain one with a fact of f, a fact of a
@@ -4283,14 +4412,21 @@ void PlanningBlock::group_transitions( const std::vector< Index > & P ,
   };
 
  // the transitions of each operator that changes some variable of P: an
- // arc from each node where o can be applied to the one it leads to, if it
- // is another one; if o can leave the node as it is, the flow on its arcs
- // is at most its count; with the mutexes, the node before o and its
+ // arc from each node where o can be applied to each one it can lead to,
+ // if it is another one; if o can leave the node as it is, the flow on its
+ // arcs is at most its count; with the mutexes, the node before o and its
  // preconditions, and the node after o and the facts true after it, have
- // none
+ // none. With conditional effects, an effect on a variable of P is false
+ // at n if a condition disagrees with n or with pre( o ), sure if each
+ // agrees with n or is in pre( o ), and open otherwise: the values of the
+ // variable after o are those of the last sure effect on it (its value in
+ // n if none) and of the open ones after it, and o leads to each node of
+ // their product [see the class comments]
  trans.assign( no , {} );
  leo.assign( no , false );
  std::vector< Prevail > pre , post;
+ std::vector< int > opre( get_NVars() , -1 );     // pre( o ), -1 if none
+ std::vector< std::vector< Index > > Q( P.size() );  // the values after o
  for( Index o = 0 ; o < no ; ++o ) {
   const auto & op = v_Ops[ o ];
   if( std::none_of( op.f_effect.begin() , op.f_effect.end() ,
@@ -4309,6 +4445,14 @@ void PlanningBlock::group_transitions( const std::vector< Index > & P ,
     }
    }
 
+  if( f_condeff ) {
+   for( const auto & [ w , d ] : op.f_prevail )
+    opre[ w ] = int( d );
+   for( const auto & e : op.f_effect )
+    if( e.f_pre >= 0 )
+     opre[ e.f_var ] = e.f_pre;
+   }
+
   for( Index n = 0 ; n < N ; ++n ) {
    bool ok = true;
    for( const auto & [ w , d ] : op.f_prevail )
@@ -4319,14 +4463,77 @@ void PlanningBlock::group_transitions( const std::vector< Index > & P ,
     if( const Index k = pos( e.f_var ) ; k < P.size() ) {
      if( ( e.f_pre >= 0 ) && ( val( n , k ) != Index( e.f_pre ) ) )
       ok = false;
-     m = m - val( n , k ) * radix[ k ] + e.f_post * radix[ k ];
+     if( ! f_condeff )
+      m = m - val( n , k ) * radix[ k ] + e.f_post * radix[ k ];
      }
-   if( ( ! ok ) || ( mx && ( clash( n , pre ) || clash( m , post ) ) ) )
+   if( ( ! ok ) || ( mx && clash( n , pre ) ) )
     continue;
-   if( m == n )
-    leo[ o ] = true;
-   else
-    trans[ o ].emplace_back( n , m );
+   if( ! f_condeff ) {
+    if( mx && clash( m , post ) )
+     continue;
+    if( m == n )
+     leo[ o ] = true;
+    else
+     trans[ o ].emplace_back( n , m );
+    continue;
+    }
+
+   // the possible values of each variable of P after o
+   for( Index k = 0 ; k < P.size() ; ++k )
+    Q[ k ].assign( 1 , val( n , k ) );
+   for( const auto & e : op.f_effect ) {
+    const Index k = pos( e.f_var );
+    if( k >= P.size() )
+     continue;
+    bool sure = true , fires = true;
+    for( const auto & [ w , d ] : e.f_cond ) {
+     if( const Index h = pos( w ) ; h < P.size() ) {
+      if( val( n , h ) != d )
+       fires = false;
+      }
+     else
+      if( opre[ w ] >= 0 ) {
+       if( Index( opre[ w ] ) != d )
+	fires = false;
+       }
+      else
+       sure = false;
+     }
+    if( ! fires )
+     continue;
+    if( sure )
+     Q[ k ].assign( 1 , e.f_post );
+    else
+     if( std::find( Q[ k ].begin() , Q[ k ].end() , e.f_post ) ==
+	 Q[ k ].end() )
+      Q[ k ].push_back( e.f_post );
+    }
+
+   // the nodes of their product, by an odometer over the Q[ k ]
+   std::vector< Index > it( P.size() , 0 );
+   for( ;; ) {
+    Index m2 = 0;
+    for( Index k = 0 ; k < P.size() ; ++k )
+     m2 += Q[ k ][ it[ k ] ] * radix[ k ];
+    if( ! ( mx && clash( m2 , post ) ) ) {
+     if( m2 == n )
+      leo[ o ] = true;
+     else
+      trans[ o ].emplace_back( n , m2 );
+     }
+    Index k = 0;
+    while( ( k < P.size() ) && ( ++it[ k ] == Q[ k ].size() ) )
+     it[ k++ ] = 0;
+    if( k == P.size() )
+     break;
+    }
+   }
+
+  if( f_condeff ) {
+   for( const auto & [ w , d ] : op.f_prevail )
+    opre[ w ] = -1;
+   for( const auto & e : op.f_effect )
+    opre[ e.f_var ] = -1;
    }
   }
 

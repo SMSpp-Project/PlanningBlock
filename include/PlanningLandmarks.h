@@ -73,6 +73,15 @@ namespace SMSpp_di_unipi_it
  * \f$ +\infty \f$ when the goal is not reachable in the relaxation (a dead
  * end); operators of zero cost are allowed, and never belong to a cut.
  *
+ * With conditional effects [see PlanningBlock], the conditions are
+ * dropped: \f$ add( o ) \f$ has the new values of all the effects of
+ * \f$ o \f$, conditional ones included, and \f$ pre( o ) \f$ does not
+ * have their conditions. A plan of the task is a relaxed plan of this
+ * relaxation, so that each cut is still a disjunctive action landmark of
+ * the task and the value is at most \f$ h^+ \f$, hence admissible (the
+ * version of R\"oger, Pommerening and Helmert, ECAI 2014, with the
+ * conditions in the justification graph, is stronger).
+ *
  * \f$ h^{max} \f$ is computed by a generalized Dijkstra algorithm over a
  * binary heap, the last precondition of an operator to be reached being
  * its \f$ pcf \f$; after each cut it is updated incrementally, since the

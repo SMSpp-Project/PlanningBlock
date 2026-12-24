@@ -376,15 +376,19 @@ std::vector< Change * > PlanningRelaxationSolver::branch( void )
 {
  std::vector< Change * > children;
  const auto & s = f_pb->get_Init();
+ std::vector< Index > t;
  for( Index o = 0 ; o < f_pb->get_NOps() ; ++o ) {
   if( ! applies( o ) )
    continue;
+  // the variables whose value o changes, its conditional effects included
+  t = s;
+  f_pb->apply_op( o , t );
   Block::Subset nms;
   std::vector< double > val;
-  for( const auto & e : f_pb->get_Op( o ).f_effect )
-   if( s[ e.f_var ] != e.f_post ) {
-    nms.push_back( e.f_var );
-    val.push_back( double( e.f_post ) );
+  for( Index v = 0 ; v < t.size() ; ++v )
+   if( t[ v ] != s[ v ] ) {
+    nms.push_back( v );
+    val.push_back( double( t[ v ] ) );
     }
   children.push_back( new PlanningStepChange( o , true , std::move( nms ) ,
 					      std::move( val ) ) );
