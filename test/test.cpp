@@ -66,9 +66,11 @@
  * variable wins. On derived.sas, with axioms, the same is checked,
  * chg_init() refuses a derived variable, each PlanningSearchSolver of
  * PSSBSCfg-Axioms.txt finds the optimal plan (3), and so does each
- * PlanningRelaxationSolver of PRSBSCfg.txt; on a task written here, a
+ * PlanningRelaxationSolver of PRSBSCfg.txt; on tasks written here, a
  * condition on a derived variable makes the saturated cost partitionings
- * refuse it, and the malformed axioms are refused.
+ * refuse it, set_plan_solution() follows a plan in the extended states,
+ * rules with empty bodies are read back from netCDF, and the malformed
+ * axioms are refused.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -2471,6 +2473,67 @@ void test_axioms( void )
 	 same_semantics( p ) , "axioms: a derived condition" );
   search( p , "a derived condition" , 2 , true );
   }
+
+ // the derived d, true if v = 0, holds in the extended initial state but
+ // not in get_Init(): the conditional effect w := 1 if d = 1 of p fires at
+ // once, and set_plan_solution() follows the plan p in the extended
+ // states, in kStatic and in kGroups
+ const char * dinit = "begin_version\n3\nend_version\nbegin_metric\n1\n"
+  "end_metric\n3\nbegin_variable\nv\n-1\n2\na\nb\nend_variable\n"
+  "begin_variable\nd\n0\n2\na\nb\nend_variable\nbegin_variable\nw\n-1\n"
+  "2\na\nb\nend_variable\n0\nbegin_state\n0\n0\n0\nend_state\n"
+  "begin_goal\n1\n2 1\nend_goal\n2\nbegin_operator\no\n0\n1\n0 0 -1 1\n"
+  "1\nend_operator\nbegin_operator\np\n0\n1\n1 1 1 2 -1 1\n1\n"
+  "end_operator\n1\nbegin_rule\n1\n0 0\n1 0 1\nend_rule\n";
+ for( int st : { PlanningBlock::kStatic , PlanningBlock::kGroups } ) {
+  const std::string sn = std::string( "axioms, a derived variable true at "
+				      "the start, " ) + struct_name( st ) +
+                         ": ";
+  std::istringstream in( dinit );
+  PlanningBlock q;
+  q.load( in );
+  check( q.is_plan( { 1 } ) && ( ! q.is_plan( { 0 , 1 } ) ) &&
+	 same_semantics( q ) , sn + "the plan" );
+  SimpleConfiguration< std::pair< int , double > > sc( { st , 1 } );
+  q.set_structure( & sc );
+  q.generate_abstract_variables();
+  q.generate_abstract_constraints();
+  q.generate_objective();
+  q.set_plan_solution( { 1 } );
+  check( q.is_feasible( true ) &&
+	 ( std::abs( operator_cost( q ) - 1 ) < 1e-9 ) ,
+	 sn + "set_plan_solution()" );
+  }
+
+ // the rules with an empty body, whose netCDF has NumAxioms and no
+ // NumAxiomConds: d is always true
+ {
+  std::istringstream in( "begin_version\n3\nend_version\nbegin_metric\n0\n"
+			 "end_metric\n2\nbegin_variable\nv\n-1\n2\na\nb\n"
+			 "end_variable\nbegin_variable\nd\n0\n2\na\nb\n"
+			 "end_variable\n0\nbegin_state\n0\n0\nend_state\n"
+			 "begin_goal\n1\n1 1\nend_goal\n1\nbegin_operator\n"
+			 "o\n0\n1\n0 0 -1 1\n1\nend_operator\n1\n"
+			 "begin_rule\n0\n1 0 1\nend_rule\n" );
+  PlanningBlock p;
+  p.load( in );
+  const auto file = std::filesystem::temp_directory_path() / "pbax0.nc4";
+  {
+   netCDF::NcFile f( file.string() , netCDF::NcFile::replace );
+   auto g = f.addGroup( "Block_0" );
+   p.serialize( g );
+   }
+  {
+   netCDF::NcFile f( file.string() , netCDF::NcFile::read );
+   auto g = f.getGroup( "Block_0" );
+   PlanningBlock q;
+   q.deserialize( g );
+   check( g.getDim( "NumAxiomConds" ).isNull() && same_axioms( p , q ) &&
+	  q.get_axioms()[ 0 ].f_body.empty() && q.is_plan( {} ) ,
+	  "axioms with empty bodies: netCDF round trip" );
+   }
+  std::filesystem::remove( file );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2544,8 +2607,9 @@ int main( int argc , char ** argv )
 
  // the axioms that are refused: a rule on a primary variable, one whose
  // default is not the initial value, one that gives the default, one whose
- // body asks a derived variable of its layer at the default, and an effect
- // on a derived variable; v is primary, d and e derived of layer 0
+ // body asks a derived variable of its layer at the default, one whose
+ // body asks a derived variable of a higher layer, and an effect on a
+ // derived variable; v is primary, d and e derived of layer 0, f of 1
  struct Bad {
   const char * f_rule;
   const char * f_effect;
@@ -2558,13 +2622,15 @@ int main( int argc , char ** argv )
 	Bad{ "1\n0 1\n1 0 0" , "0 0 -1 1" , "a rule that gives the default" } ,
 	Bad{ "1\n2 0\n1 0 1" , "0 0 -1 1" , "a body at the default of its "
 	     "layer" } ,
+	Bad{ "1\n3 1\n1 0 1" , "0 0 -1 1" , "a body of a higher layer" } ,
 	Bad{ "1\n0 1\n1 0 1" , "0 1 -1 1" , "an effect on a derived "
 	     "variable" } } ) {
   std::istringstream in( std::string( "begin_version\n3\nend_version\n"
-	"begin_metric\n0\nend_metric\n3\nbegin_variable\nv\n-1\n2\na\nb\n"
+	"begin_metric\n0\nend_metric\n4\nbegin_variable\nv\n-1\n2\na\nb\n"
 	"end_variable\nbegin_variable\nd\n0\n2\na\nb\nend_variable\n"
-	"begin_variable\ne\n0\n2\na\nb\nend_variable\n0\nbegin_state\n0\n0\n"
-	"0\nend_state\nbegin_goal\n1\n0 1\nend_goal\n1\nbegin_operator\no\n0\n"
+	"begin_variable\ne\n0\n2\na\nb\nend_variable\nbegin_variable\nf\n1\n"
+	"2\na\nb\nend_variable\n0\nbegin_state\n0\n0\n0\n0\nend_state\n"
+	"begin_goal\n1\n0 1\nend_goal\n1\nbegin_operator\no\n0\n"
 	"1\n" ) + bad.f_effect + "\n1\nend_operator\n1\nbegin_rule\n" +
 	bad.f_rule + "\nend_rule\n" );
   PlanningBlock pb;

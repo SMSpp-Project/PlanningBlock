@@ -79,8 +79,9 @@ strong stubborn sets, with the projections alone of `intPSSHeur` and
 `intPSSMaxSCP` 3 and 5, and refuses the Cartesian abstractions of 4.
 On a task with axioms the derived variables are a function of the primary
 ones, evaluated layer by layer after each operator (the stratified
-semantics of Thiébaux, Hoffmann and Nebel): the flows with no time index
-are over the primary variables, the derived facts of the preconditions
+semantics of Thiébaux, Hoffmann and Nebel): in the flows with no time
+index only the primary variables move (a derived one keeps in `kStatic`
+a graph with no arc of an operator), the derived facts of the preconditions
 and of the goal being dropped (a relaxation), the structures over a
 horizon refuse a task that asks a derived variable, the pruning by h^2 is
 skipped, LM-cut treats the axioms as operators of cost 0, and

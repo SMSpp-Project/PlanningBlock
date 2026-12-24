@@ -229,8 +229,10 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  *   systematic ones link the variables of the conditions to that of their
  *   effect, so that a group with both makes the effect sure or false.
  *
- *   With axioms, the flows are over the primary variables: a derived
- *   variable is in no group, and in kStatic its graph has no arc of an
+ *   With axioms, only the flows of the primary variables carry the
+ *   operators: a derived variable is in no group, and in kStatic (and in
+ *   kTimeExpanded) it keeps its factor, so that the factor of index v is
+ *   that of variable v [see get_flow()], but its graph has no arc of an
  *   operator, the flow staying at its default; the prevail conditions on
  *   derived variables are ignored (as all those of kStatic, and in kGroups
  *   those outside the group), the conditions on them are never sure, and
@@ -1324,9 +1326,11 @@ class PlanningBlock : public Block
   * operators of each step (kTimeExpanded and kStar, which need the plan to
   * have at most get_horizon() operators), and in each MCFBlock the flow that
   * the values of its variables follow (and, with kStar, the copies of the
-  * values of the center). Throws std::invalid_argument if \p plan is not a
-  * plan [see is_plan()] or is too long, and std::logic_error if there is no
-  * structure or the Variable have not been generated. */
+  * values of the center); with axioms the plan is followed in the
+  * extended states, the flow of a derived variable staying at its default
+  * [see the class comments]. Throws std::invalid_argument if \p plan is
+  * not a plan [see is_plan()] or is too long, and std::logic_error if
+  * there is no structure or the Variable have not been generated. */
 
  void set_plan_solution( const std::vector< Index > & plan );
 

@@ -22,10 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `chg_init()` refuses a value of a derived variable other than its
   default; `PlanningSASTask` packs the derived variables after the primary
   ones and evaluates the axioms by forward chaining with counters after
-  each operator and in the initial state; kStatic and kGroups are over the
-  primary variables, the derived facts of the preconditions and of the
-  goal being dropped, kTimeExpanded and kStar throw `std::invalid_argument`
-  on a task that asks a derived variable, `prune_task()` returns
+  each operator and in the initial state; in kStatic and kGroups only the
+  primary variables move (a derived one keeps in kStatic a graph with no
+  arc of an operator, the flow at its default), the derived facts of the
+  preconditions and of the goal being dropped, kTimeExpanded and kStar
+  throw `std::invalid_argument` on a task that asks a derived variable,
+  `prune_task()` returns
   `PlanningH2::kSkipped`, LM-cut treats the axioms as operators of cost 0,
   and `PlanningSearchSolver` runs without strong stubborn sets, its
   abstractions over the primary variables, and throws

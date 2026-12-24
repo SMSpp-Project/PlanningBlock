@@ -1782,7 +1782,10 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
   throw( std::logic_error( _prfx + "no arc of an operator of the plan" ) );
   };
 
+ // the states are the extended ones, from which apply_op() reads the
+ // conditions; node_of() reads the derived variables at their defaults
  auto s = v_Init;
+ evaluate_axioms( s );
  const Index T = timed ? f_horizon : plan.size();
  for( Index t = 0 ; t < T ; ++t ) {
   std::vector< bool > moved( nf , false );
