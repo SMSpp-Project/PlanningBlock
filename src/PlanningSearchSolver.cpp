@@ -30,6 +30,7 @@
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 #include "BlockSolverConfig.h"
@@ -100,8 +101,22 @@ struct Pot {
  bool t = false;
  };
 
+/// the key of the right-hand sides of the relaxation in a state [see
+/// intPSSLPMemo], and its hash
+using MemoKey = std::vector< std::uint32_t >;
+
+struct MemoKeyHash {
+ std::size_t operator()( const MemoKey & k ) const noexcept {
+  std::uint64_t h = 1469598103934665603ULL;
+  for( auto x : k )
+   h = ( h ^ x ) * 1099511628211ULL;
+  return( std::size_t( h ^ ( h >> 29 ) ) );
+  }
+ };
+
 /// the copy of the PlanningBlock of a worker, with its inner Solver, the
-/// initial state given to it and the last dual solution read from it
+/// initial state given to it, the last dual solution read from it and the
+/// memo of its values
 struct Worker {
  std::unique_ptr< PlanningBlock > pb;
  std::unique_ptr< BlockSolverConfig > bsc;
@@ -109,6 +124,8 @@ struct Worker {
  std::vector< int > x;   ///< the state given to chg_init()
  Pot last;               ///< the last dual solution read
  bool has_last = false;  ///< whether last is one, with intPSSLastPot
+ std::unordered_map< MemoKey , double , MemoKeyHash > memo;  ///< the values
+ MemoKey key;            ///< the key of the last look-up of memo
 
  // the clear()-ed BlockSolverConfig only detaches the inner Solver, so that
  // nothing is built here even if the Worker is destroyed by an exception
@@ -694,11 +711,12 @@ class TaskHeuristic {
 
  TaskHeuristic( PlanningBlock * pb , const std::string & bscfg ,
 		double maxtime , int heur , int maxpot , bool lastpot ,
-		bool integer , int tstate , int tables )
+		bool integer , int tstate , int tables , int lpmemo )
   : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) , f_heur( heur ) ,
     f_pots( maxpot ) , f_start( std::chrono::steady_clock::now() ) ,
     f_integer( integer ) , f_lastpot( lastpot && ( heur == 1 ) ) ,
-    f_tstate( std::max( tstate , 0 ) ) , f_tables( tables ) {
+    f_tstate( std::max( tstate , 0 ) ) , f_tables( tables ) ,
+    f_lpmemo( std::size_t( std::max( lpmemo , 0 ) ) ) {
   // the rows of a state go into the copy of its worker alone, so that the
   // dual solutions of two workers are of different relaxations
   f_pots.set_check( f_tstate == 0 );
@@ -749,27 +767,59 @@ class TaskHeuristic {
    f_evaluated.fetch_add( 1 , std::memory_order_relaxed );
    return( f_scp ? ( *f_scp )( s ) : 0 );
    }
+  // with intPSSMaxSCP, the look-up first: a dead end of the abstractions
+  // needs no relaxation
+  double h = 0;
+  if( maxed() ) {
+   h = ( *f_scp )( s );
+   if( ( h == pbefs::infinite_cost< double >() ) || f_bscfg.empty() ) {
+    f_evaluated.fetch_add( 1 , std::memory_order_relaxed );
+    return( h );
+    }
+   }
   if( f_bscfg.empty() )
    return( 0 );
-  return( relaxation( s , f_heur == 1 ) );
+  return( std::max( h , relaxation( s , f_heur == 1 ) ) );
   }
 
  /// the maximum of the bounds of the dual solutions kept and, with
- /// intPSSLastPot, of the last one of the calling worker
+ /// intPSSLastPot, of the last one of the calling worker, and with
+ /// intPSSMaxSCP of the cost partitionings
  [[nodiscard]] double cheap_heuristic( const TaskState & s ) const {
   const Worker * w = f_lastpot ? find_worker() : nullptr;
-  return( rounded( f_pots.bound( s , ( w && w->has_last ) ? & w->last
-				                         : nullptr ) ) );
+  double h = rounded( f_pots.bound( s , ( w && w->has_last ) ? & w->last
+				                           : nullptr ) );
+  if( maxed() )
+   h = std::max( h , ( *f_scp )( s ) );
+  return( h );
   }
 
  /// true if cheap_heuristic() is heuristic_or_dead() itself: with no inner
- /// Solver, both being 0, and before dblMaxTime and the end of the slice
+ /// Solver, both being 0 (or the cost partitionings), and before
+ /// dblMaxTime and the end of the slice
  [[nodiscard]] bool cheap_exact( void ) const {
-  if( ! f_bscfg.empty() )
-   return( false );
-  const std::chrono::duration< double > t =
-                               std::chrono::steady_clock::now() - f_start;
-  return( ( t.count() <= f_maxtime ) && ( t.count() <= f_slice ) );
+  return( f_bscfg.empty() && in_time() );
+  }
+
+ /// cheap_heuristic(), and whether it is heuristic_or_dead() itself: with
+ /// cheap_exact(), on a dead end of the cost partitionings, and with the
+ /// value of the relaxation in the memo of the calling worker, read with
+ /// no change of its copy if it has no landmark rows [see intPSSLPMemo]
+ [[nodiscard]] std::pair< double , bool > cheap_estimate(
+					   const TaskState & s ) const {
+  const double h = cheap_heuristic( s );
+  if( cheap_exact() )
+   return( std::make_pair( h , true ) );
+  if( maxed() && ( h == pbefs::infinite_cost< double >() ) )
+   return( std::make_pair( h , true ) );
+  if( ( f_lpmemo > 0 ) && in_time() )
+   if( Worker * w = find_worker() ; w && memo_on( *w ) &&
+       ( ! w->pb->has_landmark_rows() ) ) {
+    double v;
+    if( look_up( *w , s , false , v ) )
+     return( std::make_pair( std::max( h , v ) , true ) );
+    }
+  return( std::make_pair( h , false ) );
   }
 
  /// the states evaluated more than seconds after now (0 for no limit) are
@@ -867,15 +917,97 @@ class TaskHeuristic {
 					    f_pots.refused() } );
   }
 
+ /// the values given by the memo of intPSSLPMemo
+ [[nodiscard]] std::uint64_t memo_hits( void ) const {
+  return( f_memohits );
+  }
+
  private:
+
+ /// true if the cost partitionings of intPSSMaxSCP are maxed with h
+ [[nodiscard]] bool maxed( void ) const {
+  return( f_scp && ( f_heur >= 0 ) && ( f_heur <= 2 ) );
+  }
+
+ /// true before dblMaxTime and the end of the slice
+ [[nodiscard]] bool in_time( void ) const {
+  const std::chrono::duration< double > t =
+                               std::chrono::steady_clock::now() - f_start;
+  return( ( t.count() <= f_maxtime ) && ( t.count() <= f_slice ) );
+  }
+
+ /// true if the memo of intPSSLPMemo is used with the copy of w: its
+ /// matrix changes only by appended rows, and the state enters it only by
+ /// the nodes of its factors and the sides of these rows
+ [[nodiscard]] bool memo_on( const Worker & w ) const {
+  return( ( f_lpmemo > 0 ) && ( f_tstate == 0 ) &&
+	  ( w.pb->get_number_flows() > 0 ) && ( ! w.pb->get_stage_Block() ) );
+  }
+
+ /// writes into w.key the key of the right-hand sides of the relaxation of
+ /// w in s, with those of the landmark rows if lm (after the change of the
+ /// initial state of the copy to s) [see intPSSLPMemo], and true if it is
+ /// in the memo of w, its value then in v
+ bool look_up( Worker & w , const TaskState & s , bool lm ,
+	       double & v ) const {
+  const PlanningBlock & pb = *w.pb;
+  const auto & cuts = pb.get_transport_cuts();
+  const std::size_t nl = lm ? pb.get_landmarks().size() : 0;
+  auto & k = w.key;
+  k.clear();
+  k.push_back( std::uint32_t( nl ) );
+  k.push_back( std::uint32_t( cuts.size() ) );
+  for( Index i = 0 ; i < pb.get_number_flows() ; ++i )
+   k.push_back( std::uint32_t( pb.get_state_node( i , s ) ) );
+  std::uint32_t word = 0;
+  unsigned bit = 0;
+  const auto put = [ & ]( bool b ) {
+   if( b )
+    word |= std::uint32_t( 1 ) << bit;
+   if( ++bit == 32 ) {
+    k.push_back( word );
+    word = 0;
+    bit = 0;
+    }
+   };
+  for( std::size_t l = 0 ; l < nl ; ++l )
+   put( pb.is_landmark_on( l ) );
+  for( const auto & c : cuts )
+   put( ( s[ c.f_u ] == c.f_b ) &&
+	std::binary_search( c.f_S.begin() , c.f_S.end() , s[ c.f_v ] ) );
+  if( bit > 0 )
+   k.push_back( word );
+  const auto it = w.memo.find( k );
+  if( it == w.memo.end() )
+   return( false );
+  v = it->second;
+  f_memohits.fetch_add( 1 , std::memory_order_relaxed );
+  return( true );
+  }
 
  /// the bound of the inner Solver from s, infinite_cost() if it finds no
  /// plan, its dual solution kept if keep
  double relaxation( const TaskState & s , bool keep ) const {
   auto & w = worker();
+  ++f_evaluated;
+  // the memo before the change of the copy if the key does not need it
+  const bool memo = memo_on( w );
+  const bool lm = w.pb->has_landmark_rows();
+  double v;
+  if( memo && ( ! lm ) && look_up( w , s , false , v ) )
+   return( v );
   w.x.assign( s.begin() , s.end() );
   w.pb->chg_init( w.x , Block::Range( 0 , w.x.size() ) );
-  ++f_evaluated;
+  if( memo && lm && look_up( w , s , true , v ) )
+   return( v );
+  const double h = solved( w , s , keep );
+  if( memo && ( w.memo.size() < f_lpmemo ) )
+   w.memo.emplace( w.key , h );
+  return( h );
+  }
+
+ /// relaxation() once the copy of w has s as its initial state
+ double solved( Worker & w , const TaskState & s , bool keep ) const {
   int st = solve( w );
   for( int k = 0 ; ( k < f_tstate ) && ( st < Solver::kError ) &&
 	          ( st != Solver::kInfeasible ) ; ++k ) {
@@ -1065,6 +1197,8 @@ class TaskHeuristic {
  std::vector< PlanningBlock::TransportCut > v_tpool;  ///< transport_root()
  mutable std::atomic< std::uint64_t > f_trows = 0;     ///< intPSSTState
  mutable double f_slice = Inf< double >();  ///< the end of the slice
+ std::size_t f_lpmemo;                      ///< intPSSLPMemo
+ mutable std::atomic< std::uint64_t > f_memohits = 0;  ///< memo_hits()
  };
 
 /*--------------------------------------------------------------------------*/
@@ -1163,12 +1297,11 @@ class SASDomain : public SASStoredCost< Cost > {
   }
 
  /// the cheap heuristic, exact if it is the heuristic itself [see
- /// TaskHeuristic::cheap_exact()]
+ /// TaskHeuristic::cheap_estimate()]
  [[nodiscard]] pbefs::CheapEstimate< Cost > cheap_estimate( const State & s )
   const {
-  return( pbefs::CheapEstimate< Cost >{
-	   cost( f_heur.cheap_heuristic( values( s ) ) ) ,
-	   f_heur.cheap_exact() } );
+  const auto [ h , exact ] = f_heur.cheap_estimate( values( s ) );
+  return( pbefs::CheapEstimate< Cost >{ cost( h ) , exact } );
   }
 
  [[nodiscard]] std::uint64_t hash( const State & s ) const {
@@ -1509,6 +1642,8 @@ void PlanningSearchSolver::set_par( idx_type par , int value )
   case( intPSSTRounds ):  f_troots = value; return;
   case( intPSSTState ):   f_tstate = value; return;
   case( intPSSDualTables ): f_dualtables = value; return;
+  case( intPSSMaxSCP ):   f_maxscp = value; return;
+  case( intPSSLPMemo ):   f_lpmemo = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -1574,6 +1709,8 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
   case( intPSSTRounds ):  return( f_troots );
   case( intPSSTState ):   return( f_tstate );
   case( intPSSDualTables ): return( f_dualtables );
+  case( intPSSMaxSCP ):   return( f_maxscp );
+  case( intPSSLPMemo ):   return( f_lpmemo );
   default: return( Solver::get_int_par( par ) );
   }
  }
@@ -1599,6 +1736,8 @@ int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
   case( intPSSTRounds ):  return( 0 );
   case( intPSSTState ):   return( 0 );
   case( intPSSDualTables ): return( 0 );
+  case( intPSSMaxSCP ):   return( 0 );
+  case( intPSSLPMemo ):   return( 0 );
   default: return( Solver::get_dflt_int_par( par ) );
   }
  }
@@ -1640,6 +1779,10 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
   return( intPSSTState );
  if( name == "intPSSDualTables" )
   return( intPSSDualTables );
+ if( name == "intPSSMaxSCP" )
+  return( intPSSMaxSCP );
+ if( name == "intPSSLPMemo" )
+  return( intPSSLPMemo );
  return( Solver::int_par_str2idx( name ) );
  }
 
@@ -1648,12 +1791,12 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
 const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
  const
 {
- static const std::array< std::string , 16 > names = {
+ static const std::array< std::string , 18 > names = {
   "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" ,
   "intPSSSCPSize" , "intPSSSCPOrders" , "intPSSSCPGreedy" ,
   "intPSSCartStates" , "intPSSCartTrans" , "intPSSCartInit" ,
   "intPSSDeadEnds" , "intPSSLastPot" , "intPSSUBSearch" , "intPSSTRounds" ,
-  "intPSSTState" , "intPSSDualTables" };
+  "intPSSTState" , "intPSSDualTables" , "intPSSMaxSCP" , "intPSSLPMemo" };
  if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
   return( names[ idx - intPSSHeur ] );
  return( Solver::int_par_idx2str( idx ) );
@@ -1760,20 +1903,30 @@ int PlanningSearchSolver::compute( bool changedvars )
  f_ubexpanded = f_ubevaluated = 0;
  f_trowsroot = f_trowsstate = 0;
  f_tkept = f_tlast = f_trefused = 0;
+ f_memohits = 0;
+
+ if( ( f_maxscp != 0 ) && ( ( f_maxscp < 3 ) || ( f_maxscp > 5 ) ) )
+  throw( std::invalid_argument( "PlanningSearchSolver::compute: "
+				"intPSSMaxSCP " + std::to_string( f_maxscp ) +
+				" is not 0, 3, 4 or 5" ) );
 
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
  const PlanningSASTask task( *f_pb );
  TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
 		     f_lastpot != 0 , task.integer_costs() , f_tstate ,
-		     f_dualtables );
+		     f_dualtables , f_lpmemo );
  if( f_troots > 0 )
   heur.transport_root( f_troots );
  if( f_heur == 2 )
   heur.sample( f_sample );
- if( ( f_heur >= 3 ) && ( f_heur <= 5 ) )
-  heur.build_scp( task , f_heur == 4 ? 0 : std::max( f_scpsize , 1 ) ,
-		  f_heur != 3 , f_cartinit != 0 , f_cartstates , f_carttrans ,
+ // the cost partitionings of intPSSHeur 3 to 5, or of intPSSMaxSCP
+ const bool scph = ( f_heur >= 3 ) && ( f_heur <= 5 );
+ const bool maxh = ( f_maxscp > 0 ) && ( f_heur >= 0 ) && ( f_heur <= 2 );
+ const int scp = scph ? f_heur : maxh ? f_maxscp : 0;
+ if( scp > 0 )
+  heur.build_scp( task , scp == 4 ? 0 : std::max( f_scpsize , 1 ) ,
+		  scp != 3 , f_cartinit != 0 , f_cartstates , f_carttrans ,
 		  f_carttime ,
 		  f_scporders , f_scpgreedy != 0 );
  StubbornPruning pruning;
@@ -1781,7 +1934,7 @@ int PlanningSearchSolver::compute( bool changedvars )
  const bool lazy = ( f_heur == 1 );
  const auto limit = f_maxiter == Inf< int >() ? std::size_t( 0 ) :
                     std::size_t( std::max( f_maxiter , 0 ) );
- const bool dead = ( f_deadends != 0 ) && ( f_heur >= 3 ) && ( f_heur <= 5 );
+ const bool dead = ( f_deadends != 0 ) && ( scp > 0 );
  const UBPhase ub{ f_ubsearch , f_ubtime , f_ubweight };
  Outcome sol;
  if( ! ( task.integer_costs() && ( task.max_cost() <= kMaxIntOpCost ) ) )
@@ -1807,6 +1960,7 @@ int PlanningSearchSolver::compute( bool changedvars )
   }
  f_trowsroot = heur.transport_rows_root();
  f_trowsstate = heur.transport_rows_state();
+ f_memohits = heur.memo_hits();
  f_ubcost = sol.ub_cost;
  f_ubsecs = sol.ub_secs;
  f_ubexpanded = sol.ub_expanded;

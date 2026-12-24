@@ -51,9 +51,11 @@ of the `PlanningBlock` from that state, reoptimized from one state to the
 next as in `PlanningRelaxationSolver`, or the bounds of its dual solutions
 (reweighted into tables by `intPSSDualTables`), or the saturated cost
 partitioning over projections of the task and over Cartesian abstractions
-of its landmark and goal subtasks; it stores the states packed in bits,
-finds the applicable operators by a successor generator and prunes the
-successors by strong stubborn sets (`intPSSStubborn`), all held by
+of its landmark and goal subtasks, or the larger of the two
+(`intPSSMaxSCP`), the relaxation solved lazily and its values memoized on
+its right-hand sides (`intPSSLPMemo`); it stores the states packed in
+bits, finds the applicable operators by a successor generator and prunes
+the successors by strong stubborn sets (`intPSSStubborn`), all held by
 `PlanningSASTask`; with `intPSSUBSearch` a satisficing search first finds
 a plan, and A* then searches only below its cost, proving it optimal or
 finding a cheaper one.

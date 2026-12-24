@@ -209,6 +209,50 @@ namespace SMSpp_di_unipi_it
  * nodes; with 0, or another intPSSHeur, the search stores them as closed
  * nodes, by their infinite heuristic.
  *
+ * With intPSSMaxSCP 3, 4 or 5 (0, the default, for none) and intPSSHeur 0
+ * to 2, the store of the saturated cost partitionings of intPSSHeur 3, 4
+ * or 5 (with the same parameters) is built as well, and the heuristic is
+ * \f[
+ *   h( s ) = \max \bigl( h_{SCP}( s ) , h_{LP}( s ) \bigr)
+ * \f]
+ * where \f$ h_{SCP} \f$ is the maximum over its orders and \f$ h_{LP} \f$
+ * the heuristic of intPSSHeur (the inner Solver, or the potentials alone
+ * with 2); the maximum of admissible heuristics is admissible, and A*
+ * reopens the states reached by cheaper paths, so that the plan is optimal
+ * also where the maximum is not consistent (e.g., with the landmark rows,
+ * on at a state only if LM-cut finds them there). A state that an
+ * abstraction proves a dead end is one without the inner Solver, and
+ * intPSSDeadEnds applies to it as with intPSSHeur 3 to 5. With intPSSHeur
+ * 1, the lazy A* stores a state with \f$ h_{SCP} \f$ and the potentials,
+ * look-ups, and solves the relaxation only when it selects the state and
+ * the look-ups do not already give its heuristic: there is no inner
+ * Solver, the state is a dead end, or its value is in the memo below; the
+ * relaxation, with its landmark and transport rows, is thus the last step
+ * of a cascade of look-ups, as the expensive heuristic of the lazy A* of
+ * Tolpin et al. intPSSMaxSCP is ignored with intPSSHeur 3 to 5.
+ *
+ * Since the state enters the relaxation only by right-hand sides [see
+ * PlanningBlock::chg_init()], with intPSSLPMemo k > 0 (0, the default, for
+ * none) each worker keeps at most k values of the inner Solver, the first
+ * ones, by the key
+ * \f[
+ *   k( s ) = \bigl( n_L , n_T , ( \nu_i( s ) )_i , ( \ell_l( s ) )_{l < n_L} ,
+ *            ( [ s( u_t ) = b_t ] [ s( v_t ) \in S_t ] )_{t < n_T} \bigr)
+ * \f]
+ * of the node \f$ \nu_i( s ) \f$ of each factor [see
+ * PlanningBlock::get_state_node()], of the left-hand side \f$ \ell_l( s )
+ * \f$ of each of the \f$ n_L \f$ landmark rows [see
+ * PlanningBlock::is_landmark_on()] and of the right-hand side of each of
+ * the \f$ n_T \f$ transport rows [see PlanningBlock::get_transport_cuts()];
+ * the rows of a copy are only appended, so that \f$ n_L \f$ and \f$ n_T
+ * \f$ give its matrix, and a state of a key already met takes its value
+ * without a solve (nor a dual solution). With no landmark rows the key
+ * needs no change of the copy, and the lazy A* reads it when it generates
+ * the state. The memo is not used with intPSSTState, whose rows depend on
+ * the state and not on its key, with the copy of the state [see
+ * PlanningBlock::set_state_copy()] or with no flows; get_lp_memo_hits()
+ * counts the values it gives.
+ *
  * The search runs on the PlanningSASTask of the PlanningBlock [see
  * PlanningSASTask.h]: a state is stored packed in words of bits, the
  * operators applicable to it are found by the successor generator, the costs
@@ -301,6 +345,8 @@ class PlanningSearchSolver : public Solver
   intPSSTRounds ,               ///< the rounds of transport rows at s_0
   intPSSTState ,                ///< those in every state
   intPSSDualTables ,            ///< the tables of the dual solutions
+  intPSSMaxSCP ,                ///< the cost partitioning maxed with h
+  intPSSLPMemo ,                ///< the values of the relaxation memoized
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -485,6 +531,12 @@ class PlanningSearchSolver : public Solver
   return( f_trowsstate );
   }
 
+ /// the values of the inner Solver given by the memo of intPSSLPMemo, by
+ /// all the workers, in get_evaluations() if at a selection
+ [[nodiscard]] std::uint64_t get_lp_memo_hits( void ) const {
+  return( f_memohits );
+  }
+
 /*-------------------------- HANDLING Modification -------------------------*/
  /// none is kept: compute() reads the PlanningBlock as it is then
  void add_Modification( sp_Mod & mod ) override {}
@@ -514,6 +566,9 @@ class PlanningSearchSolver : public Solver
  int f_troots = 0;                       ///< intPSSTRounds
  int f_tstate = 0;                       ///< intPSSTState
  int f_dualtables = 0;                   ///< intPSSDualTables
+ int f_maxscp = 0;                       ///< intPSSMaxSCP
+ int f_lpmemo = 0;                       ///< intPSSLPMemo
+ std::uint64_t f_memohits = 0;           ///< get_lp_memo_hits()
  std::size_t f_trowsroot = 0;            ///< get_transport_rows_root()
  std::uint64_t f_trowsstate = 0;         ///< get_transport_rows_state()
  std::uint64_t f_tkept = 0;              ///< get_dual_tables_kept()
