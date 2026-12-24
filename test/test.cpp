@@ -22,8 +22,9 @@
  * the end. The task written by write_sas() is read back the same; given
  * the BlockSolverConfig of FastDownwardSolver as its first argument (say,
  * FDBSCfg.txt, which CMake gives when it finds the driver of Fast
- * Downward), the test also runs FastDownwardSolver on both tasks, also
- * after a change of the initial state, and checks its plans. Each
+ * Downward), the test also runs each FastDownwardSolver of it (A* with
+ * LM-cut and blind A*) on both tasks, also after a change of the initial
+ * state, and checks its plans. Each
  * PlanningSearchSolver of PSSBSCfg.txt, one per variant, finds the optimal
  * plans of both tasks: by A* and by HDA* on two workers, with the strong
  * stubborn sets and without, with no inner Solver (a uniform-cost search)
@@ -1754,11 +1755,19 @@ void test_fast_downward( const char * file , double opt ,
  if( fdbsc.empty() )
   return;
 
+ // the 1st Solver, A* with LM-cut, refuses a task with conditional effects,
+ // which LM-cut does not support in Fast Downward; the others solve it
+ const bool refused = p.has_conditional_effects();
+ Block::Index k = 0;
  for( auto slv : attach( p , fdbsc ) ) {
   auto s = dynamic_cast< FastDownwardSolver * >( slv );
   check( s , sn + "a FastDownwardSolver in " + fdbsc );
   if( ! s )
    continue;
+  if( ( k++ == 0 ) && refused ) {
+   check( s->compute() != Solver::kOK , sn + "LM-cut refuses the task" );
+   continue;
+   }
   double cost;
   const bool optimal = ( s->compute() == Solver::kOK ) &&
 		       ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
