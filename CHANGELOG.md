@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `benchmarks/translate.sh` writes in the manifest of each shard also the
+  number of axioms and of conditional effects of each task translated
+  (`-` for one that is not), which the workflow `translate.yml` of the
+  umbrella runs on GitHub Actions as the job `translate` does on GitLab
+
 - `PlanningSASTask`, the task of a `PlanningBlock` in the compact form of a
   search: its states packed in words of bits, the operators applicable to
   a state found by the successor generator (a decision tree on the
