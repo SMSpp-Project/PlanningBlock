@@ -1148,14 +1148,16 @@ class TaskHeuristic {
   return( next.fetch_add( 1 , std::memory_order_relaxed ) );
   }
 
- /// a copy and its inner Solver: the copy has the BlockConfig of the
- /// PlanningBlock, and a call that throws leaves no half Worker; it is made
- /// with the PlanningBlock read_lock()-ed with the identity of the Solver,
- /// unless it owns it already, and std::runtime_error is thrown if it
- /// cannot. The copy has no weights [see Block::set_objective_weight()]:
- /// that of the PlanningBlock is not seen by a Solver attached to it, and
- /// those of its sub-Block, which the PlanningBlock never gives, are not in
- /// the task that the search solves, whose costs are those of the operators
+ /// a copy and its inner Solver: the copy has the structure of the
+ /// PlanningBlock as it is now and a clone of its BlockConfig [see
+ /// PlanningBlock::get_configured_copy()], and a call that throws leaves no
+ /// half Worker; it is made with the PlanningBlock read_lock()-ed with the
+ /// identity of the Solver, unless it owns it already, and
+ /// std::runtime_error is thrown if it cannot. The copy has no weights
+ /// [see Block::set_objective_weight()]: that of the PlanningBlock is not
+ /// seen by a Solver attached to it, and those of its sub-Block, which the
+ /// PlanningBlock never gives, are not in the task that the search solves,
+ /// whose costs are those of the operators
  [[nodiscard]] std::unique_ptr< Worker > make_worker( void ) const {
   auto w = std::make_unique< Worker >();
   {
@@ -1163,13 +1165,8 @@ class TaskHeuristic {
    if( ! lck )
     throw( std::runtime_error( "PlanningSearchSolver: unable to lock the "
 			       "PlanningBlock to copy it" ) );
-   w->pb.reset( static_cast< PlanningBlock * >( f_pb->get_R3_Block() ) );
-   if( auto bc = f_pb->get_BlockConfig() ) {
-    std::unique_ptr< BlockConfig > c( bc->clone() );
-    c->apply( w->pb.get() );
-    }
+   w->pb.reset( f_pb->get_configured_copy() );
    }
-  w->pb->set_structure();
   w->pb->generate_abstract_variables();
   w->pb->generate_abstract_constraints();
   w->pb->generate_objective();

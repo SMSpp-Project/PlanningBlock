@@ -52,7 +52,10 @@
  * disagree with the ones kept, and finds the optimal plans; one with that
  * CDASolver as its inner Solver copies the PlanningBlock read_lock()-ed
  * with its identity, solving one owned by the entity whose identity is
- * lent to it and throwing on one owned by another entity. On line.sas
+ * lent to it and throwing on one owned by another entity. The copy of
+ * each worker has the structure that the PlanningBlock has, also when it
+ * has been changed after its BlockConfig was applied, on 1 and on 2
+ * workers. On line.sas
  * and gripper.sas, the landmark rows follow the initial state and are
  * satisfied by the optimal plans, also with the options read from
  * BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
@@ -1237,9 +1240,53 @@ class TableTestSolver : public CDASolver
  SMSpp_insert_in_factory_h;
  };
 
+/*--------------------------------------------------------------------------*/
+/// the inner CDASolver of test_worker_copy: the bound 0, with no dual
+/// solution, and a count of the calls on a copy whose structure is not
+/// f_struct or whose counts are not continuous as f_cont says
+
+class StructureTestSolver : public CDASolver
+{
+ public:
+
+ static inline int f_struct = 0;            ///< the structure expected
+ static inline bool f_cont = false;         ///< continuous counts expected
+ static inline std::atomic< int > f_calls = 0;  ///< the calls of compute()
+ static inline std::atomic< int > f_wrong = 0;  ///< those on a wrong copy
+
+ int compute( bool changedvars = true ) override {
+  auto & p = *static_cast< PlanningBlock * >( get_Block() );
+  ++f_calls;
+  if( ( p.get_structure_type() != f_struct ) ||
+      ( p.get_x( 0 ).is_integer() == f_cont ) )
+   ++f_wrong;
+  return( kOK );
+  }
+
+ [[nodiscard]] OFValue get_lb( void ) override { return( 0 ); }
+
+ [[nodiscard]] OFValue get_ub( void ) override {
+  return( Inf< OFValue >() );
+  }
+
+ [[nodiscard]] bool has_dual_solution( void ) override { return( false ); }
+
+ void get_var_solution( Configuration * solc = nullptr ) override {}
+
+ void get_dual_solution( Configuration * solc = nullptr ) override {}
+
+ void add_Modification( sp_Mod & mod ) override {}
+
+ private:
+
+ SMSpp_insert_in_factory_h;
+ };
+
  }  // end( namespace )
 
 SMSpp_insert_in_factory_cpp_0( TableTestSolver );
+
+SMSpp_insert_in_factory_cpp_0( StructureTestSolver );
 
 namespace {
 
@@ -1402,6 +1449,68 @@ void test_copy_locked( const char * file , double opt )
   p.unlock( & owner );
  solved( "owned, solved again when free" );
  p.unregister_Solvers( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the copy of each worker of a PlanningSearchSolver has the structure of
+/// the PlanningBlock as it is, not the one of its BlockConfig: the structure
+/// of BCfg-S.txt, kStatic, is changed to kGroups after the BlockConfig is
+/// applied, and on 1 and on 2 workers the inner StructureTestSolver (of
+/// StructBSCfg.txt) finds kGroups in every copy, with the continuous counts
+/// of the BlockConfig, and the plans are optimal; with no BlockConfig the
+/// copies have kGroups and integer counts
+
+void test_worker_copy( const char * file , double opt )
+{
+ using SC = SimpleConfiguration< std::pair< int , double > >;
+ using STS = StructureTestSolver;
+
+ for( bool bcfg : { true , false } ) {
+  const std::string sn = std::string( file ) + ", the copies of the "
+                         "workers, " + ( bcfg ? "kStatic in the BlockConfig"
+					      : "no BlockConfig" ) +
+                         ", kGroups set after: ";
+  PlanningBlock p;
+  load( p , file );
+  if( bcfg ) {
+   auto c = Configuration::deserialize( "BCfg-S.txt" );
+   auto bc = dynamic_cast< BlockConfig * >( c );
+   if( ! bc ) {
+    delete c;
+    throw( std::invalid_argument( "BCfg-S.txt is not a BlockConfig" ) );
+    }
+   bc->apply( & p );
+   delete bc;
+   }
+  SC sc( { PlanningBlock::kGroups , 0 } );
+  p.set_structure( & sc );
+  check( p.get_structure_type() == PlanningBlock::kGroups ,
+	 sn + "the structure of the PlanningBlock" );
+
+  auto s = new PlanningSearchSolver;
+  s->set_par( PlanningSearchSolver::str_PSS_BSCfg ,
+	      std::string( "StructBSCfg.txt" ) );
+  p.register_Solver( s );
+  STS::f_struct = PlanningBlock::kGroups;
+  STS::f_cont = bcfg;
+  for( int threads : { 1 , 2 } ) {
+   const std::string what = sn + "on " + std::to_string( threads ) +
+                            ( threads > 1 ? " workers: " : " worker: " );
+   s->set_par( Solver::intMaxThread , threads );
+   STS::f_calls = 0;
+   STS::f_wrong = 0;
+   double cost = -1;
+   check( ( s->compute() == Solver::kOK ) &&
+	  ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+	  p.is_plan( s->get_plan() , & cost ) &&
+	  ( std::abs( cost - opt ) < 1e-9 ) , what + "the optimal plan" );
+   check( ( STS::f_calls > 0 ) && ( STS::f_wrong == 0 ) ,
+	  what + std::to_string( STS::f_wrong ) + " of " +
+	  std::to_string( STS::f_calls ) + " calls on a copy with another "
+	  "structure or other counts" );
+   }
+  p.unregister_Solvers( true );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2200,6 +2309,8 @@ int main( int argc , char ** argv )
   test_tables_search();
   test_copy_locked( "line.sas" , 3 );
   test_copy_locked( "gripper.sas" , 7 );
+  test_worker_copy( "line.sas" , 3 );
+  test_worker_copy( "gripper.sas" , 7 );
   test_h2();
   test_landmark_rows();
   test_transport_rows();
