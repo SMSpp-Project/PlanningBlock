@@ -66,13 +66,20 @@ namespace SMSpp_di_unipi_it
  * variables, which goes from a state to the next by the change of the
  * initial state, i.e., it reoptimizes. Each worker of the search has a copy
  * and an inner Solver of its own, and the PlanningBlock itself is never
- * changed. A state whose inner Solver finds no plan is a dead end, and
- * one where it returns kLowPrecision (e.g., a bundle method that does not
- * reach its accuracy) takes its lower bound, which is still a bound; the
- * heuristic is computed only for the states the search keeps, where the
- * search can tell them (a deferred heuristic). With no
- * str_PSS_BSCfg (the default) the heuristic is 0, and the search is a
- * uniform-cost one.
+ * changed; the copy is made with the PlanningBlock read_lock()-ed with the
+ * identity of the PlanningSearchSolver [see Solver::id()], unless it owns
+ * it already, and std::runtime_error is thrown if it cannot (say, if
+ * another entity of the same thread owns it). The copy has no weights [see
+ * Block::set_objective_weight()]: that of the PlanningBlock is not seen by
+ * a Solver attached to it, and those of its sub-Block, which the
+ * PlanningBlock never gives, are not in the task that the search solves,
+ * whose costs are those of the operators. A state whose inner Solver finds
+ * no plan is a dead end, and one where it returns kLowPrecision (e.g., a
+ * bundle method that does not reach its accuracy) takes its lower bound,
+ * which is still a bound; the heuristic is computed only for the states
+ * the search keeps, where the search can tell them (a deferred heuristic).
+ * With no str_PSS_BSCfg (the default) the heuristic is 0, and the search is
+ * a uniform-cost one.
  *
  * The initial state enters the relaxation only by the deficits of the nodes of
  * the states [see PlanningBlock::get_state_node()], so that a dual solution

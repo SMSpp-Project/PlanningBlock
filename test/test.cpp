@@ -45,7 +45,10 @@
  * give bounds h_P <= h_T; each PlanningSearchSolver of PSSBSCfg-Tables.txt,
  * with a CDASolver written here that gives such dual solutions, keeps
  * their tables, refuses those above their own bound and those that
- * disagree with the ones kept, and finds the optimal plans. On line.sas
+ * disagree with the ones kept, and finds the optimal plans; one with that
+ * CDASolver as its inner Solver copies the PlanningBlock read_lock()-ed
+ * with its identity, solving one owned by the entity whose identity is
+ * lent to it and throwing on one owned by another entity. On line.sas
  * and gripper.sas, the landmark rows follow the initial state and are
  * satisfied by the optimal plans, also with the options read from
  * BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
@@ -1315,6 +1318,83 @@ void test_tables_search( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the copies of the PlanningBlock that the workers of a
+/// PlanningSearchSolver with an inner Solver (here TableTestSolver, of
+/// HeurBSCfg-Dual.txt) make are made with the PlanningBlock read_lock()-ed
+/// with the identity of the Solver [see Solver::id()]: a PlanningBlock
+/// owned by the entity whose identity is lent to the Solver is solved, on 1
+/// and on 2 workers, and stays owned, while one owned by another entity of
+/// the same thread makes compute() throw std::runtime_error and is left to
+/// that entity, and is solved again once free
+
+void test_copy_locked( const char * file , double opt )
+{
+ using SC = SimpleConfiguration< std::pair< int , double > >;
+ static int owner = 0;
+ const std::string sn = std::string( file ) + ", PlanningSearchSolver on "
+                        "a locked PlanningBlock: ";
+ PlanningBlock p;
+ load( p , file );
+ SC sc( { PlanningBlock::kStatic , 10 } );
+ p.set_structure( & sc );
+ auto s = new PlanningSearchSolver;
+ s->set_par( PlanningSearchSolver::str_PSS_BSCfg ,
+	     std::string( "HeurBSCfg-Dual.txt" ) );
+ p.register_Solver( s );
+ TableTestSolver::f_mode = 0;
+
+ const auto solved = [ & ]( const std::string & what ) {
+  int st = Solver::kError;
+  try {
+   st = s->compute();
+   }
+  catch( std::exception & e ) {
+   check( false , sn + what + ": " + e.what() );
+   return;
+   }
+  double cost = -1;
+  check( ( st == Solver::kOK ) && ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+	 p.is_plan( s->get_plan() , & cost ) &&
+	 ( std::abs( cost - opt ) < 1e-9 ) , sn + what );
+  };
+
+ for( int threads : { 1 , 2 } ) {
+  const std::string what = "identity lent, " + std::to_string( threads ) +
+                           ( threads > 1 ? " workers" : " worker" );
+  s->set_par( Solver::intMaxThread , threads );
+  check( p.lock( & owner ) , sn + what + ", lock() failed" );
+  s->set_id( & owner );
+  solved( what );
+  const bool owned = p.is_owned_by( & owner );
+  check( owned , sn + what + ", the PlanningBlock is taken from its owner" );
+  if( owned )
+   p.unlock( & owner );
+  s->set_id();
+  }
+
+ s->set_par( Solver::intMaxThread , 1 );
+ check( p.lock( & owner ) , sn + "owned, lock() failed" );
+ std::string what;
+ try {
+  s->compute();
+  }
+ catch( std::runtime_error & e ) {
+  what = e.what();
+  }
+ catch( std::exception & e ) {
+  check( false , sn + "owned: " + e.what() );
+  }
+ check( what.find( "unable to lock" ) != std::string::npos ,
+	sn + "owned, no std::runtime_error (" + what + ")" );
+ const bool owned = p.is_owned_by( & owner );
+ check( owned , sn + "owned, the PlanningBlock is taken from its owner" );
+ if( owned )
+  p.unlock( & owner );
+ solved( "owned, solved again when free" );
+ p.unregister_Solvers( true );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the h^2 mutexes against the relevant states on random tasks, and the
 /// optimal cost of the pruned task
 
@@ -2001,6 +2081,8 @@ int main( int argc , char ** argv )
   test_lmcut();
   test_dual_tables();
   test_tables_search();
+  test_copy_locked( "line.sas" , 3 );
+  test_copy_locked( "gripper.sas" , 7 );
   test_h2();
   test_landmark_rows();
   test_transport_rows();

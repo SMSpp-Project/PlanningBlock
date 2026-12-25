@@ -709,12 +709,14 @@ class SCPHeuristic {
 class TaskHeuristic {
  public:
 
- TaskHeuristic( PlanningBlock * pb , const std::string & bscfg ,
-		double maxtime , int heur , int maxpot , bool lastpot ,
-		bool integer , int tstate , int tables , int lpmemo )
-  : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) , f_heur( heur ) ,
-    f_pots( maxpot ) , f_start( std::chrono::steady_clock::now() ) ,
-    f_integer( integer ) , f_lastpot( lastpot && ( heur == 1 ) ) ,
+ TaskHeuristic( PlanningBlock * pb , void * owner ,
+		const std::string & bscfg , double maxtime , int heur ,
+		int maxpot , bool lastpot , bool integer , int tstate ,
+		int tables , int lpmemo )
+  : f_pb( pb ) , f_owner( owner ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) ,
+    f_heur( heur ) , f_pots( maxpot ) ,
+    f_start( std::chrono::steady_clock::now() ) , f_integer( integer ) ,
+    f_lastpot( lastpot && ( heur == 1 ) ) ,
     f_tstate( std::max( tstate , 0 ) ) , f_tables( tables ) ,
     f_lpmemo( std::size_t( std::max( lpmemo , 0 ) ) ) {
   // the rows of a state go into the copy of its worker alone, so that the
@@ -1147,13 +1149,25 @@ class TaskHeuristic {
   }
 
  /// a copy and its inner Solver: the copy has the BlockConfig of the
- /// PlanningBlock, and a call that throws leaves no half Worker
+ /// PlanningBlock, and a call that throws leaves no half Worker; it is made
+ /// with the PlanningBlock read_lock()-ed with the identity of the Solver,
+ /// unless it owns it already, and std::runtime_error is thrown if it
+ /// cannot. The copy has no weights [see Block::set_objective_weight()]:
+ /// that of the PlanningBlock is not seen by a Solver attached to it, and
+ /// those of its sub-Block, which the PlanningBlock never gives, are not in
+ /// the task that the search solves, whose costs are those of the operators
  [[nodiscard]] std::unique_ptr< Worker > make_worker( void ) const {
   auto w = std::make_unique< Worker >();
-  w->pb.reset( static_cast< PlanningBlock * >( f_pb->get_R3_Block() ) );
-  if( auto bc = f_pb->get_BlockConfig() ) {
-   std::unique_ptr< BlockConfig > c( bc->clone() );
-   c->apply( w->pb.get() );
+  {
+   BlockLock lck( f_pb , f_owner , true );
+   if( ! lck )
+    throw( std::runtime_error( "PlanningSearchSolver: unable to lock the "
+			       "PlanningBlock to copy it" ) );
+   w->pb.reset( static_cast< PlanningBlock * >( f_pb->get_R3_Block() ) );
+   if( auto bc = f_pb->get_BlockConfig() ) {
+    std::unique_ptr< BlockConfig > c( bc->clone() );
+    c->apply( w->pb.get() );
+    }
    }
   w->pb->set_structure();
   w->pb->generate_abstract_variables();
@@ -1177,6 +1191,7 @@ class TaskHeuristic {
   }
 
  PlanningBlock * f_pb;
+ void * f_owner;  ///< the identity of the Solver [see Solver::id()]
  std::string f_bscfg;
  double f_maxtime;
  int f_heur;
@@ -1913,9 +1928,9 @@ int PlanningSearchSolver::compute( bool changedvars )
  const auto threads =
                   unsigned( ThinComputeInterface::max_thread( f_maxthread ) );
  const PlanningSASTask task( *f_pb );
- TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
-		     f_lastpot != 0 , task.integer_costs() , f_tstate ,
-		     f_dualtables , f_lpmemo );
+ TaskHeuristic heur( f_pb , id() , f_bscfg , f_maxtime , f_heur ,
+		     f_maxpot , f_lastpot != 0 , task.integer_costs() ,
+		     f_tstate , f_dualtables , f_lpmemo );
  if( f_troots > 0 )
   heur.transport_root( f_troots );
  if( f_heur == 2 )
