@@ -390,6 +390,12 @@ void PlanningBlock::deserialize( const netCDF::NcGroup & group )
   set_design_costs( std::move( dc ) );
   }
 
+ // the budgets, if they are there
+ if( ! group.getVar( "Budget" ).isNull() ) {
+  auto bd = get_vector< double >( group , "Budget" , no , _prfx );
+  set_operator_budgets( std::move( bd ) );
+  }
+
  // the groups of kGroups and the center of kStar, if they are there
  const auto ngr = dim_size( group , "NumGroups" );
  if( ngr ) {
@@ -500,16 +506,18 @@ void PlanningBlock::set_structure( Configuration * strc )
  // the options in the extra Configuration of the BlockConfig, if any:
  // the k of set_systematic_groups(), set_label_combination(), the landmark
  // rows, the pruning by h^2 and the rule of kChoose, the disambiguation,
- // the shrinking and the pair rows
+ // the shrinking, the pair rows, the visit rows and the cover
  Index sys = f_sys;
  bool lcomb = f_lcomb;
  const bool lmrows = f_lmrows;
- const std::array< bool , 3 > dbp = { f_h2dis , f_bisim , f_pairs };
+ const std::array< bool , 5 > dbp = { f_h2dis , f_bisim , f_pairs ,
+				      f_visits , f_cover };
  BlockSolverConfig * bsc = nullptr;
  read_options( sys , lcomb , & bsc );
  const bool new_lm = ( lmrows != f_lmrows );
  f_lmrows = lmrows;  // the new one with the structure built anew, below
- const std::array< bool , 3 > new_dbp = { f_h2dis , f_bisim , f_pairs };
+ const std::array< bool , 5 > new_dbp = { f_h2dis , f_bisim , f_pairs ,
+					  f_visits , f_cover };
 
  // the pruning comes before the structure, which is built on the task;
  // the disambiguation needs its mutexes
@@ -523,11 +531,14 @@ void PlanningBlock::set_structure( Configuration * strc )
   st = ( AR & HasVar ) ? f_structure
                        : choose_structure( sys , lcomb , bound , bsc );
 
- // the disambiguation, the shrinking and the pair rows as the landmark
- // rows: the new ones with the structure built anew, below
+ // the disambiguation, the shrinking, the pair and visit rows and the
+ // cover as the landmark rows: the new ones with the structure built anew,
+ // below
  f_h2dis = dbp[ 0 ];
  f_bisim = dbp[ 1 ];
  f_pairs = dbp[ 2 ];
+ f_visits = dbp[ 3 ];
+ f_cover = dbp[ 4 ];
 
  const bool same_opts = ( sys == f_sys ) && ( lcomb == f_lcomb ) &&
                         ( ! new_lm ) && ( new_dbp == dbp );
@@ -552,6 +563,8 @@ void PlanningBlock::set_structure( Configuration * strc )
  f_h2dis = new_dbp[ 0 ];
  f_bisim = new_dbp[ 1 ];
  f_pairs = new_dbp[ 2 ];
+ f_visits = new_dbp[ 3 ];
+ f_cover = new_dbp[ 4 ];
  if( f_structure != kNoStructure )
   build_structure();
 
@@ -613,6 +626,10 @@ void PlanningBlock::read_options( Index & sys , bool & lcomb ,
    groups( c );
   else if( key == "landmarks" )
    f_lmrows = ( integer( key , c ) != 0 );
+  else if( key == "visits" )
+   f_visits = ( integer( key , c ) != 0 );
+  else if( key == "cover" )
+   f_cover = ( integer( key , c ) != 0 );
   else if( key == "h2" )
    f_h2 = ( integer( key , c ) != 0 );
   else if( key == "h2_time" )
@@ -721,8 +738,10 @@ double PlanningBlock::relaxation_bound( int st , Index sys , bool lcomb ,
 	    std::vector< Index >( v_Init ) ,
 	    std::vector< Prevail >( v_Goal ) , std::move( ops ) );
   pb->v_Avail = v_Avail;
+  pb->v_Budget = v_Budget;
   pb->f_gpen = f_gpen;
   pb->f_sys = sys;
+  pb->f_cover = f_cover;
   pb->f_lcomb = lcomb;
   pb->v_groups_set = v_groups_set;
   pb->f_h2dis = f_h2dis;
@@ -868,6 +887,42 @@ void PlanningBlock::set_landmark_rows( bool lm )
 
 /*--------------------------------------------------------------------------*/
 
+void PlanningBlock::set_visit_rows( bool vr )
+{
+ static const std::string _prfx = "PlanningBlock::set_visit_rows: ";
+
+ if( vr == f_visits )
+  return;
+ if( ( f_structure != kNoStructure ) && ( AR & HasVar ) )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated already, hence the structure can no "
+			   "longer be changed" ) );
+ const bool built = is_built();
+ if( built )
+  clear_structure();
+ f_visits = vr;
+ if( built )
+  build_structure();
+
+ }  // end( PlanningBlock::set_visit_rows )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_group_cover( bool gc )
+{
+ static const std::string _prfx = "PlanningBlock::set_group_cover: ";
+
+ if( gc == f_cover )
+  return;
+ rebuild_if( kGroups , _prfx );
+ f_cover = gc;
+ if( ( f_structure == kGroups ) && ! is_built() )
+  build_structure();
+
+ }  // end( PlanningBlock::set_group_cover )
+
+/*--------------------------------------------------------------------------*/
+
 PlanningLMCut & PlanningBlock::get_lmcut( void )
 {
  if( ! f_lmcut )
@@ -908,7 +963,7 @@ int PlanningBlock::prune_task( double max_time , double max_mbytes )
   out[ o ] = true;
  std::vector< Operator > ops;
  std::vector< bool > avail;
- std::vector< double > dcost;
+ std::vector< double > dcost , budget;
  std::vector< Index > orig;
  for( Index o = 0 ; o < get_NOps() ; ++o ) {
   if( out[ o ] ) {
@@ -919,6 +974,8 @@ int PlanningBlock::prune_task( double max_time , double max_mbytes )
   avail.push_back( v_Avail[ o ] );
   if( ! v_DCost.empty() )
    dcost.push_back( v_DCost[ o ] );
+  if( ! v_Budget.empty() )
+   budget.push_back( v_Budget[ o ] );
   orig.push_back( get_original_op( o ) );
   }
  std::sort( v_pruned.begin() , v_pruned.end() );
@@ -929,6 +986,7 @@ int PlanningBlock::prune_task( double max_time , double max_mbytes )
  v_Ops = std::move( ops );
  v_Avail = std::move( avail );
  v_DCost = std::move( dcost );
+ v_Budget = std::move( budget );
  v_orig = std::move( orig );
  delete f_lmcut;
  f_lmcut = nullptr;
@@ -1074,6 +1132,32 @@ void PlanningBlock::set_design_costs( std::vector< double > && costs )
   build_structure();
 
  }  // end( PlanningBlock::set_design_costs )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_operator_budgets( std::vector< double > && budgets )
+{
+ static const std::string _prfx = "PlanningBlock::set_operator_budgets: ";
+
+ if( ( ! budgets.empty() ) && ( budgets.size() != get_NOps() ) )
+  throw( std::invalid_argument( _prfx + "one budget per operator" ) );
+ for( auto b : budgets )
+  if( ( ! ( b >= 0 ) ) ||
+      ( ( b < Inf< double >() ) && ( b != std::floor( b ) ) ) )
+   throw( std::invalid_argument( _prfx + "wrong budget" ) );
+
+ if( ( f_structure != kNoStructure ) && ( AR & HasVar ) )
+  throw( std::logic_error( _prfx + "the abstract representation has been "
+			   "generated already, hence the structure can no "
+			   "longer be changed" ) );
+ const bool built = is_built();
+ if( built )
+  clear_structure();
+ v_Budget = std::move( budgets );
+ if( built )
+  build_structure();
+
+ }  // end( PlanningBlock::set_operator_budgets )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1320,6 +1404,9 @@ void PlanningBlock::generate_abstract_variables( Configuration * stvv )
  if( c && ( c->value() == 1 ) && v_Z )
   for( auto & z : *v_Z )
    z.set_type( ColVariable::kPosUnitary , eNoMod );
+ if( c && ( c->value() == 1 ) && v_yvis )
+  for( auto & y : *v_yvis )
+   y.set_type( ColVariable::kPosUnitary , eNoMod );
 
  Block::generate_abstract_variables();  // these of the sub-Block
 
@@ -1482,6 +1569,7 @@ void PlanningBlock::generate_abstract_constraints( Configuration * stcc )
   }
 
  generate_landmark_rows();
+ generate_visit_rows();
 
  // the rows into their containers: those of this Block are its own, those
  // of a leaf are kept here and given to the leaf
@@ -1585,6 +1673,14 @@ bool PlanningBlock::is_plan( const std::vector< Index > & plan ,
  if( ! is_goal( s ) )
   return( false );
 
+ // the budgets
+ if( ! v_Budget.empty() ) {
+  std::vector< double > used( get_NOps() , 0 );
+  for( auto o : plan )
+   if( ++used[ o ] > v_Budget[ o ] )
+    return( false );
+  }
+
  if( cost )
   *cost = c;
  return( true );
@@ -1684,6 +1780,29 @@ void PlanningBlock::set_plan_solution( const std::vector< Index > & plan )
   for( Index o = 0 ; o < no ; ++o )
    ( *v_Z )[ o ].set_value( std::count( plan.begin() , plan.end() , o ) ? 1
 			                                                 : 0 );
+
+ // the Variable of the visit rows: y_{v,d} is 1 if a state of the plan has
+ // v = d, \bar{y}_{v,d} if an operator of the plan sets v to d from
+ // another value or from any
+ if( v_yvis ) {
+  std::set< std::pair< Index , Index > > seen , entered;
+  auto st = v_Init;
+  for( Index v = 0 ; v < get_NVars() ; ++v )
+   seen.emplace( v , st[ v ] );
+  for( auto o : plan ) {
+   for( const auto & e : v_Ops[ o ].f_effect )
+    if( e.f_pre != int( e.f_post ) )
+     entered.emplace( e.f_var , e.f_post );
+   apply_op( o , st );
+   for( const auto & e : v_Ops[ o ].f_effect )
+    seen.emplace( e.f_var , e.f_post );
+   }
+  for( Index k = 0 ; k < v_vvar.size() ; ++k ) {
+   const auto & y = v_vvar[ k ];
+   const auto & in = y.f_re ? entered : seen;
+   ( *v_yvis )[ k ].set_value( in.count( { y.f_var , y.f_value } ) ? 1 : 0 );
+   }
+  }
  }  // end( PlanningBlock::set_plan_solution )
 
 /*--------------------------------------------------------------------------*/
@@ -1832,6 +1951,29 @@ void PlanningBlock::chg_design_costs( MF_dbl_sp NDCost , Subset && nms ,
 				      ModParam issueAMod )
 {
  set_dcosts( NDCost , std::move( nms ) , nullptr , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_operator_budgets( MF_dbl_sp NBudget , Range rng ,
+					  ModParam issueMod ,
+					  ModParam issueAMod )
+{
+ rng.second = std::min( rng.second , get_NOps() );
+ if( rng.second <= rng.first )
+  return;
+ Subset nms( rng.second - rng.first );
+ std::iota( nms.begin() , nms.end() , rng.first );
+ set_budgets( NBudget , std::move( nms ) , & rng , issueMod , issueAMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::chg_operator_budgets( MF_dbl_sp NBudget , Subset && nms ,
+					  bool , ModParam issueMod ,
+					  ModParam issueAMod )
+{
+ set_budgets( NBudget , std::move( nms ) , nullptr , issueMod , issueAMod );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2045,6 +2187,24 @@ void PlanningBlock::get_design_costs( MF_dbl_msp DCost , c_Subset & nms ,
 
 /*--------------------------------------------------------------------------*/
 
+void PlanningBlock::get_operator_budgets( MF_dbl_msp Budget , Range rng )
+ const
+{
+ read_back( Budget , rng , get_NOps() ,
+	    [ this ]( Index o ) { return( get_operator_budget( o ) ); } ,
+	    "PlanningBlock::get_operator_budgets" );
+ }
+
+void PlanningBlock::get_operator_budgets( MF_dbl_msp Budget ,
+					  c_Subset & nms , bool ) const
+{
+ read_back( Budget , nms , get_NOps() ,
+	    [ this ]( Index o ) { return( get_operator_budget( o ) ); } ,
+	    "PlanningBlock::get_operator_budgets" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void PlanningBlock::get_available( MF_int_msp Avail , Range rng ) const
 {
  read_back( Avail , rng , get_NOps() ,
@@ -2104,6 +2264,7 @@ void PlanningBlock::copy_into( PlanningBlock * pb ) const
 	   std::vector< Prevail >( v_Goal ) , std::move( ops ) );
  pb->v_Avail = v_Avail;
  pb->v_DCost = v_DCost;
+ pb->v_Budget = v_Budget;
  pb->f_future = f_future;
  pb->f_scopy = f_scopy;
  pb->f_source = f_source;
@@ -2116,6 +2277,8 @@ void PlanningBlock::copy_into( PlanningBlock * pb ) const
  pb->f_horizon = f_horizon;
  pb->f_bound = f_bound;
  pb->f_lmrows = f_lmrows;
+ pb->f_visits = f_visits;
+ pb->f_cover = f_cover;
  pb->f_h2 = f_h2;
  pb->f_h2time = f_h2time;
  pb->f_h2mem = f_h2mem;
@@ -2205,6 +2368,9 @@ void PlanningBlock::map_back_solution( Block * R3B , Configuration * r3bc ,
     v_x[ i ]->set_value( pb->v_x[ i ]->get_value() );
   for( Index i = 0 ; i < v_rx.size() ; ++i )
    v_rx[ i ].set_value( pb->v_rx[ i ].get_value() );
+  if( v_yvis && pb->v_yvis && ( v_yvis->size() == pb->v_yvis->size() ) )
+   for( Index k = 0 ; k < v_yvis->size() ; ++k )
+    ( *v_yvis )[ k ].set_value( ( *pb->v_yvis )[ k ].get_value() );
   }
 
  if( w & 2 ) {
@@ -2338,6 +2504,12 @@ bool PlanningBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
    pb->chg_design_costs( val , std::move( nms ) , true , aPM , aAM );
    break;
    }
+  case( PlanningBlockMod::eChgBudget ): {
+   std::vector< double > val( nms.size() );
+   get_operator_budgets( val , nms );
+   pb->chg_operator_budgets( val , std::move( nms ) , true , aPM , aAM );
+   break;
+   }
   case( PlanningBlockMod::eOpenOps ):
   case( PlanningBlockMod::eCloseOps ): {
    // the availability now, whichever the Modification says
@@ -2406,6 +2578,18 @@ void PlanningBlock::static_initialization( void )
  register_method< PB , MF_dbl_msp , c_Subset & , bool >(
 				    "PlanningBlock::get_design_costs" ,
 				    & PB::get_design_costs );
+ register_method< PB , MF_dbl_sp , Range >(
+				    "PlanningBlock::chg_operator_budgets" ,
+				    & PB::chg_operator_budgets );
+ register_method< PB , MF_dbl_sp , Subset && , bool >(
+				    "PlanningBlock::chg_operator_budgets" ,
+				    & PB::chg_operator_budgets );
+ register_method< PB , MF_dbl_msp , Range >(
+				    "PlanningBlock::get_operator_budgets" ,
+				    & PB::get_operator_budgets );
+ register_method< PB , MF_dbl_msp , c_Subset & , bool >(
+				    "PlanningBlock::get_operator_budgets" ,
+				    & PB::get_operator_budgets );
  register_method< PB , MF_int_sp , Range >( "PlanningBlock::chg_available" ,
 					    & PB::chg_available );
  register_method< PB , MF_int_sp , Subset && , bool >(
@@ -2451,7 +2635,8 @@ Change * PlanningBlockChange::apply( Block * block , bool doUndo ,
  const bool data = ( f_type == PBM::eChgInit ) ||
                    ( f_type == PBM::eChgGoal ) ||
                    ( f_type == PBM::eChgCost ) ||
-                   ( f_type == PBM::eChgDesign );
+                   ( f_type == PBM::eChgDesign ) ||
+                   ( f_type == PBM::eChgBudget );
  if( ( ! data ) && ( f_type != PBM::eOpenOps ) &&
      ( f_type != PBM::eCloseOps ) )
   throw( std::invalid_argument( _prfx + "wrong type " +
@@ -2487,6 +2672,9 @@ Change * PlanningBlockChange::apply( Block * block , bool doUndo ,
    break;
   case( PBM::eChgDesign ):
    pb->get_design_costs( old , f_nms );
+   break;
+  case( PBM::eChgBudget ):
+   pb->get_operator_budgets( old , f_nms );
    break;
   default: {
    std::vector< int > a( f_nms.size() );
@@ -2525,6 +2713,10 @@ Change * PlanningBlockChange::apply( Block * block , bool doUndo ,
    case( PBM::eChgDesign ):
     pb->chg_design_costs( f_values , Block::Subset( f_nms ) , false ,
 			  issueMod , issueAMod );
+    break;
+   case( PBM::eChgBudget ):
+    pb->chg_operator_budgets( f_values , Block::Subset( f_nms ) , false ,
+			      issueMod , issueAMod );
     break;
    case( PBM::eOpenOps ):
     pb->open_ops( Block::Subset( f_nms ) , false , issueMod , issueAMod );
@@ -2635,6 +2827,9 @@ void PlanningBlock::serialize( netCDF::NcGroup & group ) const
  put_vector( group , "Cost" , netCDF::NcDouble() , dop , cost );
  put_vector( group , "Available" , netCDF::NcInt() , dop , avail );
  put_vector( group , "DesignCost" , netCDF::NcDouble() , dop , v_DCost );
+ if( std::any_of( v_Budget.begin() , v_Budget.end() ,
+		  []( double b ) { return( b < Inf< double >() ); } ) )
+  put_vector( group , "Budget" , netCDF::NcDouble() , dop , v_Budget );
  put_vector( group , "PrevailStart" , netCDF::NcInt() , dop , pst );
  put_vector( group , "EffectStart" , netCDF::NcInt() , dop , est );
  put_vector( group , "PrevailVar" , netCDF::NcInt() , dp , pvar );
@@ -2735,6 +2930,19 @@ void PlanningBlock::write_sas( std::ostream & output , double scale ) const
   cost[ o ] = std::lround( c );
   }
 
+ // the format has no budgets: those of 0 leave the operator out, and a
+ // positive one cannot be written
+ const auto out = [ this ]( Index o ) {
+  return( ( ! v_Avail[ o ] ) || ( get_operator_budget( o ) == 0 ) );
+  };
+ for( Index o = 0 ; o < get_NOps() ; ++o )
+  if( ( ! out( o ) ) && ( get_operator_budget( o ) < Inf< double >() ) )
+   throw( std::invalid_argument( _prfx + "operator " + std::to_string( o ) +
+				 " has a positive finite budget" ) );
+ Index nout = 0;
+ for( Index o = 0 ; o < get_NOps() ; ++o )
+  nout += out( o ) ? 1 : 0;
+
  output << "begin_version\n3\nend_version\nbegin_metric\n1\nend_metric\n"
 	<< get_NVars() << "\n";
  for( Index v = 0 ; v < get_NVars() ; ++v ) {
@@ -2749,10 +2957,9 @@ void PlanningBlock::write_sas( std::ostream & output , double scale ) const
  output << "end_state\nbegin_goal\n" << v_Goal.size() << "\n";
  for( const auto & [ v , d ] : v_Goal )
   output << v << " " << d << "\n";
- output << "end_goal\n"
-	<< std::count( v_Avail.begin() , v_Avail.end() , true ) << "\n";
+ output << "end_goal\n" << get_NOps() - nout << "\n";
  for( Index o = 0 ; o < get_NOps() ; ++o ) {
-  if( ! v_Avail[ o ] )
+  if( out( o ) )
    continue;
   const auto & op = v_Ops[ o ];
   output << "begin_operator\no" << o << "\n" << op.f_prevail.size() << "\n";
@@ -2816,6 +3023,11 @@ void PlanningBlock::clear_structure( void )
  v_UB = nullptr;
  v_DRow = nullptr;
  v_step = nullptr;
+ v_yvis = nullptr;
+ v_vvar.clear();
+ v_vdesc.clear();
+ v_vbigm.clear();
+ v_vrow = nullptr;
 
  v_link.clear();
  v_prevail.clear();
@@ -2871,6 +3083,7 @@ void PlanningBlock::guts_of_destructor( void )
  f_bound = 0;
  v_groups_set.clear();
  v_DCost.clear();
+ v_Budget.clear();
  f_future = false;
  f_scopy = false;
  f_source = false;
@@ -2879,6 +3092,8 @@ void PlanningBlock::guts_of_destructor( void )
  f_lcomb = false;
  v_center_set.clear();
  f_lmrows = false;
+ f_visits = false;
+ f_cover = false;
  f_h2 = false;
  f_pruned = false;
  v_orig.clear();
@@ -2965,8 +3180,9 @@ double PlanningBlock::count_bound( Index o ) const
                               : f_gpen * double( v_fvars.empty() ? get_NVars()
 						        : v_fvars.size() );
  const double c = v_Ops[ o ].f_cost;
- return( ( C > 0 ) && ( c > 0 ) ? std::floor( C / c + 1e-9 )
-	                         : Inf< double >() );
+ const double U = ( C > 0 ) && ( c > 0 ) ? std::floor( C / c + 1e-9 )
+                                         : Inf< double >();
+ return( std::min( U , get_operator_budget( o ) ) );
 
  }  // end( PlanningBlock::count_bound )
 
@@ -3164,6 +3380,7 @@ void PlanningBlock::set_init( MF_int_sp NInit , Subset && nms ,
  update_landmark_rows( iAM );
  update_transport_rows( iAM );
  update_pair_rows( iAM );
+ update_visit_rows( iAM );
  close_if_needed( iAM , 2 );
 
  issue_mod( PlanningBlockMod::eChgInit , std::move( chg ) , rng , iPM );
@@ -3319,29 +3536,9 @@ void PlanningBlock::set_costs( MF_dbl_sp NCost , Subset && nms ,
 			     false , un_ModBlock( issueAMod ) );
     }
 
-   // with a bound on the optimal cost, U_o depends on c( o ): the bound
-   // on Y_o, the coefficient of z_o in its design row and the capacities
-   // of the arcs of o change with it
-   if( v_UB && ( ( f_bound > 0 ) || ( f_gpen > 0 ) ) )
-    for( auto o : chg ) {
-     const double U = count_bound( o );
-     ( *v_UB )[ o ].set_rhs( U , un_ModBlock( issueAMod ) );
-     if( v_DRow ) {
-      auto lf = static_cast< LinearFunction * >(
-			      ( *v_DRow )[ o ].get_function() );
-      lf->modify_coefficient( 1 , -design_bound( o ) ,
-			      un_ModBlock( issueAMod ) );
-      }
-     for( Index k = 0 ; k < v_arcs[ o ].size() ; ++k ) {
-      const auto & [ i , arcs ] = v_arcs[ o ][ k ];
-      double Ul = 0;  // the capacity of the arcs of the label of o
-      for( auto o2 : v_lab[ i ][ v_labof[ o ][ k ] ] )
-       Ul += ( o2 == o ) ? U : count_bound( o2 );
-      const std::vector< double > cap( arcs.size() , Ul );
-      v_flow[ i ]->chg_ucaps( cap , Subset( arcs ) , true , issueMod ,
-			      issueAMod );
-      }
-     }
+   // with a bound on the optimal cost, U_o depends on c( o )
+   if( ( f_bound > 0 ) || ( f_gpen > 0 ) )
+    update_bounds( chg , issueMod , issueAMod );
    }
   }
 
@@ -3351,6 +3548,95 @@ void PlanningBlock::set_costs( MF_dbl_sp NCost , Subset && nms ,
  issue_mod( PlanningBlockMod::eChgCost , std::move( chg ) , rng , issueMod );
 
  }  // end( PlanningBlock::set_costs )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::set_budgets( MF_dbl_sp NBudget , Subset && nms ,
+				 const Range * rng ,
+				 ModParam issueMod , ModParam issueAMod )
+{
+ if( f_inner )  // the PlanningBlock of the stage changes as well
+  f_inner->set_budgets( NBudget , Subset( nms ) , rng , issueMod ,
+			issueAMod );
+ static const std::string _prfx = "PlanningBlock::chg_operator_budgets: ";
+
+ if( NBudget.size() < nms.size() )
+  throw( std::invalid_argument( _prfx + "the span is shorter than the "
+				"operators" ) );
+ check_ops( nms , _prfx );
+
+ // the operators whose budget changes, with the new one
+ Subset chg;
+ std::vector< double > bdg;
+ for( Index i = 0 ; i < nms.size() ; ++i ) {
+  const double b = NBudget[ i ];
+  if( ( ! ( b >= 0 ) ) ||
+      ( ( b < Inf< double >() ) && ( b != std::floor( b ) ) ) )
+   throw( std::invalid_argument( _prfx + "wrong budget of operator " +
+				 std::to_string( nms[ i ] ) ) );
+  if( get_operator_budget( nms[ i ] ) != b ) {
+   chg.push_back( nms[ i ] );
+   bdg.push_back( b );
+   }
+  }
+ if( chg.empty() )  // nothing changes, avoid issuing the Modification
+  return;
+ if( is_timed() && std::any_of( bdg.begin() , bdg.end() , []( double b ) {
+				 return( b < Inf< double >() ); } ) )
+  throw( std::logic_error( _prfx + "a structure over a horizon has no "
+			   "budgets" ) );
+
+ if( not_dry_run( issueMod ) ) {
+  if( v_Budget.empty() )
+   v_Budget.assign( get_NOps() , Inf< double >() );
+  for( Index i = 0 ; i < chg.size() ; ++i )
+   v_Budget[ chg[ i ] ] = bdg[ i ];
+  update_bounds( chg , issueMod , issueAMod );
+  }
+
+ issue_mod( PlanningBlockMod::eChgBudget , std::move( chg ) , rng ,
+	    issueMod );
+
+ }  // end( PlanningBlock::set_budgets )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::update_bounds( c_Subset & ops , ModParam issueMod ,
+				   ModParam issueAMod )
+{
+ if( ! v_UB )  // no structure, or one over a horizon
+  return;
+
+ // U_o is the bound on Y_o, the big-M of its design and visit rows and,
+ // summed over the label, the capacity of the arcs of o
+ for( auto o : ops ) {
+  const double U = count_bound( o );
+  ( *v_UB )[ o ].set_rhs( U , un_ModBlock( issueAMod ) );
+  if( v_DRow ) {
+   auto lf = static_cast< LinearFunction * >(
+			      ( *v_DRow )[ o ].get_function() );
+   lf->modify_coefficient( 1 , -design_bound( o ) ,
+			   un_ModBlock( issueAMod ) );
+   }
+  if( v_vrow )
+   for( auto k : v_vbigm[ o ] ) {
+    auto & row = ( *v_vrow )[ k ];
+    auto lf = static_cast< LinearFunction * >( row.get_function() );
+    lf->modify_coefficient( 1 , U < Inf< double >() ? -U : 0 ,
+			    un_ModBlock( issueAMod ) );
+    row.set_rhs( visit_rhs( v_vdesc[ k ] ) , un_ModBlock( issueAMod ) );
+    }
+  for( Index k = 0 ; k < v_arcs[ o ].size() ; ++k ) {
+   const auto & [ i , arcs ] = v_arcs[ o ][ k ];
+   double Ul = 0;  // the capacity of the arcs of the label of o
+   for( auto o2 : v_lab[ i ][ v_labof[ o ][ k ] ] )
+    Ul += count_bound( o2 );
+   const std::vector< double > cap( arcs.size() , Ul );
+   v_flow[ i ]->chg_ucaps( cap , Subset( arcs ) , true , issueMod ,
+			   issueAMod );
+   }
+  }
+ }  // end( PlanningBlock::update_bounds )
 
 /*--------------------------------------------------------------------------*/
 
@@ -3455,8 +3741,19 @@ PlanningBlock::default_groups( void ) const
 {
  // the systematic groups, if asked for and if there are any
  if( f_sys > 0 )
-  if( auto sg = systematic_groups( f_sys ) ; ! sg.empty() )
+  if( auto sg = systematic_groups( f_sys ) ; ! sg.empty() ) {
+   // with the cover, a group of one variable for each variable in none
+   if( f_cover ) {
+    std::vector< bool > in( get_NVars() , false );
+    for( const auto & g : sg )
+     for( auto v : g )
+      in[ v ] = true;
+    for( Index v = 0 ; v < get_NVars() ; ++v )
+     if( ! in[ v ] )
+      sg.push_back( { v } );
+    }
    return( sg );
+   }
 
  // the pairs of interacting variables, and the others alone
  std::vector< std::vector< Index > > groups;
@@ -3516,6 +3813,13 @@ void PlanningBlock::build_structure( void )
  const bool timed = is_timed();
  const Index T = timed ? f_horizon : 1;
 
+ // the budgets are of the structures with no time index
+ if( timed && std::any_of( v_Budget.begin() , v_Budget.end() ,
+			   []( double b ) { return( b < Inf< double >() ); }
+			   ) )
+  throw( std::invalid_argument( _prfx + "a structure over a horizon has no "
+				"budgets" ) );
+
  // what kStar does not have, checked before anything is built
  if( f_structure == kStar ) {
   if( ! v_DCost.empty() )
@@ -3538,6 +3842,7 @@ void PlanningBlock::build_structure( void )
 		 std::vector< Prevail >( v_Goal ) , std::move( ops ) );
   f_inner->v_Avail = v_Avail;
   f_inner->v_DCost = v_DCost;
+  f_inner->v_Budget = v_Budget;
   f_inner->f_future = true;
   f_inner->f_source = true;
   f_inner->f_gpen = f_gpen;
@@ -3637,6 +3942,10 @@ void PlanningBlock::build_structure( void )
    // the list of the pair rows, filled by generate_dynamic_constraints()
    if( f_pairs && ( f_structure != kStar ) )
     f_YB->add_dynamic_constraint( v_prow , "Pair" );
+
+   // the Variable of the visit rows, the rows with the abstract constraints
+   if( f_visits )
+    build_visit_rows();
    }
   else {
    // sum_o x_{o,t} <= 1 for each step t
@@ -3834,6 +4143,247 @@ void PlanningBlock::update_landmark_rows( ModParam issueAMod )
   f_YB->add_dynamic_constraints( v_lmrow , rows , iAM );
 
  }  // end( PlanningBlock::update_landmark_rows )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::build_visit_rows( void )
+{
+ const Index nv = get_NVars();
+ const Index no = get_NOps();
+ using Fact = std::pair< Index , Index >;
+
+ // the entries E( v , d ): the operators with an effect ( v , p , d ),
+ // p != d, p = -1 included; the variables with an effect of p = -1
+ std::vector< std::vector< std::vector< Index > > > entry( nv );
+ for( Index v = 0 ; v < nv ; ++v )
+  entry[ v ].resize( v_Domain[ v ] );
+ std::vector< bool > undef( nv , false );
+ for( Index o = 0 ; o < no ; ++o )
+  for( const auto & e : v_Ops[ o ].f_effect )
+   if( e.f_pre != int( e.f_post ) ) {
+    entry[ e.f_var ][ e.f_post ].push_back( o );
+    if( e.f_pre < 0 )
+     undef[ e.f_var ] = true;
+    }
+
+ // the no-revisit variables: no effect of p = -1, and an acyclic domain
+ // transition graph or a leaf (no prevail condition on it, and every
+ // operator that changes it changes nothing else)
+ std::vector< bool > prevail( nv , false ) , mixed( nv , false );
+ std::vector< std::vector< std::vector< Index > > > dtg( nv );
+ for( Index v = 0 ; v < nv ; ++v )
+  dtg[ v ].resize( v_Domain[ v ] );
+ for( const auto & op : v_Ops ) {
+  for( const auto & [ w , d ] : op.f_prevail )
+   prevail[ w ] = true;
+  if( op.f_effect.size() > 1 )
+   for( const auto & e : op.f_effect )
+    mixed[ e.f_var ] = true;
+  for( const auto & e : op.f_effect )
+   if( ( e.f_pre >= 0 ) && ( e.f_pre != int( e.f_post ) ) )
+    dtg[ e.f_var ][ e.f_pre ].push_back( e.f_post );
+  }
+ const auto acyclic = [ & ]( Index v ) {
+  // a depth-first search, 1 on the stack and 2 done
+  std::vector< char > color( v_Domain[ v ] , 0 );
+  std::vector< std::pair< Index , Index > > stack;
+  for( Index r = 0 ; r < v_Domain[ v ] ; ++r ) {
+   if( color[ r ] )
+    continue;
+   color[ r ] = 1;
+   stack.emplace_back( r , 0 );
+   while( ! stack.empty() ) {
+    auto & [ n , k ] = stack.back();
+    if( k < dtg[ v ][ n ].size() ) {
+     const Index m = dtg[ v ][ n ][ k++ ];
+     if( color[ m ] == 1 )
+      return( false );
+     if( color[ m ] == 0 ) {
+      color[ m ] = 1;
+      stack.emplace_back( m , 0 );
+      }
+     }
+    else {
+     color[ n ] = 2;
+     stack.pop_back();
+     }
+    }
+   }
+  return( true );
+  };
+ std::vector< bool > nr( nv , false );
+ for( Index v = 0 ; v < nv ; ++v )
+  nr[ v ] = ( ! undef[ v ] ) &&
+            ( ( ( ! prevail[ v ] ) && ( ! mixed[ v ] ) ) || acyclic( v ) );
+
+ // the users of each fact: the operators that require it and keep it, by
+ // a prevail condition or an effect that sets the value it requires
+ std::map< Fact , std::vector< Index > > users;
+ for( Index o = 0 ; o < no ; ++o ) {
+  for( const auto & [ w , d ] : v_Ops[ o ].f_prevail )
+   users[ { w , d } ].push_back( o );
+  for( const auto & e : v_Ops[ o ].f_effect )
+   if( e.f_pre == int( e.f_post ) )
+    users[ { e.f_var , e.f_post } ].push_back( o );
+  }
+
+ // the value of v that operator o requires, -1 if none
+ const auto needs = [ & ]( Index o , Index v ) -> int {
+  for( const auto & [ w , d ] : v_Ops[ o ].f_prevail )
+   if( w == v )
+    return( int( d ) );
+  for( const auto & e : v_Ops[ o ].f_effect )
+   if( e.f_var == v )
+    return( e.f_pre );
+  return( -1 );
+  };
+
+ v_vvar.clear();
+ v_vdesc.clear();
+ v_vbigm.assign( no , {} );
+
+ // the no-revisit rows
+ for( Index v = 0 ; v < nv ; ++v )
+  if( nr[ v ] )
+   for( Index d = 0 ; d < v_Domain[ v ] ; ++d )
+    if( ! entry[ v ][ d ].empty() )
+     v_vdesc.push_back( { VisitRow::kNoRevisit , v , d , 0 ,
+			  entry[ v ][ d ] } );
+
+ for( const auto & [ fact , ops ] : users ) {
+  const auto [ v , d ] = fact;
+  const Index y = v_vvar.size();
+  v_vvar.push_back( { v , d , false } );
+  v_vdesc.push_back( { VisitRow::kVisit , v , d , y , entry[ v ][ d ] } );
+
+  // the users that change a no-revisit variable u from b, by ( u , b )
+  std::map< Fact , std::vector< Index > > groups;
+  for( auto o : ops )
+   for( const auto & e : v_Ops[ o ].f_effect )
+    if( nr[ e.f_var ] && ( e.f_pre >= 0 ) && ( e.f_pre != int( e.f_post ) ) )
+     groups[ { e.f_var , Index( e.f_pre ) } ].push_back( o );
+
+  std::vector< bool > covered( no , false );
+  Index yre = Inf< Index >();
+  for( const auto & [ ub , g ] : groups ) {
+   const auto [ u , b ] = ub;
+   v_vdesc.push_back( { VisitRow::kGroup , u , b , y , g } );
+   for( auto o : g )
+    covered[ o ] = true;
+
+   // the re-entry rows: the users of g that set u to c, if every producer
+   // of u = b requires v at a value other than d or changes u from c
+   std::map< Index , std::vector< Index > > byc;
+   for( auto o : g )
+    for( const auto & e : v_Ops[ o ].f_effect )
+     if( e.f_var == u )
+      byc[ e.f_post ].push_back( o );
+   for( const auto & [ c , gc ] : byc ) {
+    bool all = true;
+    for( auto p : entry[ u ][ b ] ) {
+     const int vp = needs( p , v );
+     if( ( ( vp < 0 ) || ( vp == int( d ) ) ) &&
+	 ( needs( p , u ) != int( c ) ) )
+      all = false;
+     }
+    if( ! all )
+     continue;
+    if( yre == Inf< Index >() ) {
+     yre = v_vvar.size();
+     v_vvar.push_back( { v , d , true } );
+     v_vdesc.push_back( { VisitRow::kEntry , v , d , yre , entry[ v ][ d ] } );
+     }
+    v_vdesc.push_back( { VisitRow::kReEntry , u , b , yre , gc } );
+    }
+   }
+
+  // the big-M rows of the users not in a group
+  for( auto o : ops )
+   if( ! covered[ o ] ) {
+    v_vbigm[ o ].push_back( v_vdesc.size() );
+    v_vdesc.push_back( { VisitRow::kBigM , v , d , y , { o } } );
+    }
+  }
+
+ if( v_vvar.empty() )
+  return;
+ v_yvis = & v_xstore.emplace_back( v_vvar.size() );
+ for( auto & y : *v_yvis )
+  y.set_type( ColVariable::kBinary , eNoMod );
+ f_YB->add_static_variable( *v_yvis , "y" );
+
+ }  // end( PlanningBlock::build_visit_rows )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::generate_visit_rows( void )
+{
+ if( ( ! v_yvis ) || v_vdesc.empty() )
+  return;
+
+ v_vrow = & v_rstore.emplace_back( v_vdesc.size() );
+ for( Index k = 0 ; k < v_vdesc.size() ; ++k ) {
+  const auto & r = v_vdesc[ k ];
+  ColVariable * y = & ( *v_yvis )[ r.f_y ];
+  LinearFunction::v_coeff_pair coeffs;
+  coeffs.reserve( r.f_ops.size() + 1 );
+  const bool yfirst = ( r.f_kind == VisitRow::kVisit ) ||
+                      ( r.f_kind == VisitRow::kEntry );
+  if( yfirst )
+   coeffs.emplace_back( y , 1.0 );
+  for( auto o : r.f_ops )
+   coeffs.emplace_back( v_x[ o ] , yfirst ? -1.0 : 1.0 );
+  if( ( r.f_kind == VisitRow::kGroup ) || ( r.f_kind == VisitRow::kReEntry ) )
+   coeffs.emplace_back( y , -1.0 );
+  if( r.f_kind == VisitRow::kBigM ) {
+   const double U = count_bound( r.f_ops.front() );
+   coeffs.emplace_back( y , U < Inf< double >() ? -U : 0 );
+   }
+  auto & row = ( *v_vrow )[ k ];
+  row.set_lhs( -Inf< double >() , eNoMod );
+  row.set_rhs( visit_rhs( r ) , eNoMod );
+  row.set_function( new LinearFunction( std::move( coeffs ) ) , eNoMod );
+  }
+ f_YB->add_static_constraint( *v_vrow , "Visit" );
+ v_rows.push_back( v_vrow );
+
+ }  // end( PlanningBlock::generate_visit_rows )
+
+/*--------------------------------------------------------------------------*/
+
+double PlanningBlock::visit_rhs( const VisitRow & r ) const
+{
+ const double at = ( v_Init[ r.f_var ] == r.f_value ) ? 1 : 0;
+ switch( r.f_kind ) {
+  case( VisitRow::kVisit ):
+  case( VisitRow::kReEntry ):
+   return( at );
+  case( VisitRow::kNoRevisit ):
+   return( 1 - at );
+  case( VisitRow::kBigM ):
+   return( count_bound( r.f_ops.front() ) < Inf< double >()
+	   ? 0 : Inf< double >() );
+  default:
+   return( 0 );
+  }
+ }  // end( PlanningBlock::visit_rhs )
+
+/*--------------------------------------------------------------------------*/
+
+void PlanningBlock::update_visit_rows( ModParam issueAMod )
+{
+ if( ! v_vrow )
+  return;
+ for( Index k = 0 ; k < v_vdesc.size() ; ++k ) {
+  const auto kind = v_vdesc[ k ].f_kind;
+  if( ( kind != VisitRow::kVisit ) && ( kind != VisitRow::kNoRevisit ) &&
+      ( kind != VisitRow::kReEntry ) )
+   continue;
+  auto & row = ( *v_vrow )[ k ];
+  if( const double r = visit_rhs( v_vdesc[ k ] ) ; r != row.get_rhs() )
+   row.set_rhs( r , issueAMod );
+  }
+ }  // end( PlanningBlock::update_visit_rows )
 
 /*--------------------------------------------------------------------------*/
 

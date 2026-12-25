@@ -250,7 +250,9 @@ namespace SMSpp_di_unipi_it
  * PlanningBlock::get_state_node()], of the left-hand side \f$ \ell_l( s )
  * \f$ of each of the \f$ n_L \f$ landmark rows [see
  * PlanningBlock::is_landmark_on()] and of the right-hand side of each of
- * the \f$ n_T \f$ transport rows [see PlanningBlock::get_transport_cuts()];
+ * the \f$ n_T \f$ transport rows [see PlanningBlock::get_transport_cuts()],
+ * followed by \f$ [ s( v ) = d ] \f$ for each visit row whose right-hand
+ * side depends on the state [see PlanningBlock::get_visit_row_fact()];
  * the rows of a copy are only appended, so that \f$ n_L \f$ and \f$ n_T
  * \f$ give its matrix, and a state of a key already met takes its value
  * without a solve (nor a dual solution). With no landmark rows the key
@@ -326,7 +328,25 @@ namespace SMSpp_di_unipi_it
  * returns kOK with an optimal plan [see get_plan()], get_lb() and get_ub()
  * its cost, and kInfeasible if there is none; get_var_solution() writes the
  * plan into the Variable of the structure of the PlanningBlock, if it has
- * one [see PlanningBlock::set_plan_solution()]. */
+ * one [see PlanningBlock::set_plan_solution()].
+ *
+ * With the budgets of the operators [see
+ * PlanningBlock::set_operator_budgets()], a state of the search is a state
+ * of the task and the number of times each operator of finite budget has
+ * been applied, packed in words after those of the state, and an operator
+ * that has reached its budget is not applied: the search finds the optimal
+ * plans within the budgets, and the duplicates are those of the same state
+ * and the same counts. The strong stubborn sets are then off, and the
+ * inner Solver is that of a copy of the PlanningBlock with its budgets,
+ * which bound the counts from every state too. With intPSSFrontier 1 (0,
+ * the default, for none) the search records the operators applicable to
+ * the state of a task of an expanded node and blocked by their budgets,
+ * and if it ends with no plan, having expanded every state reachable within
+ * the budgets (compute() returns kInfeasible), get_blocked_operators()
+ * gives them: a plan of the task without the budgets applies some of them
+ * more times than its budget. The copy has then no budgets, so that the
+ * heuristic only orders the states and a state is not expanded only if no
+ * plan of the task reaches the goal from it, whatever the budgets. */
 
 class PlanningSearchSolver : public Solver
 {
@@ -354,6 +374,7 @@ class PlanningSearchSolver : public Solver
   intPSSDualTables ,            ///< the tables of the dual solutions
   intPSSMaxSCP ,                ///< the cost partitioning maxed with h
   intPSSLPMemo ,                ///< the values of the relaxation memoized
+  intPSSFrontier ,              ///< whether the blocked operators are kept
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -462,6 +483,19 @@ class PlanningSearchSolver : public Solver
  /// the plan found by the last compute(), the indices of the operators
  [[nodiscard]] const std::vector< Block::Index > & get_plan( void ) const {
   return( v_plan );
+  }
+
+ /// the operators blocked by their budgets [see intPSSFrontier]
+ /** The operators of the PlanningBlock, by increasing index, applicable to
+  * the state of the task of a node expanded by the last compute() and not
+  * applied there because they had reached their budget [see
+  * PlanningBlock::set_operator_budgets()]; empty unless intPSSFrontier is
+  * 1 and compute() returned kInfeasible, in which case every plan of the
+  * task without the budgets applies one of them more times than its
+  * budget. */
+ [[nodiscard]] const std::vector< Block::Index > & get_blocked_operators(
+							     void ) const {
+  return( v_blocked );
   }
 
  /// the states expanded by the last compute()
@@ -575,6 +609,7 @@ class PlanningSearchSolver : public Solver
  int f_dualtables = 0;                   ///< intPSSDualTables
  int f_maxscp = 0;                       ///< intPSSMaxSCP
  int f_lpmemo = 0;                       ///< intPSSLPMemo
+ int f_frontier = 0;                     ///< intPSSFrontier
  std::uint64_t f_memohits = 0;           ///< get_lp_memo_hits()
  std::size_t f_trowsroot = 0;            ///< get_transport_rows_root()
  std::uint64_t f_trowsstate = 0;         ///< get_transport_rows_state()
@@ -586,6 +621,7 @@ class PlanningSearchSolver : public Solver
  double f_ubweight = 2;                  ///< dblPSSUBWeight
 
  std::vector< Block::Index > v_plan;     ///< the plan found
+ std::vector< Block::Index > v_blocked;  ///< get_blocked_operators()
  OFValue f_lb = -Inf< OFValue >();       ///< the lower bound
  OFValue f_ub = Inf< OFValue >();        ///< the cost of the plan
  std::uint64_t f_expanded = 0;           ///< the states expanded
