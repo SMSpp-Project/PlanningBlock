@@ -15,13 +15,13 @@
 #           $(SW)        = compiler options                                  #
 #           $(SMS++INC)  = the -I$( core SMS++ directory )                   #
 #           $(SMS++OBJ)  = the core SMS++ library                            #
-#          $(PBkSDR)  = the directory where PlanningBlock source is          #
-#        $(PBkODR)  = the directory where the objects have to be put         #
+#           $(PBkSDR)    = the directory where PlanningBlock source is       #
+#           $(PBkODR)    = the directory where the objects have to be put    #
 #                                                                            #
-#   Output: $(PBkOBJ)  = the final object(s) / library                       #
-#              $(PBkLIB)  = external libraries + -L< libdirs >               #
-#           $(PBkH)    = the .h files to include for PlanningBlock           #
-#              $(PBkINC)  = the -I$( PlanningBlock directory )               #
+#   Output: $(PBkOBJ)    = the final object(s) / library                     #
+#           $(PBkLIB)    = external libraries + -L< libdirs >                #
+#           $(PBkH)      = the .h files to include for PlanningBlock         #
+#           $(PBkINC)    = the -I$( PlanningBlock directory )                #
 #                                                                            #
 #                             Antonio Frangioni                              #
 #                         Dipartimento di Informatica                        #

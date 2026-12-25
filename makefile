@@ -15,11 +15,11 @@
 #           $(SMS++OBJ)  = the libSMS++ library itself                       #
 #           $(libPBeFSINC) = the -I$( include directory of PBeFS )           #
 #           $(libADSINC) = the -I$( include directory of ADS )               #
-#               $(PBkSDR)  = the directory where the source is               #
+#           $(PBkSDR)    = the directory where the source is                 #
 #                                                                            #
-#   Output: $(PBkOBJ)  = the final object(s) / library                       #
-#                    $(PBkH)    = the .h files to include                    #
-#                  $(PBkINC)  = the -I$( source directory )                  #
+#   Output: $(PBkOBJ)    = the final object(s) / library                     #
+#           $(PBkH)      = the .h files to include                           #
+#           $(PBkINC)    = the -I$( source directory )                       #
 #                                                                            #
 #                             Antonio Frangioni                              #
 #                         Dipartimento di Informatica                        #
