@@ -1,0 +1,114 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - PSSBSCfg-Stubborn.txt - - - - - - - - - - - - -
+#
+# BlockSolverConfig of the unit test of PlanningBlock (test.cpp) for the
+# strong stubborn sets of the PlanningSearchSolver (test_stubborn_sets()):
+# PSSCfg.txt, A* with h = 0, with the stubborn sets and without, and HDA* on
+# two workers with them. On random small tasks and on two tasks whose
+# optimal plans start with an operator that interferes with one not yet
+# applicable, all of them must find the optimal cost, and no plan on the
+# tasks that have none.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+BlockSolverConfig     # exact type of the Configuration object
+
+1  # the BlockSolverConfig is a "differential" one
+
+3  # number of (the names of) Solver in this BlockSolverConfig
+
+# now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
+PlanningSearchSolver  # 1st: A*, stubborn sets, h = 0
+PlanningSearchSolver  # 2nd: A*, all the successors, h = 0
+PlanningSearchSolver  # 3rd: HDA* on two workers, stubborn sets, h = 0
+
+3  # number of ComputeConfig in this BlockSolverConfig
+
+# now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# 1: A*, stubborn sets, h = 0
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intPSSStubborn  1   # strong stubborn sets
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 2: A*, all the successors, h = 0
+*PSSCfg.txt
+
+# 3: HDA* on two workers, stubborn sets, h = 0
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intMaxThread    2   # HDA*, two workers
+intPSSStubborn  1   # strong stubborn sets
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# end of BlockSolverConfig - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - END PSSBSCfg-Stubborn.txt - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

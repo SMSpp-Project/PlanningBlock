@@ -77,14 +77,16 @@ namespace SMSpp_di_unipi_it
  * those of a strong stubborn set [see Wehrle and Helmert, ICAPS 2014],
  * computed from the facts as Röger, Helmert, Seipp and Sievers do (SoCS
  * 2020): an unsatisfied fact of the goal gives its achievers; an applicable
- * operator gives the applicable ones that interfere with it, i.e., the
- * consumers of the current value of a variable that it changes (those it
- * disables), the achievers of the other values of a variable it sets (those
- * that conflict with it) and of the values of a variable it asks other than
- * the one asked (those that disable it); an operator that does not apply
- * gives the achievers of one of its unsatisfied preconditions, one whose
- * achievers are already in the set if there is one, the first in the order
- * of the variables otherwise. Each fact gives its achievers, or its
+ * operator gives all those that interfere with it, applicable or not, i.e.,
+ * the consumers of the current value of a variable that it changes (those
+ * it disables), the achievers of the other values of a variable it sets
+ * (those that conflict with it) and of the values of a variable it asks
+ * other than the one asked (those that disable it), since one that does
+ * not apply in the state may apply along a plan before the applicable one,
+ * and leaving it out may lose all the optimal plans; an operator that does
+ * not apply gives the achievers of one of its unsatisfied preconditions,
+ * one whose achievers are already in the set if there is one, the first in
+ * the order of the variables otherwise. Each fact gives its achievers, or its
  * consumers, once per state. A search that expands only the operators of
  * the set of each state keeps an optimal plan.
  *

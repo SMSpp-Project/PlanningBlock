@@ -44,22 +44,20 @@ namespace {
 struct StubbornMarks {
  std::vector< std::uint32_t > appl;     ///< the applicable operators
  std::vector< std::uint32_t > in;       ///< the operators of the set
- std::vector< std::uint32_t > achall;   ///< the facts whose achievers are in
- std::vector< std::uint32_t > achapp;   ///< ... whose applicable ones are in
- std::vector< std::uint32_t > con;      ///< ... whose applicable consumers
+ std::vector< std::uint32_t > ach;      ///< the facts whose achievers are in
+ std::vector< std::uint32_t > con;      ///< ... whose consumers are in
  std::vector< std::uint32_t > queue;    ///< the operators to process
  std::uint32_t stamp = 0;               ///< the stamp of the current state
 
  /// a new stamp, the arrays sized for nops operators and natoms facts
  void start( std::size_t nops , std::size_t natoms ) {
-  if( ( appl.size() < nops ) || ( achall.size() < natoms ) ||
+  if( ( appl.size() < nops ) || ( ach.size() < natoms ) ||
       ( stamp == 0xFFFFFFFF ) ) {
    const auto n = std::max( appl.size() , nops );
-   const auto a = std::max( achall.size() , natoms );
+   const auto a = std::max( ach.size() , natoms );
    appl.assign( n , 0 );
    in.assign( n , 0 );
-   achall.assign( a , 0 );
-   achapp.assign( a , 0 );
+   ach.assign( a , 0 );
    con.assign( a , 0 );
    stamp = 0;
    }
@@ -402,31 +400,24 @@ void PlanningSASTask::strong_stubborn_set( const Word * s ,
    m.queue.push_back( o );
    }
   };
- // all the achievers of the fact a, the necessary enabling set of a
+ // all the achievers of the fact a: a necessary enabling set of a, or the
+ // operators that interfere with one that asks or gives another value of
+ // its variable
  const auto achievers = [ & ]( std::uint32_t a ) {
-  if( m.achall[ a ] == st )
+  if( m.ach[ a ] == st )
    return;
-  m.achall[ a ] = m.achapp[ a ] = st;
+  m.ach[ a ] = st;
   for( auto k = v_achbeg[ a ] ; k < v_achbeg[ a + 1 ] ; ++k )
    add( v_ach[ k ] );
   };
- // the applicable achievers of the fact a
- const auto app_achievers = [ & ]( std::uint32_t a ) {
-  if( m.achapp[ a ] == st )
-   return;
-  m.achapp[ a ] = st;
-  for( auto k = v_achbeg[ a ] ; k < v_achbeg[ a + 1 ] ; ++k )
-   if( m.appl[ v_ach[ k ] ] == st )
-    add( v_ach[ k ] );
-  };
- // the applicable consumers of the fact a
- const auto app_consumers = [ & ]( std::uint32_t a ) {
+ // all the consumers of the fact a, those that an operator making a false
+ // disables
+ const auto consumers = [ & ]( std::uint32_t a ) {
   if( m.con[ a ] == st )
    return;
   m.con[ a ] = st;
   for( auto k = v_conbeg[ a ] ; k < v_conbeg[ a + 1 ] ; ++k )
-   if( m.appl[ v_con[ k ] ] == st )
-    add( v_con[ k ] );
+   add( v_con[ k ] );
   };
 
  // the first unsatisfied fact of the goal
@@ -444,13 +435,14 @@ void PlanningSASTask::strong_stubborn_set( const Word * s ,
   const auto o = m.queue[ i ];
   const auto pre = preconditions( o );
   if( m.appl[ o ] == st ) {
-   // the applicable operators that interfere with o
+   // the operators that interfere with o, applicable or not: an operator
+   // not applicable in s may become so along a plan before o
    auto p = pre.begin();
    for( const auto & e : effects( o ) ) {
     while( ( p != pre.end() ) && ( p->var < e.var ) ) {
      for( std::uint32_t d = 0 ; d < v_range[ p->var ] ; ++d )
       if( d != p->value )
-       app_achievers( atom( p->var , d ) );
+       achievers( atom( p->var , d ) );
      ++p;
      }
     const bool asked = ( p != pre.end() ) && ( p->var == e.var );
@@ -458,15 +450,15 @@ void PlanningSASTask::strong_stubborn_set( const Word * s ,
      ++p;
     const auto cur = value( s , e.var );
     if( e.value != cur )
-     app_consumers( atom( e.var , cur ) );
+     consumers( atom( e.var , cur ) );
     for( std::uint32_t d = 0 ; d < v_range[ e.var ] ; ++d )
      if( asked || ( d != e.value ) )
-      app_achievers( atom( e.var , d ) );
+      achievers( atom( e.var , d ) );
     }
    for( ; p != pre.end() ; ++p )
     for( std::uint32_t d = 0 ; d < v_range[ p->var ] ; ++d )
      if( d != p->value )
-      app_achievers( atom( p->var , d ) );
+      achievers( atom( p->var , d ) );
    }
   else {
    // a necessary enabling set of o: the achievers of an unsatisfied
@@ -476,7 +468,7 @@ void PlanningSASTask::strong_stubborn_set( const Word * s ,
    for( const auto & p : pre )
     if( value( s , p.var ) != p.value ) {
      const auto a = atom( p.var , p.value );
-     if( m.achall[ a ] == st ) {
+     if( m.ach[ a ] == st ) {
       done = true;
       break;
       }

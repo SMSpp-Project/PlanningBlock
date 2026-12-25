@@ -23,9 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a state found by the successor generator (a decision tree on the
   preconditions), the goal test on the packed words, and the strong
   stubborn set of a state computed from the facts (the achievers of an
-  unsatisfied goal, the applicable operators that interfere with an
-  applicable one, the achievers of an unsatisfied precondition of one that
-  does not apply); it also reads as a factored description of the task
+  unsatisfied goal, all the operators that interfere with an applicable
+  one, the achievers of an unsatisfied precondition of one that does not
+  apply); it also reads as a factored description of the task
   (variables, ranges, operators with their costs, preconditions and
   effects, goal facts)
 
@@ -507,6 +507,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `lib/makefile-shared` of SMS++]
 
 ### Fixed
+
+- the strong stubborn set of `PlanningSASTask::strong_stubborn_set()`
+  takes all the operators that interfere with an applicable operator of the
+  set, and not only the applicable ones: an operator that does not apply in
+  the state may apply along a plan before the applicable one, so that
+  `PlanningSearchSolver` with `intPSSStubborn` 1, the default, returned
+  plans costlier than the optimal ones and no plan on tasks that have one
+  (on elevators-opt08-strips p03 56 instead of 55, on logistics00
+  probLOGISTICS-11-0 no plan instead of 48), whatever its heuristic. The
+  unit test checks on 3000 random small tasks that in every state with a
+  plan an operator of the set starts an optimal plan, compares the searches
+  with the stubborn sets and without against a Dijkstra on the state space
+  on 400 of them (`PSSBSCfg-Stubborn.txt`), and runs them on the two tasks
+  where the applicable operators alone lose the optimum
 
 - the copy of the `PlanningBlock` that each worker of
   `PlanningSearchSolver` makes for its inner `Solver` is made with the

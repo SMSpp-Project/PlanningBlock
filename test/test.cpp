@@ -41,18 +41,22 @@
  * On random small tasks, with operators of zero cost among them, the LM-cut
  * heuristic of PlanningLMCut is checked against the optimal cost in every
  * state, each of its landmarks against the plans, and the h^2 mutexes of
- * PlanningH2 against the relevant states, the task pruned by them keeping
- * its optimal cost; on them and on line.sas and gripper.sas, the tables of
- * a dual solution written here [see PlanningBlock::get_dual_distances()]
- * bound the optimal cost from below in every state (on line.sas they are
- * equal to it), do not depend on the potentials of the dual solution, and
- * give bounds h_P <= h_T; each PlanningSearchSolver of PSSBSCfg-Tables.txt,
- * with a CDASolver written here that gives such dual solutions, keeps
- * their tables, refuses those above their own bound and those that
- * disagree with the ones kept, and finds the optimal plans; one with that
- * CDASolver as its inner Solver copies the PlanningBlock read_lock()-ed
- * with its identity, solving one owned by the entity whose identity is
- * lent to it and throwing on one owned by another entity. On line.sas
+ * PlanningH2 against the relevant states, the task pruned by them keeping its
+ * optimal cost, and the strong stubborn sets of PlanningSASTask against the
+ * optimal cost in every state, each PlanningSearchSolver of
+ * PSSBSCfg-Stubborn.txt finding the optimal cost, or no plan, as on two tasks
+ * where the applicable operators alone lose the optimum; on them and on
+ * line.sas and gripper.sas, the tables of a dual solution written here [see
+ * PlanningBlock::get_dual_distances()] bound the optimal cost from below in
+ * every state (on line.sas they are equal to it), do not depend on the
+ * potentials of the dual solution, and give bounds h_P <= h_T; each
+ * PlanningSearchSolver of PSSBSCfg-Tables.txt, with a CDASolver written here
+ * that gives such dual solutions, keeps their tables, refuses those above
+ * their own bound and those that disagree with the ones kept, and finds the
+ * optimal plans; one with that CDASolver as its inner Solver copies the
+ * PlanningBlock read_lock()-ed with its identity, solving one owned by the
+ * entity whose identity is lent to it and throwing on one owned by another
+ * entity. On line.sas
  * and gripper.sas, the landmark rows follow the initial state and are
  * satisfied by the optimal plans, also with the options read from
  * BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
@@ -1493,6 +1497,124 @@ void test_h2( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the PlanningSearchSolver of PSSBSCfg-Stubborn.txt (A* with the strong
+/// stubborn sets and without, HDA* on two workers with them) on the task of
+/// pb, whose optimal cost is opt (+inf if it has no plan): each finds a plan
+/// of cost opt, or no plan if there is none
+
+void stubborn_search( PlanningBlock & pb , double opt ,
+		      const std::string & sn )
+{
+ const auto slvs = attach( pb , "PSSBSCfg-Stubborn.txt" );
+ check( slvs.size() == 3 , sn + "PSSBSCfg-Stubborn.txt" );
+ for( auto slv : slvs ) {
+  auto s = dynamic_cast< PlanningSearchSolver * >( slv );
+  if( ! s ) {
+   check( false , sn + "a PlanningSearchSolver" );
+   continue;
+   }
+  using PSS = PlanningSearchSolver;
+  const std::string rn = sn + "PlanningSearchSolver on " +
+                         std::to_string( s->get_int_par( Solver::intMaxThread )
+					 ) + " workers, intPSSStubborn " +
+                         std::to_string( s->get_int_par( PSS::intPSSStubborn )
+					 ) + ": ";
+  const int st = s->compute();
+  double cost = -1;
+  if( opt == Inf< double >() )
+   check( st == Solver::kInfeasible , rn + "no plan" );
+  else
+   check( ( st == Solver::kOK ) && ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+	  pb.is_plan( s->get_plan() , & cost ) &&
+	  ( std::abs( cost - opt ) < 1e-9 ) , rn + "the optimal plan" );
+  }
+ pb.unregister_Solvers( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the strong stubborn sets [see PlanningSASTask::strong_stubborn_set()]
+/// keep an optimal plan. On random small tasks, with prevail conditions,
+/// effects with and without the value they require and operators of more
+/// effects, in every state that is not a goal and has a plan some operator
+/// of the set starts an optimal plan, i.e., c( o ) + h*( o( s ) ) = h*( s ),
+/// h* given by a Dijkstra on the state space; each PlanningSearchSolver of
+/// PSSBSCfg-Stubborn.txt finds the optimal cost of the first of them, or
+/// finds none where there is no plan. On two tasks, those where the
+/// applicable operators that interfere with the one of the goal, left
+/// alone, lose the optimum: in the first (cost 5) the operator that moves
+/// v to 1 conflicts with one that moves it to 2 and does not apply yet,
+/// whose enabler u = 1 starts the optimal plan, and keeping only v -> 1
+/// gives cost 6; in the second (cost 4) v -> 1 disables an operator that
+/// asks v = 0 and u = 1, v cannot go back to 0, and keeping only v -> 1
+/// leaves no plan
+
+void test_stubborn_sets( void )
+{
+ const std::string sn = "strong stubborn sets: ";
+
+ // the two counterexamples: variables g , h , v , u , all 0 at the start
+ {
+  using Op = PlanningBlock::Operator;
+  PlanningBlock p;
+  p.load( { 2 , 2 , 3 , 2 } , { 0 , 0 , 0 , 0 } ,
+	  { { 0 , 1 } , { 1 , 1 } , { 2 , 1 } } ,
+	  { Op{ "g" , { { 2 , 1 } } , { { 0 , -1 , 1 } } , 1 } ,
+	    Op{ "v1" , {} , { { 2 , -1 , 1 } } , 1 } ,
+	    Op{ "v2" , { { 3 , 1 } } , { { 2 , -1 , 2 } } , 1 } ,
+	    Op{ "u" , {} , { { 3 , -1 , 1 } } , 1 } ,
+	    Op{ "h" , { { 2 , 2 } } , { { 1 , -1 , 1 } } , 1 } } );
+  stubborn_search( p , 5 , sn + "a conflict with an operator not "
+		   "applicable, " );
+  }
+ {
+  using Op = PlanningBlock::Operator;
+  PlanningBlock p;
+  p.load( { 2 , 2 , 2 , 2 } , { 0 , 0 , 0 , 0 } ,
+	  { { 0 , 1 } , { 1 , 1 } } ,
+	  { Op{ "g" , { { 2 , 1 } } , { { 0 , -1 , 1 } } , 1 } ,
+	    Op{ "v1" , {} , { { 2 , 0 , 1 } } , 1 } ,
+	    Op{ "h" , { { 2 , 0 } , { 3 , 1 } } , { { 1 , -1 , 1 } } , 1 } ,
+	    Op{ "u" , {} , { { 3 , -1 , 1 } } , 1 } } );
+  stubborn_search( p , 4 , sn + "an operator not applicable disabled, " );
+  }
+
+ std::mt19937 rng( 25122026 );
+ for( int t = 0 ; t < 3000 ; ++t ) {
+  PlanningBlock p;
+  random_task( p , rng , 2 + t % 3 , 3 , 4 + t % 9 );
+  StateSpace ss( p );
+  std::vector< double > hs( ss.f_n );
+  for( Index k = 0 ; k < ss.f_n ; ++k )
+   hs[ k ] = ss.hstar( k );
+  const PlanningSASTask task( p );
+  std::vector< PlanningSASTask::Word > w( task.words() );
+  std::vector< std::uint32_t > ops;
+  bool ok = true;
+  for( Index k = 0 ; ok && ( k < ss.f_n ) ; ++k ) {
+   const auto x = ss.state( k );
+   if( ( hs[ k ] == Inf< double >() ) || p.is_goal( x ) )
+    continue;
+   task.pack( x , w.data() );
+   task.applicable( w.data() , ops );
+   task.strong_stubborn_set( w.data() , ops );
+   bool opt = false;
+   for( auto o : ops ) {
+    auto y = x;
+    p.apply_op( task.pb_operator( o ) , y );
+    if( std::abs( task.operator_cost( o ) + hs[ ss.number( y ) ] -
+		  hs[ k ] ) < 1e-9 )
+     opt = true;
+    }
+   ok = opt;
+   }
+  check( ok , sn + "random task " + std::to_string( t ) );
+  if( t < 400 )
+   stubborn_search( p , hs[ ss.number( p.get_Init() ) ] ,
+		    sn + "random task " + std::to_string( t ) + ", " );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the transport rows on gripper.sas: none is violated by the counts of the
 /// operators of random walks from the initial state, those of the optimal
 /// plan without the moves of the robot violate some, and the rows added to
@@ -2201,6 +2323,7 @@ int main( int argc , char ** argv )
   test_copy_locked( "line.sas" , 3 );
   test_copy_locked( "gripper.sas" , 7 );
   test_h2();
+  test_stubborn_sets();
   test_landmark_rows();
   test_transport_rows();
   test_config_options();
