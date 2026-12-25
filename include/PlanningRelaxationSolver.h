@@ -57,8 +57,11 @@ namespace SMSpp_di_unipi_it
  * to the initial state, and backward (the undo) the old ones. A Solver that
  * follows a prefix of a plan (say, PlanningRelaxationSolver) reads the
  * operator and the direction to keep the prefix and its cost, while the
- * PlanningBlock only sees the new initial state; apply() with doUndo
- * returns the PlanningStepChange of the other direction. In netCDF it is a
+ * PlanningBlock only sees the new initial state and, if the operator has
+ * a finite budget [see PlanningBlock::set_operator_budgets()], that budget
+ * decreased by 1 forward and increased by 1 backward (forward with budget
+ * 0 throws); apply() with doUndo returns the PlanningStepChange of the
+ * other direction. In netCDF it is a
  * PlanningBlockChange with the attributes "Operator" and "Forward". */
 
 class PlanningStepChange : public PlanningBlockChange
@@ -148,16 +151,21 @@ class PlanningStepChange : public PlanningBlockChange
  *
  * branch() gives one PlanningStepChange for each available operator that
  * applies to the state, i.e., whose prevail conditions and preconditions
- * hold in it: the plans with the prefix are those that go on with one of
- * them, so that the children partition the node.
+ * hold in it, and whose budget [see PlanningBlock::set_operator_budgets()]
+ * is not 0: the plans with the prefix are those that go on with one of
+ * them, so that the children partition the node. The PlanningStepChange
+ * of a child takes 1 from the finite budget of its operator, so that the
+ * budgets of the PlanningBlock are those left to the plans with the
+ * prefix.
  *
  * With intPRSTransp 1, a state reached by a prefix whose cost is larger
  * than that of another prefix reaching it seen before is an empty node: the
  * plans through it are no better than those through the other one, i.e.,
  * the duplicates of the graph of the states are pruned as A* does with its
- * CLOSED list, and a node so pruned is an empty one. The table of the
- * states is that of this Solver, i.e., of one worker of a parallel
- * enumeration. */
+ * CLOSED list, and a node so pruned is an empty one; with finite budgets a
+ * state is the initial state together with the finite budgets left. The
+ * table of the states is that of this Solver, i.e., of one worker of a
+ * parallel enumeration. */
 
 class PlanningRelaxationSolver : public Solver , public RelaxationSolver
 {
@@ -287,9 +295,10 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
 /*-------------------------- HANDLING Modification -------------------------*/
  /// the Modification of the PlanningBlock are those of the Changes, which
  /// the inner Solver reads: none is kept here, but one of the goal, of the
- /// costs or of the operators available makes the costs of the prefixes in
- /// the table of the states (intPRSTransp) no longer comparable with the
- /// new ones, and the table is emptied at the next compute()
+ /// costs, of the operators available or of the budgets (other than those
+ /// of a PlanningStepChange applied by apply()) makes the costs of the
+ /// prefixes in the table of the states (intPRSTransp) no longer comparable
+ /// with the new ones, and the table is emptied at the next compute()
  void add_Modification( sp_Mod & mod ) override;
 
 /*---------------------- PROTECTED PART OF THE CLASS -----------------------*/
@@ -323,6 +332,9 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
 
  /// whether m_seen is to be emptied [see add_Modification()]
  std::atomic< bool > f_stale = false;
+
+ /// whether apply() is applying a PlanningStepChange
+ std::atomic< bool > f_step = false;
 
 /*------------------------ PRIVATE PART OF THE CLASS -----------------------*/
  private:

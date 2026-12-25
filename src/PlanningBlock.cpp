@@ -742,6 +742,7 @@ double PlanningBlock::relaxation_bound( int st , Index sys , bool lcomb ,
   pb->f_gpen = f_gpen;
   pb->f_sys = sys;
   pb->f_cover = f_cover;
+  pb->f_visits = f_visits;
   pb->f_lcomb = lcomb;
   pb->v_groups_set = v_groups_set;
   pb->f_h2dis = f_h2dis;
@@ -1145,6 +1146,10 @@ void PlanningBlock::set_operator_budgets( std::vector< double > && budgets )
   if( ( ! ( b >= 0 ) ) ||
       ( ( b < Inf< double >() ) && ( b != std::floor( b ) ) ) )
    throw( std::invalid_argument( _prfx + "wrong budget" ) );
+ const auto finite = []( double b ) { return( b < Inf< double >() ); };
+ if( is_timed() && std::any_of( budgets.begin() , budgets.end() , finite ) )
+  throw( std::invalid_argument( _prfx + "a structure over a horizon has no "
+				"budgets" ) );
 
  if( ( f_structure != kNoStructure ) && ( AR & HasVar ) )
   throw( std::logic_error( _prfx + "the abstract representation has been "
@@ -4305,7 +4310,7 @@ void PlanningBlock::build_visit_rows( void )
     }
   }
 
- if( v_vvar.empty() )
+ if( v_vvar.empty() )  // the no-revisit rows alone, if any
   return;
  v_yvis = & v_xstore.emplace_back( v_vvar.size() );
  for( auto & y : *v_yvis )
@@ -4318,13 +4323,15 @@ void PlanningBlock::build_visit_rows( void )
 
 void PlanningBlock::generate_visit_rows( void )
 {
- if( ( ! v_yvis ) || v_vdesc.empty() )
+ if( v_vdesc.empty() )
   return;
 
  v_vrow = & v_rstore.emplace_back( v_vdesc.size() );
  for( Index k = 0 ; k < v_vdesc.size() ; ++k ) {
   const auto & r = v_vdesc[ k ];
-  ColVariable * y = & ( *v_yvis )[ r.f_y ];
+  // the no-revisit rows have no y
+  ColVariable * y = ( r.f_kind == VisitRow::kNoRevisit ) ? nullptr
+                    : & ( *v_yvis )[ r.f_y ];
   LinearFunction::v_coeff_pair coeffs;
   coeffs.reserve( r.f_ops.size() + 1 );
   const bool yfirst = ( r.f_kind == VisitRow::kVisit ) ||

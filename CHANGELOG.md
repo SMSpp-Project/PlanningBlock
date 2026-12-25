@@ -14,14 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `get_operator_budgets()` in the methods factory, a `PlanningBlockChange`
   of type `eChgBudget`, the optional variable `Budget` of netCDF, the copy
   and `is_plan()`; the counts of the structures with no time index are
-  bounded by them, and `write_sas()` leaves out the operators of budget 0
+  bounded by them, `write_sas()` leaves out the operators of budget 0, and
+  the `PlanningStepChange` of `PlanningRelaxationSolver` takes 1 from the
+  budget of its operator, an operator of budget 0 having no child
 
 - the visit rows of the structures with no time index (the option "visits"
   of the extra `Configuration` of the `BlockConfig`, or `set_visit_rows()`):
-  a variable y in [0, 1] per fact that some operator needs, which a plan
-  that never reaches the fact holds at 0, linked to the counts of the
-  operators that reach the fact, to those that need it, and, by a big-M
-  from the bound on the optimal cost, to each operator that needs it; the
+  a binary variable y per fact that some operator needs (continuous in
+  [0, 1] in the continuous relaxation), which a plan that never reaches
+  the fact holds at 0, linked to the counts of the operators that reach
+  the fact, to those that need it, and, by a big-M from the bound on the
+  optimal cost, if there is one, to each operator that needs it; the
   facts of the variables that a plan never leaves again have the rows of
   their re-entry; the right-hand sides follow the initial state
 
@@ -32,9 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `intPSSFrontier` of `PlanningSearchSolver` (0 by default): with 1, when no
   plan is found within the budgets of the operators,
   `get_blocked_operators()` gives those whose budgets have blocked a
-  successor, with no plan within the budgets of these alone; the heuristic
-  is then computed without the budgets, and the strong stubborn sets are
-  off whenever some budget is finite
+  successor, with no plan of the operators available within the budgets
+  of these alone (of cost at most the bound on the optimal cost of the
+  copy of the heuristic, if it has one); the heuristic is then computed
+  without the budgets, and the strong stubborn sets are off whenever some
+  budget is finite
 
 - `benchmarks/translate.sh` writes in the manifest of each shard also the
   number of axioms and of conditional effects of each task translated

@@ -70,14 +70,15 @@ bisimulation ("bisimulation") and separate the rows of the pairs of
 variables that are not factors ("pairs"), and by which
 the task can be pruned of the operators that no plan uses before the
 structure is built.
-With a bound on the optimal cost, the structures with no time index can
-also have the visit rows of the facts that the operators need ("visits"),
-which link the counts of the operators to whether a plan ever reaches
-those facts, and the systematic groups of kGroups can be completed by a
+The structures with no time index can also have the visit rows of the
+facts that the operators need ("visits"), which link the counts of the
+operators to whether a plan ever reaches those facts (their big-M rows
+only with a bound on the optimal cost), and the systematic groups of kGroups can be completed by a
 group for each variable in none ("cover"). The operators can be given
 budgets, the most times a plan may apply each of them
 (`set_operator_budgets()`), which bound the counts of the structures with
-no time index and the search of `PlanningSearchSolver`, which with
+no time index, the children of `PlanningRelaxationSolver` and the search
+of `PlanningSearchSolver`, which with
 `intPSSFrontier` also gives the operators whose budgets have blocked it
 when it finds no plan.
 

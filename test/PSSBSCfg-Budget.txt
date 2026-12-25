@@ -5,11 +5,12 @@
 # PlanningSearchSolver with the budgets of the operators [see
 # PlanningBlock::set_operator_budgets()], each from PSSCfg.txt: A* and HDA*
 # on two workers with h = 0, A* with the saturated cost partitioning over
-# the projections and the greedy search before A*, all keeping the
+# the projections, the greedy search before A* and A* with the continuous
+# relaxation of HeurBSCfg-LP.txt on copies with no budgets, all keeping the
 # operators blocked by their budgets (intPSSFrontier 1), and A* asking for
 # the strong stubborn sets, which the budgets turn off. Each finds the
-# optimal plans within the budgets, or none, and then the first, the
-# second, the third and the fifth give a conflict (test_search_budgets()).
+# optimal plans within the budgets, or none, and then all but the fourth
+# give a conflict (test_search_budgets()).
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -18,7 +19,7 @@ BlockSolverConfig     # exact type of the Configuration object
 
 1  # the BlockSolverConfig is a "differential" one
 
-5  # number of (the names of) Solver in this BlockSolverConfig
+6  # number of (the names of) Solver in this BlockSolverConfig
 
 # now all the names of the Solver - - - - - - - - - - - - - - - - - - - - - -
 PlanningSearchSolver  # 1st: A*, h = 0, the blocked operators kept
@@ -26,8 +27,9 @@ PlanningSearchSolver  # 2nd: HDA* on two workers, h = 0, kept
 PlanningSearchSolver  # 3rd: A*, SCP over projections, kept
 PlanningSearchSolver  # 4th: A*, h = 0, the stubborn sets asked for
 PlanningSearchSolver  # 5th: greedy search, then A*, kept
+PlanningSearchSolver  # 6th: A*, the LP of HeurBSCfg-LP.txt, kept
 
-5  # number of ComputeConfig in this BlockSolverConfig
+6  # number of ComputeConfig in this BlockSolverConfig
 
 # now all the ComputeConfig - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -205,6 +207,44 @@ intPSSFrontier  1  # the blocked operators
 
 # now all the string parameters
 # [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# 6: A*, the LP of HeurBSCfg-LP.txt, the blocked operators kept
+*PSSCfg.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intPSSFrontier  1  # the blocked operators
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+1  # number of string parameters
+
+# now all the string parameters
+str_PSS_BSCfg  HeurBSCfg-LP.txt  # the continuous relaxation
 
 0  # number of vector-of-int parameters
 

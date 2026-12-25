@@ -346,7 +346,15 @@ namespace SMSpp_di_unipi_it
  * gives them: a plan of the task without the budgets applies some of them
  * more times than its budget. The copy has then no budgets, so that the
  * heuristic only orders the states and a state is not expanded only if no
- * plan of the task reaches the goal from it, whatever the budgets. */
+ * plan of the task reaches the goal from it, whatever the budgets; if the
+ * BlockConfig of the copy has a bound \f$ \bar C \f$ on the optimal cost
+ * [see PlanningBlock::set_structure()], a state is not expanded also if
+ * no plan of cost at most \f$ \bar C \f$ goes on from it, and the
+ * guarantee holds only for the plans of cost at most \f$ \bar C \f$.
+ * The task of the search has only the operators available [see
+ * PlanningBlock::close_ops()]: one closed is never blocked, hence the
+ * guarantee is for the plans of the operators available, and an operator
+ * that is to be part of the conflict must be closed by a budget of 0. */
 
 class PlanningSearchSolver : public Solver
 {
@@ -375,6 +383,9 @@ class PlanningSearchSolver : public Solver
   intPSSMaxSCP ,                ///< the cost partitioning maxed with h
   intPSSLPMemo ,                ///< the values of the relaxation memoized
   intPSSFrontier ,              ///< whether the blocked operators are kept
+                                ///< (of the operators available, and of
+                                ///< the plans of cost at most the bound
+                                ///< of the copy, if any)
   intLastAlgParPSS              ///< first new int parameter of derived
                                 ///< classes
   };
@@ -492,7 +503,11 @@ class PlanningSearchSolver : public Solver
   * PlanningBlock::set_operator_budgets()]; empty unless intPSSFrontier is
   * 1 and compute() returned kInfeasible, in which case every plan of the
   * task without the budgets applies one of them more times than its
-  * budget. */
+  * budget; every plan of the operators available [see
+  * PlanningBlock::close_ops()], an operator closed being never blocked,
+  * and, with a bound \f$ \bar C \f$ on the optimal cost in the
+  * BlockConfig of the copy of the heuristic, every plan of cost at most
+  * \f$ \bar C \f$ [see intPSSFrontier]. */
  [[nodiscard]] const std::vector< Block::Index > & get_blocked_operators(
 							     void ) const {
   return( v_blocked );

@@ -1010,10 +1010,10 @@ class PlanningBlock : public Block
   * the visit Variable \f$ y \f$ [see set_visit_rows()], in
   * \f$ [ 0 , 1 ] \f$, i.e., the problem is the continuous relaxation; of
   * value 2, the Variable of the operators alone are continuous and the
-  * design and visit ones stay binary, as in a network design problem whose flows are
-  * continuous (e.g., for the Benders decomposition of a stochastic design
-  * whose scenarios are linear programs); otherwise they are all integer or
-  * binary. */
+  * design and visit ones stay binary, as in a network design problem
+  * whose flows are continuous (e.g., for the Benders decomposition of a
+  * stochastic design whose scenarios are linear programs); otherwise they
+  * are all integer or binary. */
 
  void generate_abstract_variables( Configuration * stvv = nullptr ) override;
 
