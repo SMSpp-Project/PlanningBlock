@@ -78,7 +78,7 @@ These instructions will let you build the `PlanningBlock` module on
 your system.
 
 The channels that distribute SMS++ are listed in its [installation
-guide](https://gitlab.com/smspp/smspp-project/-/wikis/Installing-SMS++); what
+guide](https://smspp.gitlab.io/smspp-project/latest/manual/chapters/E-installing.html); what
 follows is about building the module yourself.
 
 ### Requirements
@@ -107,7 +107,7 @@ cmake --build .
 ```
 
 The library has the same configuration options of
-[SMS++](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration).
+[SMS++](https://smspp.gitlab.io/smspp-project/latest/manual/guides/Customize-the-Configuration.html).
 
 Optionally, install the library in the system with:
 
@@ -146,7 +146,7 @@ default location, it should only be necessary to create the
 `../extlib/makefile-paths` out of the `extlib/makefile-default-paths-*` for
 your OS `*` and edit the relevant bits (commenting out all the rest).
 
-Check the [SMS++ installation wiki](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration#location-of-external-libraries)
+Check the [SMS++ configuration guide](https://smspp.gitlab.io/smspp-project/latest/manual/guides/Customize-the-Configuration.html#location-of-external-libraries)
 for further details.
 
 
