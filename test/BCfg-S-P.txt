@@ -15,7 +15,9 @@
 dynamic_constraints *SepBSCfg.txt  # the Solver of the separation
 
 extra SimpleConfiguration<std::map<std::string,Configuration*>>
+
 2  # the number of options
+
 pairs      SimpleConfiguration<int>     1     # the pair rows
 pairs_eps  SimpleConfiguration<double>  1e-7  # the violation of a new row
 
