@@ -73,8 +73,10 @@ structure is built.
 The structures with no time index can also have the visit rows of the
 facts that the operators need ("visits"), which link the counts of the
 operators to whether a plan ever reaches those facts (their big-M rows
-only with a bound on the optimal cost), and the systematic groups of kGroups can be completed by a
-group for each variable in none ("cover"). The operators can be given
+being active when the count of the operator has a finite bound, from a
+bound on the optimal cost, a soft goal or a budget), and the systematic
+groups of kGroups can be completed by a group for each variable in none
+("cover"). The operators can be given
 budgets, the most times a plan may apply each of them
 (`set_operator_budgets()`), which bound the counts of the structures with
 no time index, the children of `PlanningRelaxationSolver` and the search

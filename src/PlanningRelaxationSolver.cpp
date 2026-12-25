@@ -55,16 +55,29 @@ Change * PlanningStepChange::apply( Block * block , bool doUndo ,
   throw( std::logic_error( "PlanningStepChange::apply: operator " +
 			   std::to_string( f_op ) + " has no budget left" ) );
 
- auto undo = PlanningBlockChange::apply( block , doUndo , issueMod ,
+ // the undo of the initial state is kept anyway, to restore it if the
+ // change of the budget throws
+ auto undo = PlanningBlockChange::apply( block , true , issueMod ,
 					 issueAMod );
  if( b < Inf< double >() )
-  pb->chg_operator_budgets( std::vector< double >{ f_forward ? b - 1
-						          : b + 1 } ,
-			    Block::Range( f_op , f_op + 1 ) , issueMod ,
-			    issueAMod );
+  try {
+   pb->chg_operator_budgets( std::vector< double >{ f_forward ? b - 1
+						           : b + 1 } ,
+			     Block::Range( f_op , f_op + 1 ) , issueMod ,
+			     issueAMod );
+   }
+  catch( ... ) {
+   if( undo ) {
+    delete undo->apply( block , false , issueMod , issueAMod );
+    delete undo;
+    }
+   throw;
+   }
 
- if( ! undo )
+ if( ( ! undo ) || ( ! doUndo ) ) {
+  delete undo;
   return( nullptr );
+  }
 
  // the undo of the PlanningBlockChange, with the operator and the other
  // direction

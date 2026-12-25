@@ -24,7 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [0, 1] in the continuous relaxation), which a plan that never reaches
   the fact holds at 0, linked to the counts of the operators that reach
   the fact, to those that need it, and, by a big-M from the bound on the
-  optimal cost, if there is one, to each operator that needs it; the
+  count of the operator, active when it is finite (with a bound on the
+  optimal cost, a soft goal or a finite budget), to each operator that
+  needs it; the
   facts of the variables that a plan never leaves again have the rows of
   their re-entry; the right-hand sides follow the initial state
 

@@ -2408,11 +2408,32 @@ void test_relaxation( const char * file , double opt )
  std::filesystem::remove( f );
  }
 
+/// a task of the variables \p dom, the initial state 0 and the goal \p goal,
+/// whose operators are given by their cost, prevail conditions and effects
+
+PlanningBlock * small_task( std::vector< Index > dom ,
+			    std::vector< PlanningBlock::Prevail > goal ,
+			    std::vector< PlanningBlock::Operator > ops )
+{
+ auto p = new PlanningBlock;
+ std::vector< Index > init( dom.size() , 0 );
+ for( Index o = 0 ; o < ops.size() ; ++o )
+  ops[ o ].f_name = "o" + std::to_string( o );
+ p->load( std::move( dom ) , std::move( init ) , std::move( goal ) ,
+	  std::move( ops ) );
+ return( p );
+ }
+
 /// the depth-first branch-and-bound above with the budgets of the
 /// operators: on gripper.sas with the move to room B once (no plan) and
-/// twice (the optimal plan), and on random tasks with random budgets whose
-/// optimal plan within them, if any, has at most 8 steps; then the
-/// PlanningStepChange of an operator of budget 0 throws
+/// twice (the optimal plan), on random tasks with random budgets whose
+/// optimal plan within them, if any, has at most 8 steps, and on a task
+/// where the cheaper of two prefixes reaching the same state has spent the
+/// budget of the operator that the plan needs, so that the table of the
+/// states must tell the budgets left; then the table is kept by the budgets
+/// that the steps change and emptied by a budget changed from outside, and
+/// the PlanningStepChange of an operator of budget 0 throws, leaving the
+/// PlanningBlock as it is
 
 void test_relaxation_budgets( void )
 {
@@ -2451,6 +2472,77 @@ void test_relaxation_budgets( void )
   run( p , opt , "random task " + std::to_string( t ) + " with budgets" );
   }
 
+ // v, w in { 0 , 1 }, goal v = w = 1: A sets v = 1 (cost 1, budget 1), C
+ // goes from v = 1 to v = 0, w = 1 (cost 1), B from w = 0 to w = 1 with
+ // v = 0 (cost 3); A, C and B, A reach v = 0, w = 1, at costs 2 and 3, the
+ // first with no budget of A left, and the only plan is B, A, of cost 4
+ {
+  using Op = PlanningBlock::Operator;
+  std::unique_ptr< PlanningBlock > p( small_task( { 2 , 2 } ,
+						  { { 0 , 1 } , { 1 , 1 } } ,
+    { Op{ "" , {} , { { 0 , -1 , 1 } } , 1 } ,
+      Op{ "" , {} , { { 0 , 1 , 0 } , { 1 , 0 , 1 } } , 1 } ,
+      Op{ "" , { { 0 , 0 } } , { { 1 , 0 , 1 } } , 3 } } ) );
+  p->set_operator_budgets( { 1 , Inf< double >() , Inf< double >() } );
+  run( *p , 4 , "two prefixes to the same state, with budgets" );
+  }
+
+ // v in { 0 , .. , 3 }, goal v = 3: o0 from 0 to 1 (cost 1, budget 5), o1
+ // and o2 from 1 to 2 (costs 1 and 2), o3 from 2 to 3; o0, o2 reaches v = 2
+ // after o0, o1 did, at a higher cost and with the same budgets left
+ {
+  using Op = PlanningBlock::Operator;
+  std::unique_ptr< PlanningBlock > p( small_task( { 4 } , { { 0 , 3 } } ,
+    { Op{ "" , {} , { { 0 , 0 , 1 } } , 1 } ,
+      Op{ "" , {} , { { 0 , 1 , 2 } } , 1 } ,
+      Op{ "" , {} , { { 0 , 1 , 2 } } , 2 } ,
+      Op{ "" , {} , { { 0 , 2 , 3 } } , 1 } } ) );
+  p->set_operator_budgets( { 5 , Inf< double >() , Inf< double >() ,
+			     Inf< double >() } );
+  PlanningRelaxationSolver * s = nullptr;
+  for( auto slv : attach( *p , "PRSBSCfg.txt" ) )
+   if( auto r = dynamic_cast< PlanningRelaxationSolver * >( slv ) )
+    if( r->get_int_par( PlanningRelaxationSolver::intPRSTransp ) )
+     s = r;
+  check( s , "PRSBSCfg.txt: a PlanningRelaxationSolver with the table" );
+  if( s ) {
+   // the status at the end of the path of operators ops from the root
+   const auto path = [ & ]( const std::vector< Index > & ops ) {
+    std::vector< Change * > undo;
+    int st = s->compute();
+    for( auto o : ops ) {
+     Change * u = nullptr;
+     for( auto c : s->branch() ) {
+      if( ( ! u ) && ( static_cast< PlanningStepChange * >( c )->op() ==
+		       o ) )
+       u = s->apply( c , true );
+      delete c;
+      }
+     undo.push_back( u );
+     st = s->compute();
+     }
+    for( auto u = undo.rbegin() ; u != undo.rend() ; ++u ) {
+     delete s->apply( *u );
+     delete *u;
+     }
+    return( st );
+    };
+   const std::string sn = "the table of the states with budgets: ";
+   check( path( { 0 , 1 } ) == Solver::kOK , sn + "o0, o1" );
+   check( path( { 0 , 2 } ) == Solver::kInfeasible ,
+	  sn + "o0, o2 pruned, the budgets of the steps keeping the table" );
+   // the budget of o0 changed and back, which leaves the keys as they are
+   p->chg_operator_budgets( std::vector< double >{ 6 } ,
+			    Block::Range( 0 , 1 ) );
+   p->chg_operator_budgets( std::vector< double >{ 5 } ,
+			    Block::Range( 0 , 1 ) );
+   check( path( { 0 , 2 } ) == Solver::kOK ,
+	  sn + "o0, o2 not pruned once a budget changed from outside" );
+   check( p->get_operator_budget( 0 ) == 5 , sn + "the budget of o0 back" );
+   }
+  p->unregister_Solvers( true );
+  }
+
  PlanningBlock g;
  load( g , "gripper.sas" );
  std::vector< double > b( g.get_NOps() , Inf< double >() );
@@ -2464,7 +2556,9 @@ void test_relaxation_budgets( void )
  catch( std::logic_error & ) {
   thrown = true;
   }
- check( thrown && ( g.get_Init()[ 0 ] == 0 ) ,
+ check( thrown && ( g.get_Init()[ 0 ] == 0 ) &&
+	( g.get_operator_budget( 0 ) == 0 ) &&
+	( g.get_operator_budget( 1 ) == Inf< double >() ) ,
 	"PlanningStepChange of an operator of budget 0" );
  }
 

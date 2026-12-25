@@ -60,8 +60,12 @@ namespace SMSpp_di_unipi_it
  * PlanningBlock only sees the new initial state and, if the operator has
  * a finite budget [see PlanningBlock::set_operator_budgets()], that budget
  * decreased by 1 forward and increased by 1 backward (forward with budget
- * 0 throws); apply() with doUndo returns the PlanningStepChange of the
- * other direction. In netCDF it is a
+ * 0 throws, and if the change of the budget throws the initial state is
+ * restored); apply() with doUndo returns the PlanningStepChange of the
+ * other direction. The undo adds 1 to the budget as it is when the undo
+ * is applied: a budget changed from outside between a step and its undo
+ * (say, from finite to +INF or back) is not tracked, which an enumerative
+ * Solver never does. In netCDF it is a
  * PlanningBlockChange with the attributes "Operator" and "Forward". */
 
 class PlanningStepChange : public PlanningBlockChange
