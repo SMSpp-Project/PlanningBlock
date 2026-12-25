@@ -269,6 +269,9 @@ void PlanningRelaxationSolver::add_Modification( sp_Mod & mod )
 
 int PlanningRelaxationSolver::compute( bool changedvars )
 {
+ // the mutex is released however compute() ends, a throw included
+ std::lock_guard< Solver > guard( *this );
+
  static const std::string _prfx = "PlanningRelaxationSolver::compute: ";
 
  if( ! f_pb )

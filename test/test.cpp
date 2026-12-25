@@ -33,7 +33,11 @@
  * intPSSHeur 0 and 1 [see intPSSMaxSCP], each a PlanningSearchSolver of
  * PSSBSCfg-Max.txt, find them with at most the expansions of the
  * uniform-cost search and of the cost partitionings alone, and that of
- * PSSBSCfg-Bad.txt refuses its intPSSMaxSCP.
+ * PSSBSCfg-Bad.txt refuses its intPSSMaxSCP. A compute() called while
+ * another thread holds the Solver waits for it, two threads that call
+ * compute() of a PlanningSearchSolver or of a PlanningRelaxationSolver at
+ * once both find the optimum, and a compute() that throws leaves the
+ * Solver unlocked.
  * On random small tasks, with operators of zero cost among them, the LM-cut
  * heuristic of PlanningLMCut is checked against the optimal cost in every
  * state, each of its landmarks against the plans, and the h^2 mutexes of
@@ -73,6 +77,10 @@
 
 #include <array>
 
+#include <atomic>
+
+#include <chrono>
+
 #include <cmath>
 
 #include <filesystem>
@@ -96,6 +104,8 @@
 #include <set>
 
 #include <sstream>
+
+#include <thread>
 
 #include "BlockSolverConfig.h"
 
@@ -1703,6 +1713,54 @@ void test_config_options( void )
 /*-------------------------------- main() ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+/// compute() of \p s, called by another thread while this one holds the
+/// Solver, waits until it is given back, and then returns \p status
+
+void check_waits( Solver * s , int status , const std::string & sn )
+{
+ std::atomic< bool > done = false;
+ int st = -1;
+ s->lock();
+ std::thread t( [ & ]() {
+  try {
+   st = s->compute();
+   }
+  catch( std::exception & ) {
+   st = -2;
+   }
+  done = true;
+  } );
+ std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+ const bool waited = ! done;
+ s->unlock();
+ t.join();
+ check( waited , sn + "compute() waits for the Solver held by another "
+	"thread" );
+ check( st == status , sn + "compute() after the wait" );
+ }
+
+/// compute() of a Solver with no PlanningBlock throws, and leaves the
+/// Solver free for another thread
+
+void check_free_after_throw( const std::string & name )
+{
+ std::unique_ptr< Solver > s( Solver::new_Solver( name ) );
+ bool thrown = false;
+ try {
+  s->compute();
+  }
+ catch( std::logic_error & ) {
+  thrown = true;
+  }
+ bool free = false;
+ std::thread( [ & ]() {
+  if( ( free = s->try_lock() ) )
+   s->unlock();
+  } ).join();
+ check( thrown && free , name + ": compute() with no PlanningBlock throws "
+	"and leaves the Solver unlocked" );
+ }
+
 /// the depth-first branch-and-bound of the PlanningRelaxationSolver \p s on
 /// the prefixes of the plans of the task of \p p, whose initial state is
 /// \p init, with h = 0: the cost of the plan found, which must be the
@@ -1837,6 +1895,7 @@ void test_fast_downward( const char * file , double opt ,
 		       p.is_plan( s->get_plan() , & cost ) &&
 		       ( std::abs( cost - opt ) < 1e-9 );
   check( optimal , sn + "the optimal plan" );
+  check_waits( s , Solver::kOK , sn );
   if( ! optimal ) {  // the command and the output of the planner, to see
    s->set_log( & std::cout );  // why, by the intLogVerb of fdbsc
    s->compute();
@@ -1945,6 +2004,64 @@ void test_search( const char * file , double opt )
 	                  : ( ( s->get_ub_phase_cost() == Inf< double >() ) &&
 			      ( s->get_ub_phase_expanded() == 0 ) ) ,
 	 sn + "the satisficing search" );
+  }
+ p.unregister_Solvers( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/// the first PlanningSearchSolver of PSSBSCfg.txt and the first
+/// PlanningRelaxationSolver of PRSBSCfg.txt wait for the Solver held by
+/// another thread, and two threads that call compute() at once get the
+/// optimal plan, or the bound of the empty prefix, both
+
+void test_concurrent( const char * file , double opt )
+{
+ PlanningBlock p;
+ load( p , file );
+ const auto run_both = [ & ]( Solver * s , const std::string & sn ) {
+  int st[ 2 ] = { -1 , -1 };
+  std::thread t[ 2 ];
+  for( int i = 0 ; i < 2 ; ++i )
+   t[ i ] = std::thread( [ & , i ]() {
+    try {
+     st[ i ] = s->compute();
+     }
+    catch( std::exception & ) {
+     st[ i ] = -2;
+     }
+    } );
+  for( auto & ti : t )
+   ti.join();
+  check( ( st[ 0 ] == Solver::kOK ) && ( st[ 1 ] == Solver::kOK ) ,
+	 sn + "two compute() at once" );
+  };
+
+ const auto pss = attach( p , "PSSBSCfg.txt" );
+ auto s = pss.empty() ? nullptr
+                      : dynamic_cast< PlanningSearchSolver * >( pss[ 0 ] );
+ const std::string sn = std::string( file ) + ", PlanningSearchSolver: ";
+ check( s , sn + "PSSBSCfg.txt" );
+ if( s ) {
+  check_waits( s , Solver::kOK , sn );
+  run_both( s , sn );
+  double cost;
+  check( ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
+	 p.is_plan( s->get_plan() , & cost ) &&
+	 ( std::abs( cost - opt ) < 1e-9 ) ,
+	 sn + "the optimal plan after two compute() at once" );
+  }
+ p.unregister_Solvers( true );
+
+ const auto prs = attach( p , "PRSBSCfg.txt" );
+ auto r = prs.empty() ? nullptr
+                      : dynamic_cast< PlanningRelaxationSolver * >( prs[ 0 ] );
+ const std::string rn = std::string( file ) + ", PlanningRelaxationSolver: ";
+ check( r , rn + "PRSBSCfg.txt" );
+ if( r ) {
+  check_waits( r , Solver::kOK , rn );
+  run_both( r , rn );
+  check( r->get_lb() == 0 , rn + "the bound after two compute() at once" );
   }
  p.unregister_Solvers( true );
  }
@@ -2097,6 +2214,11 @@ int main( int argc , char ** argv )
   test_search( "line.sas" , 3 );
   test_search_max( "gripper.sas" , 7 );
   test_search_max( "line.sas" , 3 );
+  test_concurrent( "gripper.sas" , 7 );
+  test_concurrent( "line.sas" , 3 );
+  check_free_after_throw( "PlanningSearchSolver" );
+  check_free_after_throw( "PlanningRelaxationSolver" );
+  check_free_after_throw( "FastDownwardSolver" );
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

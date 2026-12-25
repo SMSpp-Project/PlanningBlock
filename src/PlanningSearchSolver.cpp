@@ -1904,6 +1904,9 @@ const std::string & PlanningSearchSolver::str_par_idx2str( idx_type idx )
 
 int PlanningSearchSolver::compute( bool changedvars )
 {
+ // the mutex is released however compute() ends, a throw included
+ std::lock_guard< Solver > guard( *this );
+
  if( ! f_pb )
   throw( std::logic_error( "PlanningSearchSolver::compute: no "
 			   "PlanningBlock" ) );

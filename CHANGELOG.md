@@ -519,6 +519,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the sub-`Block`, which `PlanningBlock` never gives, are not in the task
   that the search solves, whose costs are those of the operators
 
+- `compute()` of `PlanningSearchSolver`, `PlanningRelaxationSolver` and
+  `FastDownwardSolver` holds the mutex of the `Solver` until it ends, a
+  throw included, so that a call from another thread waits for it
+
 - `PlanningSearchSolver` has no bound on the states stored with
   `intMaxIter` at `Inf< int >()`, the default of `Solver`, as with 0: a
   `ComputeConfig` with `f_diff` 0, which gives it that default, made the

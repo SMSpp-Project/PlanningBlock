@@ -269,6 +269,9 @@ const std::string & FastDownwardSolver::str_par_idx2str( idx_type idx ) const
 
 int FastDownwardSolver::compute( bool changedvars )
 {
+ // the mutex is released however compute() ends, a throw included
+ std::lock_guard< Solver > guard( *this );
+
  static const std::string _prfx = "FastDownwardSolver::compute: ";
  static std::atomic< unsigned > count = 0;
 
