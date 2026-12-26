@@ -278,6 +278,15 @@ int FastDownwardSolver::compute( bool changedvars )
  if( ! f_pb )
   throw( std::logic_error( _prfx + "no PlanningBlock" ) );
 
+ // the PlanningBlock is only read here (in the task given to the planner
+ // and in the costs of the plan), hence it is read_lock()-ed for the whole
+ // call, unless the identity of this Solver owns it already, and given back
+ // however this method is left: one that cannot be locked is reported by
+ // the return value
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  return( kBlockLocked );
+
  v_plan.clear();
  f_lb = -Inf< OFValue >();
  f_ub = Inf< OFValue >();

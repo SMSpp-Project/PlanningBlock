@@ -478,6 +478,10 @@ class PlanningSearchSolver : public Solver
 
 /*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
  /// searches an optimal plan [see the class comments]
+ /** The PlanningBlock is read_lock()-ed for the whole call, unless the
+  * identity of the Solver owns it already [see Block::is_owned_by()]:
+  * kBlockLocked is returned if it cannot be. */
+
  int compute( bool changedvars = true ) override;
 
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/

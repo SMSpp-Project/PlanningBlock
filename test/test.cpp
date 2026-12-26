@@ -37,7 +37,11 @@
  * another thread holds the Solver waits for it, two threads that call
  * compute() of a PlanningSearchSolver or of a PlanningRelaxationSolver at
  * once both find the optimum, and a compute() that throws leaves the
- * Solver unlocked.
+ * Solver unlocked. PlanningSearchSolver and PlanningRelaxationSolver wait
+ * in compute() for a write lock of the PlanningBlock that another thread
+ * holds, return kBlockLocked under one of another owner in their thread,
+ * go on under one of their identity, and give the PlanningBlock back, also
+ * when compute() throws.
  * On random small tasks, with operators of zero cost among them, the LM-cut
  * heuristic of PlanningLMCut is checked against the optimal cost in every
  * state, each of its landmarks against the plans, and the h^2 mutexes of
@@ -107,6 +111,8 @@
 #include <functional>
 
 #include <iostream>
+
+#include <latch>
 
 #include <map>
 
@@ -1395,8 +1401,8 @@ void test_tables_search( void )
 /// with the identity of the Solver [see Solver::id()]: a PlanningBlock
 /// owned by the entity whose identity is lent to the Solver is solved, on 1
 /// and on 2 workers, and stays owned, while one owned by another entity of
-/// the same thread makes compute() throw std::runtime_error and is left to
-/// that entity, and is solved again once free
+/// the same thread makes compute() return kBlockLocked and is left to that
+/// entity, and is solved again once free
 
 void test_copy_locked( const char * file , double opt )
 {
@@ -1445,18 +1451,15 @@ void test_copy_locked( const char * file , double opt )
 
  s->set_par( Solver::intMaxThread , 1 );
  check( p.lock( & owner ) , sn + "owned, lock() failed" );
- std::string what;
+ int st = Solver::kError;
  try {
-  s->compute();
-  }
- catch( std::runtime_error & e ) {
-  what = e.what();
+  st = s->compute();
   }
  catch( std::exception & e ) {
   check( false , sn + "owned: " + e.what() );
   }
- check( what.find( "unable to lock" ) != std::string::npos ,
-	sn + "owned, no std::runtime_error (" + what + ")" );
+ check( st == Solver::kBlockLocked , sn + "owned, no kBlockLocked (" +
+	std::to_string( st ) + ")" );
  const bool owned = p.is_owned_by( & owner );
  check( owned , sn + "owned, the PlanningBlock is taken from its owner" );
  if( owned )
@@ -2984,6 +2987,108 @@ void test_search_max( const char * file , double opt )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the lock of \p pb in the compute() of \p s, which returns \p status
+
+void test_lock( PlanningBlock & pb , Solver * s , int status ,
+		const std::string & sn )
+{
+ int other = 0;  // the identity of another owner
+
+ // a write lock of another thread: compute() waits until it is given back
+ {
+  std::latch held( 1 );
+  std::latch release( 1 );
+  std::atomic< bool > done = false;
+  bool locked = false;
+  int st = Solver::kUnEval;
+  std::thread holder( [ & ]() {
+   locked = pb.lock( & other );
+   held.count_down();
+   release.wait();
+   if( locked )
+    pb.unlock( & other );
+   } );
+  held.wait();
+  std::thread solver( [ & ]() {
+   st = s->compute();
+   done = true;
+   } );
+  std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
+  const bool waited = ! done;
+  release.count_down();
+  holder.join();
+  solver.join();
+  check( locked && waited && ( st == status ) ,
+	 sn + "waits for the lock of another thread" );
+  }
+
+ // a write lock of another owner in this thread
+ check( pb.lock( & other ) , sn + "the PlanningBlock locked" );
+ check( s->compute() == Solver::kBlockLocked ,
+	sn + "kBlockLocked under the lock of another owner" );
+ pb.unlock( & other );
+
+ // a write lock of the identity of the Solver, as lent to it
+ check( pb.lock( s->id() ) , sn + "the PlanningBlock locked by its id" );
+ check( ( s->compute() == status ) && pb.is_owned_by( s->id() ) ,
+	sn + "goes on under the lock of its identity" );
+ pb.unlock( s->id() );
+
+ // the PlanningBlock is free after compute()
+ const bool free = pb.lock( & other );
+ check( free , sn + "gives the PlanningBlock back" );
+ if( free )
+  pb.unlock( & other );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void test_lock( const char * file )
+{
+ const std::string sn = std::string( file ) + ", the lock in compute() of ";
+
+ PlanningBlock p;
+ load( p , file );
+ for( auto [ cfg , name ] : { std::pair( "PSSBSCfg-Max.txt" ,
+					 "PlanningSearchSolver: " ) ,
+			      std::pair( "PRSBSCfg.txt" ,
+					 "PlanningRelaxationSolver: " ) } ) {
+  const auto slvs = attach( p , cfg );
+  check( ! slvs.empty() , sn + cfg );
+  if( ! slvs.empty() )
+   test_lock( p , slvs.front() , Solver::kOK , sn + name );
+  p.unregister_Solvers( true );
+  }
+
+ // an exception of compute() gives the PlanningBlock and the Solver back
+ const auto bad = attach( p , "PSSBSCfg-Bad.txt" );
+ bool thrown = false;
+ try {
+  if( ! bad.empty() )
+   bad.front()->compute();
+  }
+ catch( std::invalid_argument & ) {
+  thrown = true;
+  }
+ int other = 0;
+ const bool free = p.lock( & other );
+ if( free )
+  p.unlock( & other );
+ bool solver_free = false;
+ if( ! bad.empty() ) {
+  std::thread t( [ & ]() {
+   solver_free = bad.front()->try_lock();
+   if( solver_free )
+    bad.front()->unlock();
+   } );
+  t.join();
+  }
+ check( thrown && free && solver_free ,
+	sn + "PlanningSearchSolver: an exception gives both back" );
+ p.unregister_Solvers( true );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -3049,6 +3154,7 @@ int main( int argc , char ** argv )
   check_free_after_throw( "PlanningSearchSolver" );
   check_free_after_throw( "PlanningRelaxationSolver" );
   check_free_after_throw( "FastDownwardSolver" );
+  test_lock( "gripper.sas" );
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );

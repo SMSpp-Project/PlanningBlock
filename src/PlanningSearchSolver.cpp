@@ -2107,6 +2107,14 @@ int PlanningSearchSolver::compute( bool changedvars )
   throw( std::logic_error( "PlanningSearchSolver::compute: no "
 			   "PlanningBlock" ) );
 
+ // the PlanningBlock is only read here (the heuristics work on copies of
+ // it), hence it is read_lock()-ed for the whole call, unless the identity
+ // of this Solver owns it already, and given back however this method is
+ // left: one that cannot be locked is reported by the return value
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  return( kBlockLocked );
+
  v_plan.clear();
  v_blocked.clear();
  f_lb = -Inf< OFValue >();

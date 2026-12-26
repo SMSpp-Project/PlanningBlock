@@ -243,6 +243,11 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
 
 /*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
  /// bounds the plans with the current prefix [see the class comments]
+ /** The PlanningBlock is read_lock()-ed, unless the identity of the Solver
+  * owns it already [see Block::is_owned_by()], as long as it is read here,
+  * and given back before the inner Solver is attached and run, since that
+  * Solver locks it itself: kBlockLocked is returned if it cannot be. */
+
  int compute( bool changedvars = true ) override;
 
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/
