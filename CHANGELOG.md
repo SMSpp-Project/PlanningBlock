@@ -577,9 +577,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `test_worker_copy` checks the structure of every copy on 1 and on 2
   workers
 
-- the copy of the `PlanningBlock` that each worker of
-  `PlanningSearchSolver` makes for its inner `Solver` is made with the
-  `PlanningBlock` `read_lock()`-ed with the identity of the
+- each worker of `PlanningSearchSolver` makes the copy of the
+  `PlanningBlock` for its inner `Solver` with the `PlanningBlock`
+  `read_lock()`-ed with the identity of the
   `PlanningSearchSolver`, unless it owns it already, and `compute()` throws
   `std::runtime_error` if it cannot: `get_R3_Block()` read it with no lock
   while another `Solver` could write it; `test_copy_locked` checks a
