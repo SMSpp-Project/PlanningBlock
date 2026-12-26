@@ -533,6 +533,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   miconic s10-2)
 
 - the copy of the `PlanningBlock` that each worker of
+  `PlanningSearchSolver` makes has the structure and the options that the
+  `PlanningBlock` has, also when they have been changed after its
+  `BlockConfig` was applied: the copy applied a clone of the `BlockConfig`,
+  which decides the structure again from it, so that its inner `Solver`
+  bounded the states on another structure; the new
+  `PlanningBlock::get_configured_copy()` gives the copy of `get_R3_Block()`
+  with a clone of the `BlockConfig` that is not applied, and
+  `test_worker_copy` checks the structure of every copy on 1 and on 2
+  workers
+
+- the copy of the `PlanningBlock` that each worker of
   `PlanningSearchSolver` makes for its inner `Solver` is made with the
   `PlanningBlock` `read_lock()`-ed with the identity of the
   `PlanningSearchSolver`, unless it owns it already, and `compute()` throws
