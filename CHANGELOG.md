@@ -535,13 +535,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - the saturated cost partitionings of `PlanningSearchSolver` over the
   Cartesian abstractions (`intPSSHeur` 4 and 5, `intPSSMaxSCP` 4 and 5) are
-  admissible: the Cartesian abstractions of PBeFS, at `96bdaeb`, export the
-  self-loops of the operators that also move, without which the saturated
-  cost of an operator could be below 0 and the costs left to the next
-  abstractions above the costs, so that the plans could be costlier than
-  the optimal ones (e.g., 50 instead of 48 on logistics00
-  probLOGISTICS-11-0, 12 instead of 11 on rovers p03, 33 instead of 32 on
-  miconic s10-2)
+  admissible. The abstraction of a landmark l that is not a fact of the
+  goal is not an abstraction of the task: its saturated cost of an
+  operator that only moves away from l was below 0 (e.g., -2 for an
+  operator that achieves the goal and undoes l), the costs left to the
+  next abstractions were above the costs, and the heuristic exceeded the
+  optimal cost already in the initial state; in a state where l is behind,
+  it also charged the cost of making l true again. Its distances now count
+  only on the states whose facts are all possibly before l, of which every
+  plan makes l true, the others mapping to one more abstract state, a goal
+  with a self-loop of every operator, which keeps its saturated costs
+  `>= 0`. The plans were costlier than the optimal ones (50 instead of 48
+  on logistics00 probLOGISTICS-11-0, with A* and HDA*, with the stubborn
+  sets and without). The Cartesian abstractions of PBeFS, at `96bdaeb`,
+  also export the self-loops of the operators that also move, without
+  which the saturated costs of the abstractions of the facts of the goal
+  could be below 0 where they should not. The unit test runs A* with
+  `intPSSHeur` 4 and 5 (`PSSBSCfg-Stubborn.txt`) against a Dijkstra on 400
+  random small tasks and on the task of two variables where the landmark
+  gave 5 for 4
 
 - the copy of the `PlanningBlock` that each worker of
   `PlanningSearchSolver` makes has the structure and the options that the

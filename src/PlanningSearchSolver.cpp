@@ -422,6 +422,15 @@ constexpr std::uint64_t kMaxSCPTotal = std::uint64_t( 1 ) << 24;
 /// the states sampled to choose the orders of the cost partitioning
 constexpr std::size_t kSCPSamples = 1000;
 
+/// the subtasks of the Cartesian abstractions of a task, with the gates of
+/// those of the landmarks [see subtasks()]
+struct CartesianSubtasks {
+ std::vector< pbefs::CartesianSubtask > tasks;  ///< the subtasks
+ /// by subtask, the facts possibly before its landmark, empty for a fact
+ /// of the goal: the entry d of the row v is 1 if v = d is one of them
+ std::vector< std::vector< std::vector< char > > > before;
+ };
+
 /// the subtasks of the Cartesian abstractions of the landmark subtasks of
 /// task (Seipp and Helmert, JAIR 2018): the goal of one fact each, the fact
 /// landmarks of task not true in its initial state and the facts of its
@@ -429,47 +438,60 @@ constexpr std::size_t kSCPSamples = 1000;
 /// facts first) and then by variable and value; the initial states are the
 /// initial state of task, or with pbinit, for a landmark l not true in it,
 /// the Cartesian set of the facts possibly before l [see
-/// PlanningFactLandmarks::possibly_before()]
-std::vector< pbefs::CartesianSubtask > subtasks( const PlanningSASTask & task ,
-						 bool pbinit )
+/// PlanningFactLandmarks::possibly_before()]; the facts possibly before
+/// each landmark that is not a fact of the goal are given as well, since
+/// its abstraction counts only on the states made of them [see
+/// SCPHeuristic]
+CartesianSubtasks subtasks( const PlanningSASTask & task , bool pbinit )
 {
  using Fact = PlanningSASTask::Fact;
  const PlanningFactLandmarks lm( task );
- std::vector< Fact > f;
+ std::vector< Fact > f , goal;
  for( std::size_t i = 0 ; i < lm.landmarks().size() ; ++i )
   if( ! lm.initially_true( i ) )
    f.push_back( lm.landmarks()[ i ] );
  task.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t d ) {
   f.push_back( { v , d } );
+  goal.push_back( { v , d } );
   } );
+ const auto less = []( const Fact & a , const Fact & b ) {
+  return( ( a.var < b.var ) || ( ( a.var == b.var ) &&
+				 ( a.value < b.value ) ) );
+  };
+ const auto same = []( const Fact & a , const Fact & b ) {
+  return( ( a.var == b.var ) && ( a.value == b.value ) );
+  };
  std::sort( f.begin() , f.end() , [ & ]( const Fact & a , const Fact & b ) {
   const auto la = lm.layer( a ) , lb = lm.layer( b );
   if( la != lb )
    return( la > lb );
-  return( ( a.var < b.var ) || ( ( a.var == b.var ) &&
-				 ( a.value < b.value ) ) );
+  return( less( a , b ) );
   } );
- f.erase( std::unique( f.begin() , f.end() , []( const Fact & a ,
-						  const Fact & b ) {
-  return( ( a.var == b.var ) && ( a.value == b.value ) );
-  } ) , f.end() );
- std::vector< pbefs::CartesianSubtask > g( f.size() );
+ f.erase( std::unique( f.begin() , f.end() , same ) , f.end() );
+ std::sort( goal.begin() , goal.end() , less );
+ CartesianSubtasks g;
+ g.tasks.resize( f.size() );
+ g.before.resize( f.size() );
  for( std::size_t i = 0 ; i < f.size() ; ++i ) {
   const pbefs::FactoredFact ff{ f[ i ].var , f[ i ].value };
-  g[ i ].goal = pbefs::CartesianGoal::of_facts(
-		  task.num_variables() ,
-		  std::span< const pbefs::FactoredFact >( & ff , 1 ) );
+  g.tasks[ i ].goal = pbefs::CartesianGoal::of_facts(
+		       task.num_variables() ,
+		       std::span< const pbefs::FactoredFact >( & ff , 1 ) );
   const auto l = lm.layer( f[ i ] );
-  if( ( ! pbinit ) || ( ! lm.solvable() ) || ( l == 0 ) ||
+  if( ( ! lm.solvable() ) || ( l == 0 ) ||
       ( l == PlanningFactLandmarks::kUnreached ) )
    continue;                         // from the initial state of task
-  const auto pb = lm.possibly_before( task , f[ i ] );
-  g[ i ].init = pbefs::CartesianSet::any( task.num_variables() );
-  for( std::uint32_t v = 0 ; v < pb.size() ; ++v )
-   if( std::find( pb[ v ].begin() , pb[ v ].end() , 0 ) != pb[ v ].end() )
-    for( std::uint32_t d = 0 ; d < pb[ v ].size() ; ++d )
-     if( pb[ v ][ d ] )
-      g[ i ].init.values[ v ].push_back( d );
+  auto pb = lm.possibly_before( task , f[ i ] );
+  if( pbinit ) {
+   g.tasks[ i ].init = pbefs::CartesianSet::any( task.num_variables() );
+   for( std::uint32_t v = 0 ; v < pb.size() ; ++v )
+    if( std::find( pb[ v ].begin() , pb[ v ].end() , 0 ) != pb[ v ].end() )
+     for( std::uint32_t d = 0 ; d < pb[ v ].size() ; ++d )
+      if( pb[ v ][ d ] )
+       g.tasks[ i ].init.values[ v ].push_back( d );
+   }
+  if( ! std::binary_search( goal.begin() , goal.end() , f[ i ] , less ) )
+   g.before[ i ] = std::move( pb );
   }
  return( g );
  }
@@ -480,6 +502,30 @@ std::vector< pbefs::CartesianSubtask > subtasks( const PlanningSASTask & task ,
 /// its landmark and goal subtasks, or both; the store of their tables, with
 /// the factored view and the maps that it reads, the abstractions being
 /// freed once the orders are computed
+/** The abstraction of a landmark l that is not a fact of the goal is not
+ * an abstraction of the task, whose goal need not make l true: its goal
+ * distances bound the cost of reaching l, which a plan from a state s needs
+ * only if l is not yet behind it. They are then counted only on the states
+ * made of facts possibly before l [see
+ * PlanningFactLandmarks::possibly_before()], i.e., reached by the relaxed
+ * exploration from s0 with no operator that achieves l: since l is a
+ * landmark of h^m with m = 1, these facts do not make the goal true, nor
+ * does any state that they reach without such an operator, so that every
+ * plan from s makes l true, its states staying among them until then. Each
+ * other state maps to one more abstract state, a goal with a self-loop of
+ * every operator that is not irrelevant, whose distance is thus 0 and
+ * whose self-loops make the saturated costs of the abstraction \f$ \geq 0
+ * \f$: the cost of the part of the plan after l, which the abstraction does
+ * not see, is then \f$ \geq 0 \f$, and the distance of s is at most the
+ * cost of the whole plan under the costs given to the abstraction. Counted
+ * on every state, with no such self-loops, the abstraction of l would give
+ * an operator that only moves away from l a saturated cost below 0, and
+ * the abstractions after it costs above those of the operators: on x in
+ * { 0 , 1 }, y in { 0 , 1 }, goal y = 1, operators x 0 -> 1 of cost 2,
+ * x = 1 and y 0 -> 1 to x = 0 of cost 2, x = 1 and y 0 -> 1 of cost 3, the
+ * landmark x = 1 gives the second operator -2, that of y = 1 sees it cost
+ * 4, and the heuristic of s0 is 5 for an optimal cost of 4. */
+
 class SCPHeuristic {
  public:
 
@@ -544,13 +590,15 @@ class SCPHeuristic {
      pats.push_back( std::move( p ) );
   const std::size_t np = proj.size();
   if( cartesian ) {
-   const auto sub = subtasks( task , pbinit );
+   auto sub = subtasks( task , pbinit );
    auto cart = pbefs::additive_cartesian(
-		  d , std::span< const pbefs::CartesianSubtask >( sub ) , c ,
-		  limits );
-   for( auto & a : cart ) {
-    if( keep( a.explicit_abstraction() ) )
-     v_cart.push_back( a.map() );
+		  d , std::span< const pbefs::CartesianSubtask >( sub.tasks ) ,
+		  c , limits );
+   for( std::size_t i = 0 ; i < cart.size() ; ++i ) {
+    auto & a = cart[ i ];
+    GatedMap g( a.map() , sub.before[ i ] , a.size() );
+    if( keep( g.gated() ? gated( a , g ) : a.explicit_abstraction() ) )
+     v_cart.push_back( std::move( g ) );
     a.release_transitions();
     }
    }
@@ -673,6 +721,62 @@ class SCPHeuristic {
 
  private:
 
+ /// the map of a Cartesian abstraction, gated by the facts possibly before
+ /// its landmark if any [see the comments of the class]: a state with
+ /// another value of some variable maps to the abstract state out
+ class GatedMap {
+  public:
+
+  GatedMap( CartMap map , const std::vector< std::vector< char > > & before ,
+	    std::uint64_t out ) : f_map( std::move( map ) ) , f_out( out ) {
+   for( std::uint32_t v = 0 ; v < before.size() ; ++v )
+    if( std::find( before[ v ].begin() , before[ v ].end() , 0 ) !=
+	before[ v ].end() )
+     v_before.emplace_back( v , before[ v ] );
+   f_gated = ! before.empty();
+   }
+
+  /// true if the map is gated
+  [[nodiscard]] bool gated( void ) const { return( f_gated ); }
+
+  /// the abstract state out of the states not possibly before
+  [[nodiscard]] std::uint64_t out( void ) const { return( f_out ); }
+
+  [[nodiscard]] std::uint64_t operator()( const TaskState & s ) const {
+   for( const auto & [ v , b ] : v_before )
+    if( ! b[ s[ v ] ] )
+     return( f_out );
+   return( f_map( s ) );
+   }
+
+  private:
+
+  CartMap f_map;                ///< the map of the abstraction
+  std::uint64_t f_out;          ///< the abstract state of the others
+  bool f_gated = false;         ///< there is a landmark
+  /// the variables some of whose values are not possibly before, with the
+  /// values that are
+  std::vector< std::pair< std::uint32_t , std::vector< char > > > v_before;
+  };
+
+ /// the export of the Cartesian abstraction a with the gate of g: one more
+ /// abstract state g.out(), a goal with a self-loop of every operator that
+ /// is not irrelevant [see the comments of the class]
+ static Projection gated( const pbefs::CartesianAbstraction<
+			   SASFactoredView > & a , const GatedMap & g ) {
+  auto x = a.labelled_transitions();
+  const int out = int( g.out() );         // the states of a, x.n
+  x.n = out + 1;
+  x.goal.resize( std::size_t( x.n ) , 0 );
+  x.goal[ std::size_t( out ) ] = 1;
+  for( std::size_t l = 0 ; l < x.tr.size() ; ++l )
+   if( ! x.irrelevant[ l ] )
+    x.tr[ l ].emplace_back( out , out );
+  return( Projection( x , [ g ]( const TaskState & s ) {
+   return( g( s ) );
+   } ) );
+  }
+
  /// true if the abstraction a, of goal distances h, gives 0 in the image
  /// of s0 and at both ends of each transition, i.e., for a projection, in
  /// each of its states reached from the image of s0 [see
@@ -693,7 +797,7 @@ class SCPHeuristic {
 
  std::unique_ptr< SASFactoredView > f_view;  ///< the factored view
  std::unique_ptr< Maps > f_maps;             ///< the maps of the patterns
- std::vector< CartMap > v_cart;              ///< those of the Cartesian ones
+ std::vector< GatedMap > v_cart;             ///< those of the Cartesian ones
  std::unique_ptr< Store > f_store;           ///< the tables
  std::vector< std::vector< char > > v_dead;  ///< the dead abstract states
  bool f_anydead = false;                     ///< some is a dead end

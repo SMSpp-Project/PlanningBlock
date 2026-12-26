@@ -205,18 +205,24 @@ namespace SMSpp_di_unipi_it
  * the initial state with no operator that achieves l [see
  * PlanningFactLandmarks::possibly_before()], which includes the initial
  * state; with 0, and for the facts of the goal true in the initial state,
- * from the initial state alone. No abstract state is pruned either way, so
- * that the goal distances are admissible on every state. The orders are
- * then chosen over all of them as with intPSSHeur 3. intPSSHeur
- * 5 puts the projections of intPSSHeur 3 and the Cartesian abstractions of
- * intPSSHeur 4 in one store, each order being over all of them, and the
- * heuristic is the maximum over the orders. With intPSSDeadEnds 1 (the
- * default) and intPSSHeur 3 to 5, the abstract states of the abstractions
- * that reach no abstract goal are the dead ends of the dead-end store, and
- * the search does not generate the states that map to one of them: they
- * are dropped before being stored, instead of being stored as closed
- * nodes; with 0, or another intPSSHeur, the search stores them as closed
- * nodes, by their infinite heuristic.
+ * from the initial state alone. No abstract state is pruned either way.
+ * The goal distances of a landmark l that is not a fact of the goal count
+ * only on the states whose facts are all possibly before l, the others
+ * mapping to one more abstract state, a goal with a self-loop of every
+ * operator, so that the saturated costs of the abstraction are \f$ \geq 0
+ * \f$: every plan from such a state makes l true, the part of it after l
+ * costs \f$ \geq 0 \f$ under them, and the sum over the abstractions is
+ * admissible on every state (a plan from a state where l is behind need not
+ * make l true again). The orders are then chosen over all of them as with
+ * intPSSHeur 3. intPSSHeur 5 puts the projections of intPSSHeur 3 and the
+ * Cartesian abstractions of intPSSHeur 4 in one store, each order being
+ * over all of them, and the heuristic is the maximum over the orders. With
+ * intPSSDeadEnds 1 (the default) and intPSSHeur 3 to 5, the abstract
+ * states of the abstractions that reach no abstract goal are the dead ends
+ * of the dead-end store, and the search does not generate the states that
+ * map to one of them: they are dropped before being stored, instead of
+ * being stored as closed nodes; with 0, or another intPSSHeur, the search
+ * stores them as closed nodes, by their infinite heuristic.
  *
  * With intPSSMaxSCP 3, 4 or 5 (0, the default, for none) and intPSSHeur 0
  * to 2, the store of the saturated cost partitionings of intPSSHeur 3, 4

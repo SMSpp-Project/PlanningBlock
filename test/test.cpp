@@ -1609,15 +1609,16 @@ void test_h2( void )
 
 /*--------------------------------------------------------------------------*/
 /// the PlanningSearchSolver of PSSBSCfg-Stubborn.txt (A* with the strong
-/// stubborn sets and without, HDA* on two workers with them) on the task of
-/// pb, whose optimal cost is opt (+inf if it has no plan): each finds a plan
-/// of cost opt, or no plan if there is none
+/// stubborn sets and without, HDA* on two workers with them, A* with the
+/// saturated cost partitionings of intPSSHeur 4 and 5) on the task of pb,
+/// whose optimal cost is opt (+inf if it has no plan): each finds a plan of
+/// cost opt, or no plan if there is none
 
 void stubborn_search( PlanningBlock & pb , double opt ,
 		      const std::string & sn )
 {
  const auto slvs = attach( pb , "PSSBSCfg-Stubborn.txt" );
- check( slvs.size() == 3 , sn + "PSSBSCfg-Stubborn.txt" );
+ check( slvs.size() == 5 , sn + "PSSBSCfg-Stubborn.txt" );
  for( auto slv : slvs ) {
   auto s = dynamic_cast< PlanningSearchSolver * >( slv );
   if( ! s ) {
@@ -1629,7 +1630,9 @@ void stubborn_search( PlanningBlock & pb , double opt ,
                          std::to_string( s->get_int_par( Solver::intMaxThread )
 					 ) + " workers, intPSSStubborn " +
                          std::to_string( s->get_int_par( PSS::intPSSStubborn )
-					 ) + ": ";
+					 ) + ", intPSSHeur " +
+                         std::to_string( s->get_int_par( PSS::intPSSHeur ) ) +
+                         ": ";
   const int st = s->compute();
   double cost = -1;
   if( opt == Inf< double >() )
@@ -1657,7 +1660,16 @@ void stubborn_search( PlanningBlock & pb , double opt ,
 /// whose enabler u = 1 starts the optimal plan, and keeping only v -> 1
 /// gives cost 6; in the second (cost 4) v -> 1 disables an operator that
 /// asks v = 0 and u = 1, v cannot go back to 0, and keeping only v -> 1
-/// leaves no plan
+/// leaves no plan. The searches with the saturated cost partitionings over
+/// the Cartesian abstractions run on the same tasks, and on one where the
+/// abstraction of a landmark that is not a fact of the goal overestimated
+/// [see the comments of SCPHeuristic in PlanningSearchSolver.cpp]: x and y
+/// in { 0 , 1 }, both 0 at the start, goal y = 1, operators "go" x 0 -> 1
+/// (cost 2), "fetch" x 1 -> 0 and y 0 -> 1 (cost 2), "load" x = 1 and y 0 ->
+/// 1 (cost 3); the landmark x = 1 gave "fetch" the saturated cost -2, the
+/// abstraction of y = 1 then saw it cost 4, the heuristic of the initial
+/// state was 5 and A* returned "go", "load" of cost 5 instead of "go",
+/// "fetch" of cost 4
 
 void test_stubborn_sets( void )
 {
@@ -1687,6 +1699,17 @@ void test_stubborn_sets( void )
 	    Op{ "h" , { { 2 , 0 } , { 3 , 1 } } , { { 1 , -1 , 1 } } , 1 } ,
 	    Op{ "u" , {} , { { 3 , -1 , 1 } } , 1 } } );
   stubborn_search( p , 4 , sn + "an operator not applicable disabled, " );
+  }
+
+ // the landmark x = 1 that is not in the goal: variables x , y
+ {
+  using Op = PlanningBlock::Operator;
+  PlanningBlock p;
+  p.load( { 2 , 2 } , { 0 , 0 } , { { 1 , 1 } } ,
+	  { Op{ "go" , {} , { { 0 , 0 , 1 } } , 2 } ,
+	    Op{ "fetch" , {} , { { 0 , 1 , 0 } , { 1 , 0 , 1 } } , 2 } ,
+	    Op{ "load" , { { 0 , 1 } } , { { 1 , 0 , 1 } } , 3 } } );
+  stubborn_search( p , 4 , sn + "a landmark not in the goal, " );
   }
 
  std::mt19937 rng( 25122026 );
