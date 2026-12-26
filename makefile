@@ -20,6 +20,7 @@
 #   Output: $(PBkOBJ)    = the final object(s) / library                     #
 #           $(PBkH)      = the .h files to include                           #
 #           $(PBkINC)    = the -I$( source directory )                       #
+#           $(PBkBPLIB)  = Boost.Filesystem, for Boost.Process below 1.80    #
 #                                                                            #
 #                             Antonio Frangioni                              #
 #                         Dipartimento di Informatica                        #
@@ -51,6 +52,20 @@ ifeq ($(wildcard $(PBkBOOST)/boost/process/v1/child.hpp),)
 PBkBPH = $(filter-out %/v2.hpp,$(wildcard $(PBkBOOST)/boost/process/*.hpp))
 PBkSHIMH = $(addprefix $(PBkSHIM)/boost/process/v1/,$(notdir $(PBkBPH)))
 PBkINC += -I$(PBkSHIM)
+endif
+
+# Boost.Process takes its paths from the std::filesystem from Boost 1.80 on,
+# where BOOST_PROCESS_USE_STD_FS selects it, and from the compiled
+# Boost.Filesystem before, which $(PBkBPLIB) links from the lib directory
+# beside the headers, as in the CMake build
+PBkBOOSTV = $(shell sed -n 's/^.define BOOST_VERSION //p' \
+	$(PBkBOOST)/boost/version.hpp)
+ifeq ($(shell test 0$(PBkBOOSTV) -ge 108000 && echo y),y)
+PBkBPDEF = -DBOOST_PROCESS_USE_STD_FS
+PBkBPLIB =
+else
+PBkBPDEF =
+PBkBPLIB = -L"$(dir $(PBkBOOST))lib" -lboost_filesystem
 endif
 
 PBkH   = $(PBkSDR)/include/PlanningBlock.h \
@@ -107,7 +122,7 @@ $(PBkSDR)/obj/FastDownwardSolver.o: $(PBkSDR)/src/FastDownwardSolver.cpp \
 	$(PBkSDR)/include/PlanningBlock.h $(PBkSHIMH) $(MCFBkH) $(SMS++H) \
 	$(SMS++OBJ)
 	$(CC) -c $(PBkSDR)/src/FastDownwardSolver.cpp -o $@ \
-	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
+	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(PBkBPDEF) $(SW)
 
 $(PBkSDR)/obj/PlanningSASTask.o: $(PBkSDR)/src/PlanningSASTask.cpp \
 	$(PBkSDR)/include/PlanningSASTask.h \

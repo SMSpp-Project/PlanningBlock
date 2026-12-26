@@ -52,8 +52,9 @@ namespace SMSpp_di_unipi_it
  *                   <dir>/output.sas --search <strFDSearch>
  *
  * with the files in a directory <dir> of its own, given by their absolute
- * paths. The driver is started as a process with these arguments, with no
- * shell in between: strFDSearch is one argument as it is, and strFDOptions
+ * paths. The driver is started as a process with these arguments, by
+ * Boost.Process (on the compiled Boost.Filesystem below Boost 1.80, which
+ * the build then links), with no shell in between: strFDSearch is one argument as it is, and strFDOptions
  * (empty by default) is split at white space into as many arguments, each
  * passed as it is, so that an option and its value are written separated by
  * a space (e.g., "--search-memory-limit 2G"), no quote is removed, and a

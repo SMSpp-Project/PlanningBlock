@@ -112,9 +112,12 @@ follows is about building the module yourself.
   `FETCHCONTENT_SOURCE_DIR_PBEFS` and `FETCHCONTENT_SOURCE_DIR_ADS` give
   their sources or installations; the
   makefiles find them at `PBeFS_ROOT` and `ADS_ROOT`.
-- Boost 1.80 or later, whose header-only Process library starts the driver
-  of Fast Downward for `FastDownwardSolver` (on a Boost older than 1.86 the
-  build writes a shim of its own for `boost/process/v1`).
+- Boost, from 1.72 as SMS++, whose Process library starts the driver of
+  Fast Downward for `FastDownwardSolver`: it is header-only from Boost 1.80,
+  while an older Boost needs its compiled Filesystem library as well (e.g.,
+  the package `libboost-filesystem-dev`), which the build then links; on a
+  Boost older than 1.86 the build writes a shim of its own for
+  `boost/process/v1`.
 
 ### Build and install with CMake
 

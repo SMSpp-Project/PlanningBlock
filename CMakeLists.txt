@@ -59,10 +59,29 @@ endif ()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/PBeFS.cmake)
 pb_fetch_pbefs()
 
-# FastDownwardSolver runs the driver of the planner by Boost.Process,
-# header-only on the std::filesystem from Boost 1.80 [see
-# src/FastDownwardSolver.cpp]
-find_package(Boost 1.80 REQUIRED)
+# FastDownwardSolver runs the driver of the planner by Boost.Process 1,
+# header-only, which takes its paths from the std::filesystem from Boost 1.80
+# on, where BOOST_PROCESS_USE_STD_FS selects it (boost/process/filesystem.hpp
+# is there only from 1.80), and from the compiled Boost.Filesystem before:
+# the floor of Boost is that of SMS++, and below 1.80 the library links
+# Boost::filesystem [see src/FastDownwardSolver.cpp]
+find_package(Boost 1.72 REQUIRED)
+if ("${Boost_VERSION_MAJOR}.${Boost_VERSION_MINOR}" VERSION_LESS 1.80)
+    find_package(Boost 1.72 OPTIONAL_COMPONENTS filesystem)
+    if (NOT TARGET Boost::filesystem)
+        message(FATAL_ERROR "PlanningBlock: Boost ${Boost_VERSION} needs its "
+                "compiled Filesystem library for Boost.Process (e.g., the "
+                "package libboost-filesystem-dev), which Boost 1.80 or later "
+                "does not need")
+    endif ()
+    set(PLANNINGBLOCK_BOOST_FILESYSTEM ON)
+    set(PLANNINGBLOCK_BOOST_PROCESS_LIB Boost::filesystem)
+    set(PLANNINGBLOCK_BOOST_PROCESS_DEF)
+else ()
+    set(PLANNINGBLOCK_BOOST_FILESYSTEM OFF)
+    set(PLANNINGBLOCK_BOOST_PROCESS_LIB)
+    set(PLANNINGBLOCK_BOOST_PROCESS_DEF BOOST_PROCESS_USE_STD_FS)
+endif ()
 
 # ----- Compatibility shim for Boost.Process 1 ------------------------------ #
 # The sources include Boost.Process 1 from boost/process/v1, where Boost has
@@ -179,11 +198,15 @@ target_link_libraries(${modName} PUBLIC ${modNamespace}::SMS++
 target_include_directories(${modName} SYSTEM PRIVATE
         ${pbefs_SOURCE_DIR}/include ${ads_SOURCE_DIR}/include)
 
-# only the sources include Boost.Process, so the shim is not installed
+# only the sources include Boost.Process, so the shim is not installed, and
+# Boost.Filesystem is found again by the package configuration file
 if (EXISTS ${PLANNINGBLOCK_BOOST_SHIM_DIR})
     target_include_directories(${modName} PRIVATE
             ${PLANNINGBLOCK_BOOST_SHIM_DIR})
 endif ()
+target_compile_definitions(${modName} PRIVATE
+        ${PLANNINGBLOCK_BOOST_PROCESS_DEF})
+target_link_libraries(${modName} PRIVATE ${PLANNINGBLOCK_BOOST_PROCESS_LIB})
 
 # This alias is defined so that executables in this same project can use
 # the library with this notation.

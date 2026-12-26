@@ -542,6 +542,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the module builds again with the Boost of SMS++ (1.72 or later), and not
+  only with Boost 1.80 or later, which the use of Boost.Process by
+  `FastDownwardSolver` required for the whole module: Boost.Process takes
+  its paths from the `std::filesystem` (`BOOST_PROCESS_USE_STD_FS`) only
+  from Boost 1.80 on, and from the compiled Boost.Filesystem before, which
+  CMake and the makefiles now link below 1.80 (and the package
+  configuration file finds), so that `FastDownwardSolver` is built on every
+  Boost that the rest of the module takes, Boost 1.74 of Debian 12 and
+  Ubuntu 22.04 and 1.75 of RHEL 9 among them
+
+- `makefile-s` includes the makefiles of PBeFS and ADS, as `makefile-c`
+  does, so that the makefile of the unit test finds their headers for
+  `PlanningSearchSolver`
+
 - `FastDownwardSolver::compute()` starts the driver of the planner as a
   process by Boost.Process, with its arguments one by one and no shell in
   between, in place of a command line given to `std::system()`, where
@@ -552,8 +566,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   driver, and the driver runs in a process group of its own (a job object on
   Windows), terminated as a whole 10 seconds after `dblMaxTime` should it
   still run, or at `dblMaxTime` where the driver cannot set a time limit
-  (on Windows, where it was not enforced), with `kStopTime`; the module now
-  needs Boost 1.80, with a shim, as `CSPBlock`, for a Boost older than 1.86
+  (on Windows, where it was not enforced), with `kStopTime`; Boost.Process
+  is used, as by `CSPBlock`, with a shim for a Boost older than 1.86
 
 - `PlanningSearchSolver::compute()`, `FastDownwardSolver::compute()` and
   `PlanningRelaxationSolver::compute()` `read_lock()` the `PlanningBlock`

@@ -58,7 +58,7 @@ PBkH := $(PBkH) $(MCFBkH) $(SMS++H)
 PBkINC := $(SMS++INC) $(MCFBkINC) $(PBkINC)
 
 # external libraries for PlanningBlock
-PBkLIB = $(SMS++LIB) $(MCFBkLIB)
+PBkLIB = $(SMS++LIB) $(MCFBkLIB) $(PBkBPLIB)
 
 # the objects as the shared libraries of the module and of those whose
 # objects it takes [see SMS++/lib/makefile-shared]
