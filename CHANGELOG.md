@@ -542,6 +542,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the makefiles also look for the headers of Boost in the directories that
+  the compiler searches by itself, where MSYS2 has them: not finding them,
+  they took Boost for one older than 1.80 and linked `-lboost_filesystem`,
+  which a Boost 1.80 or later does not need and MSYS2 does not have
+
 - the unit test passes to `FastDownwardSolver` an option with its value
   that the driver of Fast Downward takes on every system, `--log-level
   info`, where `--search-memory-limit 2G` made the driver stop on macOS and
