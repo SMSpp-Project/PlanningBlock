@@ -542,6 +542,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the unit test passes to `FastDownwardSolver` an option with its value
+  that the driver of Fast Downward takes on every system, `--log-level
+  info`, where `--search-memory-limit 2G` made the driver stop on macOS and
+  Windows, on which it sets no memory limit; the example of `strFDOptions`
+  in the README and in the documentation of the class is the same
+
 - the module builds again with the Boost of SMS++ (1.72 or later), and not
   only with Boost 1.80 or later, which the use of Boost.Process by
   `FastDownwardSolver` required for the whole module: Boost.Process takes

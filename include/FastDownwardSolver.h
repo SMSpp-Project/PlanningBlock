@@ -54,10 +54,11 @@ namespace SMSpp_di_unipi_it
  * with the files in a directory <dir> of its own, given by their absolute
  * paths. The driver is started as a process with these arguments, by
  * Boost.Process (on the compiled Boost.Filesystem below Boost 1.80, which
- * the build then links), with no shell in between: strFDSearch is one argument as it is, and strFDOptions
- * (empty by default) is split at white space into as many arguments, each
+ * the build then links), with no shell in between: strFDSearch is one
+ * argument as it is, and strFDOptions (empty by default) is split at white
+ * space into as many arguments, each
  * passed as it is, so that an option and its value are written separated by
- * a space (e.g., "--search-memory-limit 2G"), no quote is removed, and a
+ * a space (e.g., "--log-level warning"), no quote is removed, and a
  * character that a shell would read (; | & > $ and the like) reaches the
  * driver as part of an argument. The driver stops itself at the time limit,
  * and the group of its processes is terminated 10 seconds after it, should

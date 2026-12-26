@@ -2894,9 +2894,11 @@ void test_fast_downward( const char * file , double opt ,
 
   // strFDOptions reaches the driver as words, none of them read by a
   // shell: an option and its value separated by a space find the plan, and
-  // a ';' followed by a command does not run the command
+  // a ';' followed by a command does not run the command; the option is one
+  // that the driver takes on any system (it limits no memory on macOS and
+  // Windows, and refuses there --search-memory-limit)
   s->set_par( FastDownwardSolver::strFDOptions ,
-	      std::string( "--search-memory-limit   2G " ) );
+	      std::string( "--log-level   info " ) );
   check( ( s->compute() == Solver::kOK ) &&
 	 ( std::abs( s->get_ub() - opt ) < 1e-9 ) ,
 	 sn + "an option and its value in strFDOptions" );

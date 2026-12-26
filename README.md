@@ -47,7 +47,7 @@ installation scripts of the umbrella with `--toolchain`, a record of
 `toolchains.tsv` of the umbrella, whose compiler builds the planner. The
 driver is started as a process with its arguments one by one and no shell in
 between, so `strFDOptions` is split at white space, each word one argument
-(e.g., `--search-memory-limit 2G`), and `strFDSearch` is one argument as it
+(e.g., `--log-level warning`), and `strFDSearch` is one argument as it
 is; the process group of the driver is terminated if it runs past the time
 limit. `PlanningSearchSolver` finds an
 optimal plan by A* over the states of the task (HDA* on several workers),
