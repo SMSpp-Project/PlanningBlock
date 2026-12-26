@@ -39,6 +39,20 @@ PBkOBJ = $(PBkSDR)/obj/PlanningBlock.o \
 
 PBkINC = -I$(PBkSDR)/include
 
+# compatibility shim for Boost.Process 1, which the sources include from
+# boost/process/v1: a Boost older than 1.86 has it only at the top of
+# boost/process, and for each header there one in $(PBkSHIM) includes it,
+# as in the CMake build [see shim/boost_process_v1.hpp.in]
+PBkBOOST = $(firstword $(foreach d, $(libBOOSTBSCDIR)/include /usr/include \
+	/usr/local/include /opt/homebrew/include /opt/local/include, \
+	$(if $(wildcard $(d)/boost/process.hpp),$(d))))
+PBkSHIM = $(PBkSDR)/obj/boost-shim
+ifeq ($(wildcard $(PBkBOOST)/boost/process/v1/child.hpp),)
+PBkBPH = $(filter-out %/v2.hpp,$(wildcard $(PBkBOOST)/boost/process/*.hpp))
+PBkSHIMH = $(addprefix $(PBkSHIM)/boost/process/v1/,$(notdir $(PBkBPH)))
+PBkINC += -I$(PBkSHIM)
+endif
+
 PBkH   = $(PBkSDR)/include/PlanningBlock.h \
 	$(PBkSDR)/include/PlanningLandmarks.h \
 	$(PBkSDR)/include/PlanningMutexes.h \
@@ -58,6 +72,7 @@ $(eval $(call SMSppMODrule,PBk,$(PBkSDR),PlanningBlock,\
 
 clean::
 	rm -f $(PBkOBJ) $(PBkSDR)/*~
+	rm -rf $(PBkSHIM)
 
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
@@ -89,7 +104,8 @@ $(PBkSDR)/obj/PlanningRelaxationSolver.o: \
 
 $(PBkSDR)/obj/FastDownwardSolver.o: $(PBkSDR)/src/FastDownwardSolver.cpp \
 	$(PBkSDR)/include/FastDownwardSolver.h \
-	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
+	$(PBkSDR)/include/PlanningBlock.h $(PBkSHIMH) $(MCFBkH) $(SMS++H) \
+	$(SMS++OBJ)
 	$(CC) -c $(PBkSDR)/src/FastDownwardSolver.cpp -o $@ \
 	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(SW)
 
@@ -106,5 +122,9 @@ $(PBkSDR)/obj/PlanningSearchSolver.o: \
 	$(PBkSDR)/include/PlanningBlock.h $(MCFBkH) $(SMS++H) $(SMS++OBJ)
 	$(CC) -c $(PBkSDR)/src/PlanningSearchSolver.cpp -o $@ \
 	$(PBkINC) $(MCFBkINC) $(SMS++INC) $(libPBeFSINC) $(libADSINC) $(SW)
+
+$(PBkSHIM)/boost/process/v1/%.hpp: $(PBkSDR)/shim/boost_process_v1.hpp.in
+	mkdir -p $(@D)
+	sed 's|@hdr@|$*.hpp|g' $< > $@
 
 ########################## End of makefile ###################################

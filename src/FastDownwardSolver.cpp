@@ -16,12 +16,23 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <random>
 #include <cmath>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
+
+// Boost.Process 1, header-only on the std::filesystem, from its v1
+// directory [see the shim in CMakeLists.txt for a Boost older than 1.86]
+#define BOOST_PROCESS_USE_STD_FS
+#include <boost/process/v1/args.hpp>
+#include <boost/process/v1/child.hpp>
+#include <boost/process/v1/exe.hpp>
+#include <boost/process/v1/group.hpp>
+#include <boost/process/v1/io.hpp>
+#include <boost/process/v1/search_path.hpp>
 
 #include "FastDownwardSolver.h"
 
@@ -32,6 +43,7 @@
 using namespace SMSpp_di_unipi_it;
 
 namespace fs = std::filesystem;
+namespace bp = boost::process::v1;
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- STATIC MEMBERS -----------------------------*/
@@ -47,18 +59,78 @@ SMSpp_insert_in_factory_cpp_0( FastDownwardSolver );
 
 namespace {
 
-/// a string between double quotes for the shell (that of POSIX, and
-/// cmd.exe on Windows); the paths are given with / [see path_arg()], so
-/// that no \ needs escaping, which cmd.exe would not undo
-std::string quoted( const std::string & s )
+/// the path of the executable \p file, looked for on the PATH if it has no
+/// directory, empty if it is not found or not executable
+fs::path resolve( const std::string & file )
 {
- return( "\"" + s + "\"" );
+ fs::path exe( file );
+ if( ! exe.has_parent_path() )
+  try { exe = bp::search_path( file ); }
+  catch( ... ) { return( fs::path() ); }
+ if( exe.empty() )
+  return( fs::path() );
+
+ std::error_code ec;
+ const auto st = fs::status( exe , ec );
+ const auto x = fs::perms::owner_exec | fs::perms::group_exec |
+                fs::perms::others_exec;
+ if( ec || ( ! fs::is_regular_file( st ) ) ||
+     ( ( st.permissions() & x ) == fs::perms::none ) )
+  return( fs::path() );
+ return( exe );
  }
 
-/// a path between double quotes for the shell, with / as separator
-std::string path_arg( const fs::path & p )
+/// the words of \p s separated by white space, each one an argument
+std::vector< std::string > words( const std::string & s )
 {
- return( quoted( p.generic_string() ) );
+ std::istringstream in( s );
+ std::vector< std::string > w;
+ for( std::string t ; in >> t ; )
+  w.push_back( t );
+ return( w );
+ }
+
+/// runs the executable \p exe with the arguments \p args, with no shell in
+/// between, its standard output and error written into \p log; the process
+/// is terminated, with all those it has started, if it runs for \p maxtime
+/// seconds; returns its exit code if it ended by itself, -1 if it could not
+/// be started, and -2 if it was terminated
+int run_process( const fs::path & exe ,
+		 const std::vector< std::string > & args ,
+		 const fs::path & log , double maxtime )
+{
+ if( exe.empty() )
+  return( -1 );
+
+ // the process in a group of its own, i.e., a process group or a job
+ // object, so that the time limit terminates the whole tree of processes
+ // it starts (the driver runs the translator and the search as children)
+ bp::group grp;
+ bp::child child;
+ const auto start = std::chrono::steady_clock::now();
+ try {
+  child = bp::child( bp::exe = exe.string() , bp::args = args ,
+		     ( bp::std_out & bp::std_err ) > log.string() , grp );
+  }
+ catch( ... ) {  // the process could not be started
+  return( -1 );
+  }
+
+ for( ; ; ) {
+  std::error_code ec;
+  if( ( ! child.running( ec ) ) || ec )  // ended by itself, or no more
+   break;                                // to be waited for
+  const std::chrono::duration< double > el =
+   std::chrono::steady_clock::now() - start;
+  if( el.count() >= maxtime ) {  // the time limit is reached
+   grp.terminate( ec );
+   child.wait( ec );
+   return( -2 );
+   }
+  std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+  }
+
+ return( child.exit_code() );
  }
 
 /// true if the file holds the line
@@ -308,35 +380,55 @@ int FastDownwardSolver::compute( bool changedvars )
    f_pb->write_sas( out , f_scale );
    }
 
-  // no cd into the directory (cmd.exe does not change the drive by it):
-  // the task, the plan and the log are given by their absolute paths
+  // the driver is run with no shell in between, each option one argument
+  // of it, and the task, the plan and the log given by their absolute
+  // paths; with an interpreter the driver is its first argument
   const auto log = dir / "log.txt";
+  const auto python = f_python.empty() ? fs::path() : resolve( f_python );
+  auto driver = resolve( f_driver );
+  if( driver.empty() )  // the interpreter may find it where it is run
+   driver = f_driver;
+  const fs::path exe = f_python.empty() ? driver : python;
+  bool stopped = false;
   const auto run = [ & ]( bool limit ) {
-   std::ostringstream cmd;
+   std::vector< std::string > args;
    if( ! f_python.empty() )
-    cmd << f_python << " ";
-   cmd << path_arg( f_driver ) << " --plan-file "
-       << path_arg( dir / "sas_plan" );
-   if( limit )
-    cmd << " --overall-time-limit "
-	<< std::max( 1L , std::lround( std::ceil( f_maxtime ) ) ) << "s";
-   if( ! f_options.empty() )
-    cmd << " " << f_options;
-   cmd << " " << path_arg( dir / "output.sas" ) << " --search "
-       << quoted( f_search ) << " > " << path_arg( log ) << " 2>&1";
+    args.push_back( driver.string() );
+   args.insert( args.end() ,
+		{ "--plan-file" , ( dir / "sas_plan" ).string() } );
+   if( limit ) {
+    args.push_back( "--overall-time-limit" );
+    args.push_back( std::to_string( std::max( 1L , std::lround(
+				     std::ceil( f_maxtime ) ) ) ) + "s" );
+    }
+   for( auto & w : words( f_options ) )
+    args.push_back( std::move( w ) );
+   args.insert( args.end() , { ( dir / "output.sas" ).string() , "--search" ,
+			       f_search } );
+
+   // the driver stops at its time limit by itself, and the whole group of
+   // its processes is terminated a grace period after it, or at the time
+   // limit where the driver has none
+   const double grace = limit ? 10 : 0;
+   const int rc = run_process( exe , args , log , f_maxtime + grace );
+   stopped = ( rc == -2 );
 
    // the outcome is read from the log, the return code only reported
-   const int rc = std::system( cmd.str().c_str() );
-
    if( f_log && ( f_logverb > 0 ) ) {
+    *f_log << exe.string();
+    for( const auto & a : args )
+     *f_log << " [" << a << "]";
+    *f_log << std::endl << "return code " << rc
+	   << ( rc == -1 ? " (not started)" : rc == -2 ? " (terminated)" : "" )
+	   << std::endl;
     std::ifstream lg( log );
-    *f_log << cmd.str() << std::endl << "return code " << rc << std::endl
-	   << lg.rdbuf() << std::endl;
+    if( lg.is_open() )
+     *f_log << lg.rdbuf() << std::endl;
     }
    };
 
   // where the driver cannot limit the time (on Windows), it is run again
-  // with no limit
+  // with no limit, and only terminated at it
   run( f_maxtime < Inf< double >() );
   if( has_line( log , "Setting time limits is not supported" ) )
    run( false );
@@ -364,7 +456,7 @@ int FastDownwardSolver::compute( bool changedvars )
    if( has_line( log , "Task is provably unsolvable." ) )
     status = kInfeasible;
    else
-    if( has_line( log , "Time limit has been reached." ) ||
+    if( stopped || has_line( log , "Time limit has been reached." ) ||
 	has_line( log , "Time limit reached." ) )
      status = kStopTime;
   }

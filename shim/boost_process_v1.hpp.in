@@ -1,0 +1,8 @@
+// written by the build of PlanningBlock for a Boost older than 1.86, which
+// has Boost.Process 1 only at the top of boost/process [see CMakeLists.txt]
+
+#pragma once
+
+#include <boost/process/@hdr@>
+
+namespace boost { namespace process { namespace v1 = ::boost::process; } }

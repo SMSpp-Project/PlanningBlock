@@ -23,7 +23,9 @@
  * the BlockSolverConfig of FastDownwardSolver as its first argument (say,
  * FDBSCfg.txt, which CMake gives when it finds the driver of Fast
  * Downward), the test also runs FastDownwardSolver on both tasks, also
- * after a change of the initial state, and checks its plans. Each
+ * after a change of the initial state, and checks its plans, also with an
+ * option and its value in strFDOptions, and that a ';' followed by a
+ * command in strFDOptions does not run the command. Each
  * PlanningSearchSolver of PSSBSCfg.txt, one per variant, finds the optimal
  * plans of both tasks: by A* and by HDA* on two workers, with the strong
  * stubborn sets and without, with no inner Solver (a uniform-cost search)
@@ -2745,6 +2747,26 @@ void test_fast_downward( const char * file , double opt ,
    const std::vector< int > ii( init.begin() , init.end() );
    p.chg_init( ii , Block::Range( 0 , ii.size() ) );
    }
+
+  // strFDOptions reaches the driver as words, none of them read by a
+  // shell: an option and its value separated by a space find the plan, and
+  // a ';' followed by a command does not run the command
+  s->set_par( FastDownwardSolver::strFDOptions ,
+	      std::string( "--search-memory-limit   2G " ) );
+  check( ( s->compute() == Solver::kOK ) &&
+	 ( std::abs( s->get_ub() - opt ) < 1e-9 ) ,
+	 sn + "an option and its value in strFDOptions" );
+  const auto mark = std::filesystem::temp_directory_path() /
+		    ( "fdsolver-injected-" +
+		      std::to_string( std::random_device()() ) );
+  s->set_par( FastDownwardSolver::strFDOptions ,
+	      "; touch " + mark.generic_string() + " #" );
+  const int rc = s->compute();
+  check( ( rc != Solver::kOK ) && ( ! std::filesystem::exists( mark ) ) ,
+	 sn + "a ';' in strFDOptions runs no command" );
+  std::error_code ec;
+  std::filesystem::remove( mark , ec );
+  s->set_par( FastDownwardSolver::strFDOptions , std::string() );
   }
  p.unregister_Solvers( true );
  }

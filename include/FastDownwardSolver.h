@@ -49,15 +49,22 @@ namespace SMSpp_di_unipi_it
  *
  *     <strFDPython> <strFDDriver> --plan-file <dir>/sas_plan
  *                   --overall-time-limit <dblMaxTime>s <strFDOptions>
- *                   <dir>/output.sas --search "<strFDSearch>"
+ *                   <dir>/output.sas --search <strFDSearch>
  *
- * (with no time limit where the driver cannot set one, i.e., on Windows,
- * where dblMaxTime is then not enforced) with the files in a directory
- * <dir> of its own, given by their absolute paths (so that the command is
- * the same on POSIX shells and on cmd.exe, which does not change drive by
- * cd), strFDDriver being fast-downward.py,
- * found on the PATH, by default (tools/install_fast_downward.sh installs
- * it there), and strFDPython, the interpreter, empty by default, the driver
+ * with the files in a directory <dir> of its own, given by their absolute
+ * paths. The driver is started as a process with these arguments, with no
+ * shell in between: strFDSearch is one argument as it is, and strFDOptions
+ * (empty by default) is split at white space into as many arguments, each
+ * passed as it is, so that an option and its value are written separated by
+ * a space (e.g., "--search-memory-limit 2G"), no quote is removed, and a
+ * character that a shell would read (; | & > $ and the like) reaches the
+ * driver as part of an argument. The driver stops itself at the time limit,
+ * and the group of its processes is terminated 10 seconds after it, should
+ * it still run; where the driver cannot set a time limit, i.e., on Windows,
+ * it is run with none, and the group is terminated at dblMaxTime. The
+ * driver is strFDDriver, fast-downward.py found on the PATH by default
+ * (tools/install_fast_downward.sh installs it there), and strFDPython is
+ * the interpreter, looked for on the PATH, empty by default, the driver
  * being run by its first line (on Windows, say, it is python). It reads
  * back the plan that the planner writes (sas_plan), whose operators are
  * named o<o> by the index o of the PlanningBlock. The driver can be that
@@ -70,15 +77,16 @@ namespace SMSpp_di_unipi_it
  * the same on any system: kOK if a plan has been found, with get_ub() its
  * cost and, with intFDOptimal 1 (the default, right for an admissible
  * heuristic in A*), get_lb() the same; kInfeasible if the search has
- * proven that there is no plan; kStopTime if it has run out of time;
+ * proven that there is no plan; kStopTime if it has run out of time (or
+ * has been terminated at it);
  * kError otherwise (memory, a wrong configuration, the driver
  * not found). The costs written are those of the operators times
  * dblFDScale (1 by default), which must give integers, and the values
  * returned are divided by it. get_var_solution() writes the plan into the
  * Variable of the structure of the PlanningBlock, if there is one [see
  * PlanningBlock::set_plan_solution()], and get_plan() returns it. With
- * intLogVerb > 0 the command, its return code and the output of the driver
- * go to the log. */
+ * intLogVerb > 0 the program and its arguments (each between brackets),
+ * its return code and the output of the driver go to the log. */
 
 class FastDownwardSolver : public Solver
 {
@@ -103,7 +111,8 @@ class FastDownwardSolver : public Solver
   strFDPython = strLastAlgPar ,  ///< the interpreter of the driver
   strFDDriver ,                  ///< the driver, fast-downward.py
   strFDSearch ,                  ///< the configuration of the search
-  strFDOptions ,                 ///< other options of the driver
+  strFDOptions ,                 ///< other options of the driver, split
+                                 ///< at white space, with no shell
   strLastAlgParFDS               ///< first new string parameter of derived
   };
 

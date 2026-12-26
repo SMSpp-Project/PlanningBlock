@@ -542,6 +542,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `FastDownwardSolver::compute()` starts the driver of the planner as a
+  process by Boost.Process, with its arguments one by one and no shell in
+  between, in place of a command line given to `std::system()`, where
+  `strFDOptions` was pasted as it is (and `strFDSearch` between double
+  quotes), so that a space or a character of the shell (`;`, `|`, `>`, a
+  double quote) in them broke the command or ran another one;
+  `strFDOptions` is now split at white space, each word an argument of the
+  driver, and the driver runs in a process group of its own (a job object on
+  Windows), terminated as a whole 10 seconds after `dblMaxTime` should it
+  still run, or at `dblMaxTime` where the driver cannot set a time limit
+  (on Windows, where it was not enforced), with `kStopTime`; the module now
+  needs Boost 1.80, with a shim, as `CSPBlock`, for a Boost older than 1.86
+
 - `PlanningSearchSolver::compute()`, `FastDownwardSolver::compute()` and
   `PlanningRelaxationSolver::compute()` `read_lock()` the `PlanningBlock`
   by a `BlockLock`, unless their identity owns it already (as lent to them), as

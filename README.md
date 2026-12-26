@@ -44,7 +44,12 @@ such as Scorpion) as an external program on the task as it is, written by
 time only, which `tools/install_fast_downward.sh` builds under a prefix
 (and `tools/install_fast_downward.ps1` on Windows), called by the
 installation scripts of the umbrella with `--toolchain`, a record of
-`toolchains.tsv` of the umbrella, whose compiler builds the planner. `PlanningSearchSolver` finds an
+`toolchains.tsv` of the umbrella, whose compiler builds the planner. The
+driver is started as a process with its arguments one by one and no shell in
+between, so `strFDOptions` is split at white space, each word one argument
+(e.g., `--search-memory-limit 2G`), and `strFDSearch` is one argument as it
+is; the process group of the driver is terminated if it runs past the time
+limit. `PlanningSearchSolver` finds an
 optimal plan by A* over the states of the task (HDA* on several workers),
 with, as the heuristic of a state, the bound of an inner Solver of a copy
 of the `PlanningBlock` from that state, reoptimized from one state to the
@@ -107,6 +112,9 @@ follows is about building the module yourself.
   `FETCHCONTENT_SOURCE_DIR_PBEFS` and `FETCHCONTENT_SOURCE_DIR_ADS` give
   their sources or installations; the
   makefiles find them at `PBeFS_ROOT` and `ADS_ROOT`.
+- Boost 1.80 or later, whose header-only Process library starts the driver
+  of Fast Downward for `FastDownwardSolver` (on a Boost older than 1.86 the
+  build writes a shim of its own for `boost/process/v1`).
 
 ### Build and install with CMake
 
