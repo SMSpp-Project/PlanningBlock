@@ -500,7 +500,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes instead of 40 with a state of one word); a value that does not fit
   throws `std::overflow_error`
 
-- PBeFS at the commit `96bdaeb` (`PB_PBEFS_COMMIT`), with ADS at `832fea8`
+- PBeFS at the commit `920e22e` (`PB_PBEFS_COMMIT`), with ADS at `832fea8`
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
@@ -547,7 +547,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a self-loop of every operator, which keeps its saturated costs
   `>= 0`. The plans were costlier than the optimal ones (50 instead of 48
   on logistics00 probLOGISTICS-11-0, with A* and HDA*, with the stubborn
-  sets and without). The Cartesian abstractions of PBeFS, at `96bdaeb`,
+  sets and without). The Cartesian abstractions of PBeFS, at `920e22e`,
   also export the self-loops of the operators that also move, without
   which the saturated costs of the abstractions of the facts of the goal
   could be below 0 where they should not. The unit test runs A* with
