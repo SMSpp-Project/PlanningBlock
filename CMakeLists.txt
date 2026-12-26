@@ -59,6 +59,61 @@ endif ()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/PBeFS.cmake)
 pb_fetch_pbefs()
 
+# FastDownwardSolver runs the driver of the planner by Boost.Process 1,
+# header-only, which takes its paths from the std::filesystem from Boost 1.80
+# on, where BOOST_PROCESS_USE_STD_FS selects it (boost/process/filesystem.hpp
+# is there only from 1.80), and from the compiled Boost.Filesystem before:
+# the floor of Boost is that of SMS++, and below 1.80 the library links
+# Boost::filesystem [see src/FastDownwardSolver.cpp]
+find_package(Boost 1.72 REQUIRED)
+if ("${Boost_VERSION_MAJOR}.${Boost_VERSION_MINOR}" VERSION_LESS 1.80)
+    find_package(Boost 1.72 OPTIONAL_COMPONENTS filesystem)
+    if (NOT TARGET Boost::filesystem)
+        message(FATAL_ERROR "PlanningBlock: Boost ${Boost_VERSION} needs its "
+                "compiled Filesystem library for Boost.Process (e.g., the "
+                "package libboost-filesystem-dev), which Boost 1.80 or later "
+                "does not need")
+    endif ()
+    set(PLANNINGBLOCK_BOOST_FILESYSTEM ON)
+    set(PLANNINGBLOCK_BOOST_PROCESS_LIB Boost::filesystem)
+    set(PLANNINGBLOCK_BOOST_PROCESS_DEF)
+else ()
+    set(PLANNINGBLOCK_BOOST_FILESYSTEM OFF)
+    set(PLANNINGBLOCK_BOOST_PROCESS_LIB)
+    set(PLANNINGBLOCK_BOOST_PROCESS_DEF BOOST_PROCESS_USE_STD_FS)
+endif ()
+
+# ----- Compatibility shim for Boost.Process 1 ------------------------------ #
+# The sources include Boost.Process 1 from boost/process/v1, where Boost has
+# it from 1.86 on, in the namespace boost::process::v1. On an older Boost,
+# which has it only at the top of boost/process, the configure step writes
+# into the build tree, for each header there, one in boost/process/v1 that
+# includes it and makes boost::process::v1 a name of boost::process [see
+# shim/boost_process_v1.hpp.in]; the shim is not written, and an old one is
+# removed, on a Boost that has boost/process/v1.
+set(PLANNINGBLOCK_BOOST_SHIM_DIR ${CMAKE_CURRENT_BINARY_DIR}/boost-shim)
+unset(_bp_dir CACHE)
+find_path(_bp_dir boost/process.hpp
+        PATHS ${Boost_INCLUDE_DIRS} NO_DEFAULT_PATH)
+if (NOT _bp_dir)
+    message(FATAL_ERROR "PlanningBlock: Boost.Process not found in "
+            "${Boost_INCLUDE_DIRS}")
+endif ()
+if (NOT EXISTS ${_bp_dir}/boost/process/v1/child.hpp)
+    file(GLOB _bp_hdrs RELATIVE ${_bp_dir}/boost/process
+            ${_bp_dir}/boost/process/*.hpp)
+    list(REMOVE_ITEM _bp_hdrs v2.hpp)
+    foreach (hdr IN LISTS _bp_hdrs)
+        configure_file(shim/boost_process_v1.hpp.in
+                ${PLANNINGBLOCK_BOOST_SHIM_DIR}/boost/process/v1/${hdr} @ONLY)
+    endforeach ()
+    message(STATUS "PlanningBlock: Boost.Process 1 shimmed in "
+            "${PLANNINGBLOCK_BOOST_SHIM_DIR}/boost/process/v1")
+else ()
+    file(REMOVE_RECURSE ${PLANNINGBLOCK_BOOST_SHIM_DIR})
+endif ()
+unset(_bp_dir CACHE)
+
 # ----- Configuration header ------------------------------------------------ #
 # This will generate a *Config.h header in the build directory.
 configure_file(cmake/${modName}Config.h.in ${modName}Config.h)
@@ -142,6 +197,16 @@ target_link_libraries(${modName} PUBLIC ${modNamespace}::SMS++
                                          ${modNamespace}::MCFBlock)
 target_include_directories(${modName} SYSTEM PRIVATE
         ${pbefs_SOURCE_DIR}/include ${ads_SOURCE_DIR}/include)
+
+# only the sources include Boost.Process, so the shim is not installed, and
+# Boost.Filesystem is found again by the package configuration file
+if (EXISTS ${PLANNINGBLOCK_BOOST_SHIM_DIR})
+    target_include_directories(${modName} PRIVATE
+            ${PLANNINGBLOCK_BOOST_SHIM_DIR})
+endif ()
+target_compile_definitions(${modName} PRIVATE
+        ${PLANNINGBLOCK_BOOST_PROCESS_DEF})
+target_link_libraries(${modName} PRIVATE ${PLANNINGBLOCK_BOOST_PROCESS_LIB})
 
 # This alias is defined so that executables in this same project can use
 # the library with this notation.

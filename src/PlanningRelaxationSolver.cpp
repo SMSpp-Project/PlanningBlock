@@ -48,10 +48,36 @@ SMSpp_insert_in_factory_cpp_0( PlanningRelaxationSolver );
 Change * PlanningStepChange::apply( Block * block , bool doUndo ,
 				    ModParam issueMod , ModParam issueAMod )
 {
- auto undo = PlanningBlockChange::apply( block , doUndo , issueMod ,
+ // a finite budget of the operator goes down by one forward, up backward
+ auto pb = dynamic_cast< PlanningBlock * >( block );
+ const double b = pb ? pb->get_operator_budget( f_op ) : Inf< double >();
+ if( f_forward && ( b <= 0 ) )
+  throw( std::logic_error( "PlanningStepChange::apply: operator " +
+			   std::to_string( f_op ) + " has no budget left" ) );
+
+ // the undo of the initial state is kept anyway, to restore it if the
+ // change of the budget throws
+ auto undo = PlanningBlockChange::apply( block , true , issueMod ,
 					 issueAMod );
- if( ! undo )
+ if( b < Inf< double >() )
+  try {
+   pb->chg_operator_budgets( std::vector< double >{ f_forward ? b - 1
+						           : b + 1 } ,
+			     Block::Range( f_op , f_op + 1 ) , issueMod ,
+			     issueAMod );
+   }
+  catch( ... ) {
+   if( undo ) {
+    delete undo->apply( block , false , issueMod , issueAMod );
+    delete undo;
+    }
+   throw;
+   }
+
+ if( ( ! undo ) || ( ! doUndo ) ) {
+  delete undo;
   return( nullptr );
+  }
 
  // the undo of the PlanningBlockChange, with the operator and the other
  // direction
@@ -240,18 +266,19 @@ const std::string & PlanningRelaxationSolver::str_par_idx2str( idx_type idx )
 
 namespace {
 
-/// whether mod, or one inside it, changes the goal, the costs or the
-/// operators available of a PlanningBlock
-bool changes_task( const Modification & mod )
+/// whether mod, or one inside it, changes the goal, the costs, the
+/// operators available or, unless step, the budgets of a PlanningBlock
+bool changes_task( const Modification & mod , bool step )
 {
  if( auto g = dynamic_cast< const GroupModification * >( & mod ) ) {
   for( const auto & m : g->sub_Modifications() )
-   if( m && changes_task( *m ) )
+   if( m && changes_task( *m , step ) )
     return( true );
   return( false );
   }
  if( auto p = dynamic_cast< const PlanningBlockMod * >( & mod ) )
-  return( p->type() != PlanningBlockMod::eChgInit );
+  return( ( p->type() != PlanningBlockMod::eChgInit ) &&
+	  ( ( ! step ) || ( p->type() != PlanningBlockMod::eChgBudget ) ) );
  return( false );
  }
 
@@ -261,7 +288,7 @@ bool changes_task( const Modification & mod )
 
 void PlanningRelaxationSolver::add_Modification( sp_Mod & mod )
 {
- if( mod && changes_task( *mod ) )
+ if( mod && changes_task( *mod , f_step.load() ) )
   f_stale.store( true );
  }
 
@@ -295,7 +322,12 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  if( f_stale.exchange( false ) )
   m_seen.clear();
  if( f_transp ) {
-  auto [ it , fresh ] = m_seen.try_emplace( s , f_g );
+  // the state, and the finite budgets left
+  auto key = s;
+  for( auto b : f_pb->get_operator_budgets() )
+   if( b < Inf< double >() )
+    key.push_back( Index( b ) );
+  auto [ it , fresh ] = m_seen.try_emplace( std::move( key ) , f_g );
   if( ! fresh ) {
    if( it->second < f_g ) {
     f_lb = Inf< OFValue >();
@@ -362,10 +394,21 @@ void PlanningRelaxationSolver::get_var_solution( Configuration * )
 
 Change * PlanningRelaxationSolver::apply( Change * chg , bool doUndo )
 {
- auto undo = chg->apply( f_Block , doUndo );
+ // the budgets that a step changes leave the table of the states valid
+ auto step = dynamic_cast< PlanningStepChange * >( chg );
+ f_step.store( step != nullptr );
+ Change * undo = nullptr;
+ try {
+  undo = chg->apply( f_Block , doUndo );
+  }
+ catch( ... ) {
+  f_step.store( false );
+  throw;
+  }
+ f_step.store( false );
 
  // a step moves the prefix and its cost along with the initial state
- if( auto step = dynamic_cast< PlanningStepChange * >( chg ) ) {
+ if( step ) {
   const double c = f_pb->get_Op( step->op() ).f_cost;
   if( step->forward() ) {
    v_prefix.push_back( step->op() );
@@ -452,7 +495,8 @@ void PlanningRelaxationSolver::detach_inner( void )
 
 bool PlanningRelaxationSolver::applies( Index o ) const
 {
- return( f_pb->applicable( o , f_pb->get_Init() ) );
+ return( f_pb->applicable( o , f_pb->get_Init() ) &&
+	 ( f_pb->get_operator_budget( o ) > 0 ) );
  }
 
 /*--------------------------------------------------------------------------*/

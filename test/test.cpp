@@ -23,7 +23,9 @@
  * the BlockSolverConfig of FastDownwardSolver as its first argument (say,
  * FDBSCfg.txt, which CMake gives when it finds the driver of Fast
  * Downward), the test also runs FastDownwardSolver on both tasks, also
- * after a change of the initial state, and checks its plans. Each
+ * after a change of the initial state, and checks its plans, also with an
+ * option and its value in strFDOptions, and that a ';' followed by a
+ * command in strFDOptions does not run the command. Each
  * PlanningSearchSolver of PSSBSCfg.txt, one per variant, finds the optimal
  * plans of both tasks: by A* and by HDA* on two workers, with the strong
  * stubborn sets and without, with no inner Solver (a uniform-cost search)
@@ -68,10 +70,24 @@
  * BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
  * transport row is violated by the operators of random walks, the optimal
  * plan without the moves of the robot violates some, and the rows added
- * follow the initial state. The continuous relaxations with the pair rows,
- * the graphs shrunk by bisimulation and those disambiguated by the h^2
- * mutexes are compared with those without, by a HiGHSMILPSolver if the
- * build has one [see test_relaxations.cpp].
+ * follow the initial state. On gripper.sas the budgets of the operators
+ * are checked by is_plan(), bound the counts, change by their method, by
+ * a PlanningBlockChange and in the copy, and are read back from netCDF,
+ * and write_sas() and kTimeExpanded refuse the finite ones; the visit rows
+ * are satisfied by the optimal plan, are violated without the visit of a
+ * prevail condition and follow the initial state, and on random tasks of
+ * positive costs they are satisfied by the optimal plans; the cover adds
+ * the variables in no systematic group. Each PlanningSearchSolver of
+ * PSSBSCfg-Budget.txt finds the optimal plans within the budgets of random
+ * tasks, or none, and then the operators it gives as blocked
+ * [see intPSSFrontier] are a conflict, with no plan within their budgets
+ * alone. The PlanningRelaxationSolver of PRSBSCfg.txt finds the optimal
+ * plans within the budgets, its PlanningStepChange taking 1 from the budget
+ * of the operator and giving it back when undone. The continuous
+ * relaxations with the pair rows, the graphs shrunk by bisimulation and
+ * those disambiguated by the h^2 mutexes, and with the visit rows, are
+ * compared with those without, by a HiGHSMILPSolver if the build has one
+ * [see test_relaxations.cpp].
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -2017,10 +2033,549 @@ void check_free_after_throw( const std::string & name )
 	"and leaves the Solver unlocked" );
  }
 
+/*--------------------------------------------------------------------------*/
+/// the optimal cost of a plan of the task of \p pb applying each operator o
+/// at most \p b[ o ] times (+infinity for no budget), +infinity if none, by
+/// Dijkstra's algorithm over the states and the counts of the operators of
+/// finite budget; if \p plan is not nullptr, *plan is an optimal plan
+
+double budget_hstar( const PlanningBlock & pb ,
+		     const std::vector< double > & b ,
+		     std::vector< Index > * plan = nullptr )
+{
+ const StateSpace ss( pb );
+ std::vector< Index > fin( pb.get_NOps() , Inf< Index >() );
+ Index nf = 0;
+ for( Index o = 0 ; o < pb.get_NOps() ; ++o )
+  if( b[ o ] < Inf< double >() )
+   fin[ o ] = nf++;
+
+ // a key: the number of the state, then the counts
+ using Key = std::vector< Index >;
+ std::map< Key , double > dist;
+ std::map< Key , std::pair< Key , Index > > parent;
+ using QE = std::pair< double , Key >;
+ std::priority_queue< QE , std::vector< QE > , std::greater< QE > > q;
+ Key k0( nf + 1 , 0 );
+ k0[ 0 ] = ss.number( pb.get_Init() );
+ dist[ k0 ] = 0;
+ q.push( { 0 , k0 } );
+ while( ! q.empty() ) {
+  const auto [ d , k ] = q.top();
+  q.pop();
+  if( d > dist[ k ] )
+   continue;
+  const auto s = ss.state( k[ 0 ] );
+  if( pb.is_goal( s ) ) {
+   if( plan ) {
+    plan->clear();
+    for( Key x = k ; x != k0 ; x = parent[ x ].first )
+     plan->push_back( parent[ x ].second );
+    std::reverse( plan->begin() , plan->end() );
+    }
+   return( d );
+   }
+  for( Index o = 0 ; o < pb.get_NOps() ; ++o ) {
+   if( ! pb.applicable( o , s ) )
+    continue;
+   if( ( fin[ o ] < Inf< Index >() ) && ( k[ fin[ o ] + 1 ] >= b[ o ] ) )
+    continue;
+   auto t = s;
+   pb.apply_op( o , t );
+   Key k2 = k;
+   k2[ 0 ] = ss.number( t );
+   if( fin[ o ] < Inf< Index >() )
+    ++k2[ fin[ o ] + 1 ];
+   const double nd = d + pb.get_Op( o ).f_cost;
+   const auto it = dist.find( k2 );
+   if( ( it == dist.end() ) || ( nd < it->second ) ) {
+    dist[ k2 ] = nd;
+    parent[ k2 ] = { k , o };
+    q.push( { nd , k2 } );
+    }
+   }
+  }
+ return( Inf< double >() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the budgets of the operators as data of the task, on gripper.sas, whose
+/// optimal plan moves the robot from room A to room B (operator 0) twice
+
+void test_budgets( void )
+{
+ using PBM = PlanningBlockMod;
+ using SC = SimpleConfiguration< std::pair< int , double > >;
+ const std::string sn = "budgets: ";
+ const std::vector< Index > plan = { 2 , 0 , 7 , 1 , 4 , 0 , 9 };
+
+ PlanningBlock p;
+ load( p , "gripper.sas" );
+ const auto refused = [ & ]( std::vector< double > && b ) {
+  try {
+   p.set_operator_budgets( std::move( b ) );
+   }
+  catch( std::invalid_argument & ) {
+   return( true );
+   }
+  return( false );
+  };
+ check( refused( { 1 } ) && refused( std::vector< double >( 10 , 0.5 ) ) &&
+	refused( std::vector< double >( 10 , -1 ) ) ,
+	sn + "a wrong size, a fraction and a negative budget refused" );
+
+ std::vector< double > b( p.get_NOps() , Inf< double >() );
+ b[ 0 ] = 2;
+ p.set_operator_budgets( std::vector< double >( b ) );
+ check( p.is_plan( plan ) , sn + "the plan within the budgets" );
+ b[ 0 ] = 1;
+ p.set_operator_budgets( std::vector< double >( b ) );
+ check( ! p.is_plan( plan ) , sn + "the plan beyond the budget of 1" );
+ check( budget_hstar( p , b ) == Inf< double >() ,
+	sn + "no plan moves to room B once" );
+
+ // the bound of the count follows the budget, also without a bound on
+ // the cost
+ b[ 0 ] = 2;
+ p.set_operator_budgets( std::vector< double >( b ) );
+ SC sc( { PlanningBlock::kStatic , 0 } );
+ p.set_structure( & sc );
+ p.generate_abstract_variables();
+ p.generate_abstract_constraints();
+ p.generate_objective();
+ p.set_plan_solution( plan );
+ check( p.is_feasible( true ) , sn + "the plan, budget 2" );
+ auto chg = Block::get_method< Block::FunctionType< Block::MF_dbl_sp ,
+						    Block::Range > >(
+				    "PlanningBlock::chg_operator_budgets" );
+ auto get = Block::get_method< Block::QueryType< Block::MF_dbl_msp ,
+						 Block::c_Subset & , bool > >(
+				    "PlanningBlock::get_operator_budgets" );
+ check( chg && get , sn + "the methods factory" );
+ if( chg && get ) {
+  ( *chg )( & p , std::vector< double >{ 1 } , Block::Range( 0 , 1 ) ,
+	    eNoBlck , eNoBlck );
+  std::vector< double > now( 2 );
+  ( *get )( & p , now , Block::Subset{ 0 , 1 } , false );
+  check( ( now[ 0 ] == 1 ) && ( now[ 1 ] == Inf< double >() ) ,
+	 sn + "chg_operator_budgets by its name" );
+  check( ! p.is_feasible( true ) , sn + "the counts of the plan, budget 1" );
+  }
+
+ // a PlanningBlockChange of the budgets and its undo
+ {
+  PlanningBlockChange pc( PBM::eChgBudget , { 0 , 3 } ,
+			  { 0 , Inf< double >() } );
+  auto undo = pc.apply( & p , true );
+  check( ( p.get_operator_budget( 0 ) == 0 ) &&
+	 ( p.get_operator_budget( 3 ) == Inf< double >() ) ,
+	 sn + "PlanningBlockChange of the budgets" );
+  undo->apply( & p );
+  check( p.get_operator_budget( 0 ) == 1 , sn + "its undo" );
+  delete undo;
+  }
+
+ // the copy has the budgets, and follows their changes
+ {
+  auto cp = static_cast< PlanningBlock * >( p.get_R3_Block() );
+  check( cp->get_operator_budgets() == p.get_operator_budgets() ,
+	 sn + "the copy" );
+  p.chg_operator_budgets( std::vector< double >{ 3 } , Block::Range( 0 , 1 ) ,
+			  eNoMod , eNoMod );
+  const auto mod = std::make_shared< PlanningBlockRngdMod >( & p ,
+				     PBM::eChgBudget , Block::Range( 0 , 1 ) );
+  check( p.map_forward_Modification( cp , mod.get() ) &&
+	 ( cp->get_operator_budget( 0 ) == 3 ) ,
+	 sn + "the Modification mapped forward" );
+  delete cp;
+  }
+
+ // netCDF, the format of Fast Downward and the structures over a horizon
+ PlanningBlock r;
+ load( r , "gripper.sas" );
+ b[ 0 ] = 0;
+ r.set_operator_budgets( std::vector< double >( b ) );
+ const auto file = std::filesystem::temp_directory_path() / "pbbud.nc4";
+ {
+  netCDF::NcFile f( file.string() , netCDF::NcFile::replace );
+  auto g = f.addGroup( "Block_0" );
+  r.serialize( g );
+  }
+ {
+  netCDF::NcFile f( file.string() , netCDF::NcFile::read );
+  PlanningBlock q;
+  q.deserialize( f.getGroup( "Block_0" ) );
+  check( q.get_operator_budgets() == b , sn + "netCDF round trip" );
+  }
+ std::filesystem::remove( file );
+ {
+  std::ostringstream out;
+  r.write_sas( out );
+  std::istringstream in( out.str() );
+  PlanningBlock q;
+  q.load( in );
+  check( q.get_NOps() + 1 == r.get_NOps() ,
+	 sn + "the operator of budget 0 left out of write_sas()" );
+  b[ 0 ] = 2;
+  r.set_operator_budgets( std::vector< double >( b ) );
+  bool thrown = false;
+  try {
+   r.write_sas( out );
+   }
+  catch( std::invalid_argument & ) {
+   thrown = true;
+   }
+  check( thrown , sn + "write_sas() refuses a positive budget" );
+  }
+ bool thrown = false;
+ try {
+  SC st( { PlanningBlock::kTimeExpanded , 8 } );
+  r.set_structure( & st );
+  }
+ catch( std::invalid_argument & ) {
+  thrown = true;
+  }
+ check( thrown , sn + "kTimeExpanded refuses a finite budget" );
+
+ // kStar refuses finite budgets, and so does set_operator_budgets() on a
+ // structure over a horizon, leaving it as it is
+ {
+  PlanningBlock z;
+  load( z , "gripper.sas" );
+  z.set_operator_budgets( std::vector< double >( b ) );
+  thrown = false;
+  try {
+   SC st( { PlanningBlock::kStar , 8 } );
+   z.set_structure( & st );
+   }
+  catch( std::invalid_argument & ) {
+   thrown = true;
+   }
+  check( thrown , sn + "kStar refuses a finite budget" );
+  }
+ {
+  PlanningBlock z;
+  load( z , "gripper.sas" );
+  SC st( { PlanningBlock::kTimeExpanded , 8 } );
+  z.set_structure( & st );
+  thrown = false;
+  try {
+   z.set_operator_budgets( std::vector< double >( b ) );
+   }
+  catch( std::invalid_argument & ) {
+   thrown = true;
+   }
+  check( thrown && z.get_operator_budgets().empty() &&
+	 ( z.get_number_flows() > 0 ) &&
+	 ( z.get_structure_type() == PlanningBlock::kTimeExpanded ) ,
+	 sn + "set_operator_budgets() over a horizon" );
+  }
+
+ // the budgets with the visit rows: the big-M Y_o - U_o y <= 0 of the
+ // operators that need a fact, U_o = 7 / c_o, follow the costs and the
+ // budgets, their coefficient and right-hand side being 0 and +INF
+ // together while U_o = +INF
+ {
+  PlanningBlock v;
+  load( v , "gripper.sas" );
+  std::vector< double > bv( v.get_NOps() , Inf< double >() );
+  bv[ 0 ] = 2;
+  v.set_operator_budgets( std::move( bv ) );
+  v.set_visit_rows();
+  SC st( { PlanningBlock::kStatic , 7 } );
+  v.set_structure( & st );
+  v.generate_abstract_variables();
+  v.generate_abstract_constraints();
+  v.generate_objective();
+  v.set_plan_solution( plan );
+  check( v.is_feasible( true ) , sn + "the plan with the visit rows" );
+
+  std::set< const Variable * > ys;
+  for( Index k = 0 ; k < v.get_visit_variables().size() ; ++k )
+   ys.insert( & v.get_visit_y( k ) );
+  // the coefficient of y and the right-hand side of each big-M row
+  const auto bigm = [ & ]() {
+   std::vector< std::pair< double , double > > m;
+   for( const auto & row : v.get_visit_rows() ) {
+    auto lf = static_cast< LinearFunction * >( row.get_function() );
+    if( lf->get_num_active_var() != 2 )
+     continue;
+    for( Index i = 0 ; i < 2 ; ++i )
+     if( ys.count( lf->get_active_var( i ) ) &&
+	 ( ( lf->get_coefficient( i ) < 0 ) || ( row.get_rhs() > 1 ) ) )
+      m.emplace_back( lf->get_coefficient( i ) , row.get_rhs() );
+    }
+   return( m );
+   };
+  const auto m0 = bigm();
+  check( ( m0.size() == 8 ) &&
+	 std::all_of( m0.begin() , m0.end() , []( const auto & x ) {
+	  return( ( x.first == -7 ) && ( x.second == 0 ) ); } ) ,
+	 sn + "the 8 big-M rows of the picks and drops, U_o = 7" );
+  const auto count = [ & ]( double coef , double rhs ) {
+   const auto m = bigm();
+   return( std::count( m.begin() , m.end() ,
+		       std::make_pair( coef , rhs ) ) );
+   };
+  v.chg_costs( std::vector< double >{ 0 } , Block::Range( 3 , 4 ) );
+  check( ( count( 0 , Inf< double >() ) == 1 ) && ( count( -7 , 0 ) == 7 ) ,
+	 sn + "a cost 0 makes the big-M row inactive" );
+  v.chg_operator_budgets( std::vector< double >{ 2 } ,
+			  Block::Range( 3 , 4 ) );
+  check( ( count( -2 , 0 ) == 1 ) && ( count( -7 , 0 ) == 7 ) ,
+	 sn + "and the budget 2 makes it Y_o <= 2 y" );
+  v.chg_operator_budgets( std::vector< double >{ Inf< double >() } ,
+			  Block::Range( 3 , 4 ) );
+  check( count( 0 , Inf< double >() ) == 1 ,
+	 sn + "and the budget +INF inactive again" );
+  v.chg_operator_budgets( std::vector< double >{ 1 } ,
+			  Block::Range( 0 , 1 ) );
+  check( ! v.is_feasible( true ) ,
+	 sn + "the plan beyond the budget, with the visit rows" );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the visit rows: on gripper.sas they are satisfied by the optimal plan,
+/// a pick with the robot never in its room violates them, and their
+/// right-hand sides follow the initial state; on random tasks, some of
+/// whose operators also have effects that keep a value (pre = post), with
+/// positive costs or costs from 0, the optimal plans of fewest steps
+/// satisfy them, with the optimal cost as the bound of set_structure()
+
+void test_visit_rows( void )
+{
+ using SC = SimpleConfiguration< std::pair< int , double > >;
+ const std::string sn = "visit rows: ";
+ const std::vector< Index > plan = { 2 , 0 , 7 , 1 , 4 , 0 , 9 };
+
+ for( int st : { int( PlanningBlock::kStatic ) ,
+		 int( PlanningBlock::kGroups ) } ) {
+  const std::string ss = sn + "gripper.sas, structure " +
+                         std::to_string( st ) + ": ";
+  PlanningBlock g;
+  load( g , "gripper.sas" );
+  g.set_visit_rows();
+  SC sc( { st , 7 } );
+  g.set_structure( & sc );
+  g.generate_abstract_variables();
+  g.generate_abstract_constraints();
+  g.generate_objective();
+  check( ( ! g.get_visit_variables().empty() ) &&
+	 ( ! g.get_visit_rows().empty() ) , ss + "the Variable and rows" );
+  g.set_plan_solution( plan );
+  check( g.is_feasible( true ) , ss + "the optimal plan" );
+
+  // the robot in room B: y_{robot,B} = 0 forbids the drops in room B
+  const auto & vv = g.get_visit_variables();
+  Index k = 0;
+  while( ( k < vv.size() ) &&
+	 ( vv[ k ].f_re || ( vv[ k ].f_var != 0 ) ||
+	   ( vv[ k ].f_value != 1 ) ) )
+   ++k;
+  check( k < vv.size() , ss + "y of the robot in room B" );
+  if( k < vv.size() ) {
+   g.get_visit_y( k ).set_value( 0 );
+   check( ! g.is_feasible( true ) , ss + "the drops in room B without it" );
+   g.get_visit_y( k ).set_value( 1 );
+   }
+
+  // the right-hand sides follow the initial state
+  const auto rhs = [ & ]( Index v , Index d ) {
+   double r = 0;
+   for( Index i = 0 ; i < g.get_visit_rows().size() ; ++i )
+    if( g.get_visit_row_fact( i ) == std::make_pair( v , d ) )
+     r += g.get_visit_rows()[ i ].get_rhs();
+   return( r );
+   };
+  const double r0 = rhs( 0 , 1 );
+  g.chg_init( std::vector< int >{ 1 } , Block::Range( 0 , 1 ) );
+  check( rhs( 0 , 1 ) > r0 , ss + "the rows of the robot in room B" );
+  g.chg_init( std::vector< int >{ 0 } , Block::Range( 0 , 1 ) );
+  check( rhs( 0 , 1 ) == r0 , ss + "and back" );
+  }
+
+ std::mt19937 rng( 20261225 );
+ for( int t = 0 ; t < 300 ; ++t ) {
+  PlanningBlock r;
+  random_task( r , rng , 2 + t % 3 , 3 , 4 + t % 7 );
+
+  // an effect v: d -> d on some operators, on a variable they do not touch,
+  // and the costs from 1 for t % 4 < 2, from 0 otherwise
+  std::vector< Index > dom( r.get_NVars() );
+  for( Index v = 0 ; v < dom.size() ; ++v )
+   dom[ v ] = r.get_Domain( v );
+  std::vector< PlanningBlock::Operator > ops;
+  for( Index o = 0 ; o < r.get_NOps() ; ++o ) {
+   auto op = r.get_Op( o );
+   if( t % 4 < 2 )
+    op.f_cost += 1;
+   const Index v = rng() % dom.size();
+   bool used = false;
+   for( const auto & pv : op.f_prevail )
+    used = used || ( pv.first == v );
+   for( const auto & e : op.f_effect )
+    used = used || ( e.f_var == v );
+   if( ( ! used ) && ( rng() % 3 == 0 ) ) {
+    const Index d = rng() % dom[ v ];
+    op.f_effect.push_back( { v , int( d ) , d } );
+    }
+   ops.push_back( std::move( op ) );
+   }
+  PlanningBlock p;
+  p.load( std::vector< Index >( dom ) , std::vector< Index >( r.get_Init() ) ,
+	  std::vector< PlanningBlock::Prevail >( r.get_Goal() ) ,
+	  std::vector< PlanningBlock::Operator >( ops ) );
+
+  // an optimal plan of fewest steps: optimal for the costs 1000 c + 1
+  for( auto & op : ops )
+   op.f_cost = 1000 * op.f_cost + 1;
+  PlanningBlock q;
+  q.load( std::move( dom ) , std::vector< Index >( r.get_Init() ) ,
+	  std::vector< PlanningBlock::Prevail >( r.get_Goal() ) ,
+	  std::move( ops ) );
+  std::vector< Index > opt;
+  if( budget_hstar( q , std::vector< double >( q.get_NOps() ,
+					     Inf< double >() ) , & opt ) ==
+      Inf< double >() )
+   continue;
+  double hs = 0;
+  for( auto o : opt )
+   hs += p.get_Op( o ).f_cost;
+  p.set_visit_rows();
+  SC sc( { t % 2 ? PlanningBlock::kGroups : PlanningBlock::kStatic , hs } );
+  p.set_structure( & sc );
+  p.generate_abstract_variables();
+  p.generate_abstract_constraints();
+  p.generate_objective();
+  p.set_plan_solution( opt );
+  check( p.is_feasible( true ) , sn + "random task " + std::to_string( t ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the cover of the systematic groups of gripper.sas: those of size 1 are
+/// the goal variables, and the cover adds the robot and the hand
+
+void test_group_cover( void )
+{
+ const std::string sn = "cover: ";
+ Index nf[ 2 ];
+ for( int gc = 0 ; gc < 2 ; ++gc ) {
+  PlanningBlock g;
+  load( g , "gripper.sas" );
+  g.set_systematic_groups( 1 );
+  g.set_group_cover( gc );
+  SimpleConfiguration< int > sc( PlanningBlock::kGroups );
+  g.set_structure( & sc );
+  nf[ gc ] = g.get_number_flows();
+  std::vector< bool > in( g.get_NVars() , false );
+  for( Index i = 0 ; i < g.get_number_flows() ; ++i )
+   for( auto v : g.get_flow_variables( i ) )
+    in[ v ] = true;
+  if( gc )
+   check( std::all_of( in.begin() , in.end() , []( bool x ) { return x; } ) ,
+	  sn + "every variable in a factor" );
+  }
+ check( nf[ 1 ] > nf[ 0 ] , sn + "more factors" );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// each PlanningSearchSolver of PSSBSCfg-Budget.txt with the budgets: on
+/// gripper.sas, with the move to room B once, there is no plan, and those
+/// with intPSSFrontier give that move as the blocked operator; on random
+/// tasks with random budgets, they find the optimal plans within the
+/// budgets, or no plan if there is none, and then the blocked operators
+/// are a conflict: with the budgets on them alone there is still no plan
+
+void test_search_budgets( void )
+{
+ using PSS = PlanningSearchSolver;
+ const std::string sn = "search with budgets: ";
+
+ const bool highs = Solver::has_Solver( "HiGHSMILPSolver" );
+ const auto run = [ & ]( PlanningBlock & p , const std::string & name ) {
+  // the state equation, for the heuristic of HeurBSCfg-LP.txt
+  SimpleConfiguration< int > sc( PlanningBlock::kStatic );
+  p.set_structure( & sc );
+  const auto & b = p.get_operator_budgets();
+  const double opt = budget_hstar( p , b );
+  const auto slvs = attach( p , "PSSBSCfg-Budget.txt" );
+  check( ! slvs.empty() , sn + "PSSBSCfg-Budget.txt" );
+  for( auto slv : slvs ) {
+   auto s = dynamic_cast< PSS * >( slv );
+   if( ( ! s ) || ( ( ! highs ) &&
+		    ( s->get_str_par( PSS::str_PSS_BSCfg ) ==
+		      "HeurBSCfg-LP.txt" ) ) )
+    continue;
+   const bool fr = ( s->get_int_par( PSS::intPSSFrontier ) != 0 );
+   const auto nw = s->get_int_par( Solver::intMaxThread );
+   const std::string ss = name + ", " + std::to_string( nw ) +
+                          " workers, intPSSHeur " +
+                          std::to_string( s->get_int_par( PSS::intPSSHeur ) ) +
+                          ", intPSSFrontier " + ( fr ? "1" : "0" ) + ", " +
+                          s->get_str_par( PSS::str_PSS_BSCfg ) + ": ";
+   const int st = s->compute();
+   if( opt < Inf< double >() ) {
+    double cost;
+    check( ( st == Solver::kOK ) && p.is_plan( s->get_plan() , & cost ) &&
+	   ( std::abs( cost - opt ) < 1e-9 ) &&
+	   s->get_blocked_operators().empty() , ss + "the optimal plan" );
+    continue;
+    }
+   check( st == Solver::kInfeasible , ss + "no plan" );
+   if( ! fr ) {
+    check( s->get_blocked_operators().empty() , ss + "no blocked operator" );
+    continue;
+    }
+   // the budgets on the blocked operators alone leave no plan
+   std::vector< double > bb( p.get_NOps() , Inf< double >() );
+   bool in = true;
+   for( auto o : s->get_blocked_operators() ) {
+    in = in && ( b[ o ] < Inf< double >() );
+    bb[ o ] = b[ o ];
+    }
+   check( in && ( budget_hstar( p , bb ) == Inf< double >() ) ,
+	  ss + "the blocked operators are a conflict" );
+   }
+  p.unregister_Solvers( true );
+  };
+
+ {
+  PlanningBlock g;
+  load( g , "gripper.sas" );
+  std::vector< double > b( g.get_NOps() , Inf< double >() );
+  b[ 0 ] = 1;
+  g.set_operator_budgets( std::move( b ) );
+  run( g , "gripper.sas" );
+  const auto slvs = attach( g , "PSSBSCfg-Budget.txt" );
+  auto s = dynamic_cast< PSS * >( slvs.front() );
+  check( s && ( s->compute() == Solver::kInfeasible ) &&
+	 ( s->get_blocked_operators() == std::vector< Index >{ 0 } ) ,
+	 sn + "gripper.sas, the move to room B blocked" );
+  g.unregister_Solvers( true );
+  }
+
+ std::mt19937 rng( 20261226 );
+ for( int t = 0 ; t < 100 ; ++t ) {
+  PlanningBlock p;
+  random_task( p , rng , 2 + t % 3 , 3 , 4 + t % 7 );
+  std::vector< double > b( p.get_NOps() , Inf< double >() );
+  for( auto & x : b )
+   if( rng() % 2 )
+    x = double( rng() % 3 );
+  p.set_operator_budgets( std::move( b ) );
+  run( p , "random task " + std::to_string( t ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /// the depth-first branch-and-bound of the PlanningRelaxationSolver \p s on
 /// the prefixes of the plans of the task of \p p, whose initial state is
 /// \p init, with h = 0: the cost of the plan found, which must be the
-/// optimum \p opt, and the plan itself
+/// optimum \p opt (+infinity for no plan), the plan itself, and the
+/// initial state and the budgets back
 
 void test_relaxation( PlanningBlock & p , const std::vector< Index > & init ,
 		      double opt , PlanningRelaxationSolver * s ,
@@ -2030,6 +2585,7 @@ void test_relaxation( PlanningBlock & p , const std::vector< Index > & init ,
   s->get_int_par( PlanningRelaxationSolver::intPRSTransp ) != 0;
  const std::string sn = file + ", PlanningRelaxationSolver" +
                         ( transp ? " with the table: " : ": " );
+ const auto budgets = p.get_operator_budgets();
 
  // without the table the prefixes may cycle: they are cut at 12 steps
  double best = Inf< double >();
@@ -2056,11 +2612,16 @@ void test_relaxation( PlanningBlock & p , const std::vector< Index > & init ,
   };
  dfs( 0 );
 
- check( std::abs( best - opt ) < 1e-9 , sn + "the optimal cost" );
  check( p.get_Init() == init , sn + "the initial state back" );
- double cost;
- check( p.is_plan( plan , & cost ) && ( std::abs( cost - opt ) < 1e-9 ) ,
-	sn + "the plan" );
+ check( p.get_operator_budgets() == budgets , sn + "the budgets back" );
+ if( opt == Inf< double >() )
+  check( best == Inf< double >() , sn + "no plan" );
+ else {
+  check( std::abs( best - opt ) < 1e-9 , sn + "the optimal cost" );
+  double cost;
+  check( p.is_plan( plan , & cost ) && ( std::abs( cost - opt ) < 1e-9 ) ,
+	 sn + "the plan" );
+  }
  check( s->prefix().empty() && ( s->prefix_cost() == 0 ) ,
 	sn + "the prefix back to empty" );
  }
@@ -2105,6 +2666,161 @@ void test_relaxation( const char * file , double opt )
  std::filesystem::remove( f );
  }
 
+/// a task of the variables \p dom, the initial state 0 and the goal \p goal,
+/// whose operators are given by their cost, prevail conditions and effects
+
+PlanningBlock * small_task( std::vector< Index > dom ,
+			    std::vector< PlanningBlock::Prevail > goal ,
+			    std::vector< PlanningBlock::Operator > ops )
+{
+ auto p = new PlanningBlock;
+ std::vector< Index > init( dom.size() , 0 );
+ for( Index o = 0 ; o < ops.size() ; ++o )
+  ops[ o ].f_name = "o" + std::to_string( o );
+ p->load( std::move( dom ) , std::move( init ) , std::move( goal ) ,
+	  std::move( ops ) );
+ return( p );
+ }
+
+/// the depth-first branch-and-bound above with the budgets of the
+/// operators: on gripper.sas with the move to room B once (no plan) and
+/// twice (the optimal plan), on random tasks with random budgets whose
+/// optimal plan within them, if any, has at most 8 steps, and on a task
+/// where the cheaper of two prefixes reaching the same state has spent the
+/// budget of the operator that the plan needs, so that the table of the
+/// states must tell the budgets left; then the table is kept by the budgets
+/// that the steps change and emptied by a budget changed from outside, and
+/// the PlanningStepChange of an operator of budget 0 throws, leaving the
+/// PlanningBlock as it is
+
+void test_relaxation_budgets( void )
+{
+ const auto run = [ & ]( PlanningBlock & p , double opt ,
+			 const std::string & name ) {
+  const auto init = p.get_Init();
+  for( auto slv : attach( p , "PRSBSCfg.txt" ) )
+   if( auto s = dynamic_cast< PlanningRelaxationSolver * >( slv ) )
+    test_relaxation( p , init , opt , s , name );
+  p.unregister_Solvers( true );
+  };
+
+ for( double b0 : { 1.0 , 2.0 } ) {
+  PlanningBlock g;
+  load( g , "gripper.sas" );
+  std::vector< double > b( g.get_NOps() , Inf< double >() );
+  b[ 0 ] = b0;
+  g.set_operator_budgets( std::move( b ) );
+  run( g , b0 == 1 ? Inf< double >() : 7 ,
+       "gripper.sas, budget " + std::to_string( int( b0 ) ) );
+  }
+
+ std::mt19937 rng( 20261227 );
+ for( int t = 0 ; t < 100 ; ++t ) {
+  PlanningBlock p;
+  random_task( p , rng , 2 + t % 3 , 3 , 4 + t % 7 );
+  std::vector< double > b( p.get_NOps() , Inf< double >() );
+  for( auto & x : b )
+   if( rng() % 2 )
+    x = double( rng() % 3 );
+  p.set_operator_budgets( std::vector< double >( b ) );
+  std::vector< Index > plan;
+  const double opt = budget_hstar( p , b , & plan );
+  if( plan.size() > 8 )
+   continue;
+  run( p , opt , "random task " + std::to_string( t ) + " with budgets" );
+  }
+
+ // v, w in { 0 , 1 }, goal v = w = 1: A sets v = 1 (cost 1, budget 1), C
+ // goes from v = 1 to v = 0, w = 1 (cost 1), B from w = 0 to w = 1 with
+ // v = 0 (cost 3); A, C and B, A reach v = 0, w = 1, at costs 2 and 3, the
+ // first with no budget of A left, and the only plan is B, A, of cost 4
+ {
+  using Op = PlanningBlock::Operator;
+  std::unique_ptr< PlanningBlock > p( small_task( { 2 , 2 } ,
+						  { { 0 , 1 } , { 1 , 1 } } ,
+    { Op{ "" , {} , { { 0 , -1 , 1 } } , 1 } ,
+      Op{ "" , {} , { { 0 , 1 , 0 } , { 1 , 0 , 1 } } , 1 } ,
+      Op{ "" , { { 0 , 0 } } , { { 1 , 0 , 1 } } , 3 } } ) );
+  p->set_operator_budgets( { 1 , Inf< double >() , Inf< double >() } );
+  run( *p , 4 , "two prefixes to the same state, with budgets" );
+  }
+
+ // v in { 0 , .. , 3 }, goal v = 3: o0 from 0 to 1 (cost 1, budget 5), o1
+ // and o2 from 1 to 2 (costs 1 and 2), o3 from 2 to 3; o0, o2 reaches v = 2
+ // after o0, o1 did, at a higher cost and with the same budgets left
+ {
+  using Op = PlanningBlock::Operator;
+  std::unique_ptr< PlanningBlock > p( small_task( { 4 } , { { 0 , 3 } } ,
+    { Op{ "" , {} , { { 0 , 0 , 1 } } , 1 } ,
+      Op{ "" , {} , { { 0 , 1 , 2 } } , 1 } ,
+      Op{ "" , {} , { { 0 , 1 , 2 } } , 2 } ,
+      Op{ "" , {} , { { 0 , 2 , 3 } } , 1 } } ) );
+  p->set_operator_budgets( { 5 , Inf< double >() , Inf< double >() ,
+			     Inf< double >() } );
+  PlanningRelaxationSolver * s = nullptr;
+  for( auto slv : attach( *p , "PRSBSCfg.txt" ) )
+   if( auto r = dynamic_cast< PlanningRelaxationSolver * >( slv ) )
+    if( r->get_int_par( PlanningRelaxationSolver::intPRSTransp ) )
+     s = r;
+  check( s , "PRSBSCfg.txt: a PlanningRelaxationSolver with the table" );
+  if( s ) {
+   // the status at the end of the path of operators ops from the root
+   const auto path = [ & ]( const std::vector< Index > & ops ) {
+    std::vector< Change * > undo;
+    int st = s->compute();
+    for( auto o : ops ) {
+     Change * u = nullptr;
+     for( auto c : s->branch() ) {
+      if( ( ! u ) && ( static_cast< PlanningStepChange * >( c )->op() ==
+		       o ) )
+       u = s->apply( c , true );
+      delete c;
+      }
+     undo.push_back( u );
+     st = s->compute();
+     }
+    for( auto u = undo.rbegin() ; u != undo.rend() ; ++u ) {
+     delete s->apply( *u );
+     delete *u;
+     }
+    return( st );
+    };
+   const std::string sn = "the table of the states with budgets: ";
+   check( path( { 0 , 1 } ) == Solver::kOK , sn + "o0, o1" );
+   check( path( { 0 , 2 } ) == Solver::kInfeasible ,
+	  sn + "o0, o2 pruned, the budgets of the steps keeping the table" );
+   // the budget of o0 changed and back, which leaves the keys as they are
+   p->chg_operator_budgets( std::vector< double >{ 6 } ,
+			    Block::Range( 0 , 1 ) );
+   p->chg_operator_budgets( std::vector< double >{ 5 } ,
+			    Block::Range( 0 , 1 ) );
+   check( path( { 0 , 2 } ) == Solver::kOK ,
+	  sn + "o0, o2 not pruned once a budget changed from outside" );
+   check( p->get_operator_budget( 0 ) == 5 , sn + "the budget of o0 back" );
+   }
+  p->unregister_Solvers( true );
+  }
+
+ PlanningBlock g;
+ load( g , "gripper.sas" );
+ std::vector< double > b( g.get_NOps() , Inf< double >() );
+ b[ 0 ] = 0;
+ g.set_operator_budgets( std::move( b ) );
+ PlanningStepChange pc( 0 , true , { 0 } , { 1 } );
+ bool thrown = false;
+ try {
+  delete pc.apply( & g , true );
+  }
+ catch( std::logic_error & ) {
+  thrown = true;
+  }
+ check( thrown && ( g.get_Init()[ 0 ] == 0 ) &&
+	( g.get_operator_budget( 0 ) == 0 ) &&
+	( g.get_operator_budget( 1 ) == Inf< double >() ) ,
+	"PlanningStepChange of an operator of budget 0" );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// write_sas() read back by load(), and, given the BlockSolverConfig
 /// \p fdbsc of FastDownwardSolver, the plans of each of its Solver
 
@@ -2175,6 +2891,26 @@ void test_fast_downward( const char * file , double opt ,
    const std::vector< int > ii( init.begin() , init.end() );
    p.chg_init( ii , Block::Range( 0 , ii.size() ) );
    }
+
+  // strFDOptions reaches the driver as words, none of them read by a
+  // shell: an option and its value separated by a space find the plan, and
+  // a ';' followed by a command does not run the command
+  s->set_par( FastDownwardSolver::strFDOptions ,
+	      std::string( "--search-memory-limit   2G " ) );
+  check( ( s->compute() == Solver::kOK ) &&
+	 ( std::abs( s->get_ub() - opt ) < 1e-9 ) ,
+	 sn + "an option and its value in strFDOptions" );
+  const auto mark = std::filesystem::temp_directory_path() /
+		    ( "fdsolver-injected-" +
+		      std::to_string( std::random_device()() ) );
+  s->set_par( FastDownwardSolver::strFDOptions ,
+	      "; touch " + mark.generic_string() + " #" );
+  const int rc = s->compute();
+  check( ( rc != Solver::kOK ) && ( ! std::filesystem::exists( mark ) ) ,
+	 sn + "a ';' in strFDOptions runs no command" );
+  std::error_code ec;
+  std::filesystem::remove( mark , ec );
+  s->set_par( FastDownwardSolver::strFDOptions , std::string() );
   }
  p.unregister_Solvers( true );
  }
@@ -2563,12 +3299,17 @@ int main( int argc , char ** argv )
   test_h2();
   test_stubborn_sets();
   test_landmark_rows();
+  test_budgets();
+  test_visit_rows();
+  test_group_cover();
+  test_search_budgets();
   test_transport_rows();
   test_config_options();
   test_landmarks( "gripper.sas" );
   test_landmarks( "line.sas" );
   test_relaxation( "gripper.sas" , 7 );
   test_relaxation( "line.sas" , 3 );
+  test_relaxation_budgets();
   test_fast_downward( "gripper.sas" , 7 , fdbsc );
   test_fast_downward( "line.sas" , 3 , fdbsc );
   test_search( "gripper.sas" , 7 );

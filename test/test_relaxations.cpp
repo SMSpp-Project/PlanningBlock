@@ -21,7 +21,11 @@
  *
  * - the state equation and full G2 disambiguated by the h^2 mutexes
  *   (BCfg-S-D.txt, BCfg-G2-D.txt) have at least the values of the plain
- *   ones and at most the optimal cost.
+ *   ones and at most the optimal cost;
+ *
+ * - the state equation with the visit rows and a bound on the optimal cost
+ *   (BCfg-S-V.txt) has at least the value of the plain one and at most the
+ *   optimal cost.
  *
  * Without HiGHSMILPSolver in the Solver factory the test is skipped.
  *
@@ -181,6 +185,7 @@ void test_task( const char * task , const std::vector< Index > & plan )
  Relax s( task , "BCfg-S.txt" );
  Relax sp( task , "BCfg-S-P.txt" );
  Relax sd( task , "BCfg-S-D.txt" );
+ Relax sv( task , "BCfg-S-V.txt" );
  Relax g2( task , "BCfg-G2.txt" , full );
  Relax g2b( task , "BCfg-G2-B.txt" , full );
  Relax g2d( task , "BCfg-G2-D.txt" , full );
@@ -190,7 +195,7 @@ void test_task( const char * task , const std::vector< Index > & plan )
  for( Index t = 0 ; t < states.size() ; ++t ) {
   const std::string st = sn + "state " + std::to_string( t ) + ", ";
   if( t > 0 )
-   for( auto r : { & s , & sp , & sd , & g2 , & g2b , & g2d } )
+   for( auto r : { & s , & sp , & sd , & sv , & g2 , & g2b , & g2d } )
     r->move( states[ t ] );
 
   const double hs = s.value( 0 );
@@ -215,6 +220,11 @@ void test_task( const char * task , const std::vector< Index > & plan )
   check( ( hg2d >= hg2 - eps ) && ( hg2d <= togo[ t ] + eps ) ,
 	 st + "the disambiguated kGroups gives " + std::to_string( hg2d ) +
 	 ", plain " + std::to_string( hg2 ) );
+
+  const double hsv = sv.value( 0 );
+  check( ( hsv >= hs - eps ) && ( hsv <= togo[ t ] + eps ) ,
+	 st + "the state equation with the visit rows gives " +
+	 std::to_string( hsv ) + ", plain " + std::to_string( hs ) );
   }
 
  check( sp.f_pb.get_pair_rows().size() ==

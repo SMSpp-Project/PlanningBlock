@@ -19,6 +19,10 @@ include(CMakeFindDependencyMacro)
 # ----- Requirements -------------------------------------------------------- #
 find_dependency(SMS++)
 find_dependency(MCFBlock)
+# Boost.Filesystem, on which Boost.Process works below Boost 1.80
+if (@PLANNINGBLOCK_BOOST_FILESYSTEM@)
+    find_dependency(Boost COMPONENTS filesystem)
+endif ()
 
 # ----- Import target ------------------------------------------------------- #
 if (NOT TARGET @modNamespace@::@modName@)

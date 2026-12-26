@@ -9,6 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- the budgets of the operators, the most times a plan may apply each of
+  them (+INF by default): `set_operator_budgets()`, `chg_operator_budgets()`
+  and `get_operator_budgets()` in the methods factory, a `PlanningBlockChange`
+  of type `eChgBudget`, the optional variable `Budget` of netCDF, the copy
+  and `is_plan()`; the counts of the structures with no time index are
+  bounded by them, `write_sas()` leaves out the operators of budget 0, and
+  the `PlanningStepChange` of `PlanningRelaxationSolver` takes 1 from the
+  budget of its operator, an operator of budget 0 having no child
+
+- the visit rows of the structures with no time index (the option "visits"
+  of the extra `Configuration` of the `BlockConfig`, or `set_visit_rows()`):
+  a binary variable y per fact that some operator needs (continuous in
+  [0, 1] in the continuous relaxation), which a plan that never reaches
+  the fact holds at 0, linked to the counts of the operators that reach
+  the fact, to those that need it, and, by a big-M from the bound on the
+  count of the operator, active when it is finite (with a bound on the
+  optimal cost, a soft goal or a finite budget), to each operator that
+  needs it; the
+  facts of the variables that a plan never leaves again have the rows of
+  their re-entry; the right-hand sides follow the initial state
+
+- the option "cover" of the extra `Configuration` (or `set_group_cover()`):
+  the systematic groups of kGroups completed by a group for each variable
+  in none of them
+
+- `intPSSFrontier` of `PlanningSearchSolver` (0 by default): with 1, when no
+  plan is found within the budgets of the operators,
+  `get_blocked_operators()` gives those whose budgets have blocked a
+  successor, with no plan of the operators available within the budgets
+  of these alone (of cost at most the bound on the optimal cost of the
+  copy of the heuristic, if it has one); the heuristic is then computed
+  without the budgets, and the strong stubborn sets are off whenever some
+  budget is finite
+
 - `benchmarks/translate.sh` writes in the manifest of each shard also the
   number of axioms and of conditional effects of each task translated
   (`-` for one that is not), which the workflow `translate.yml` of the
@@ -508,6 +542,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the module builds again with the Boost of SMS++ (1.72 or later), and not
+  only with Boost 1.80 or later, which the use of Boost.Process by
+  `FastDownwardSolver` required for the whole module: Boost.Process takes
+  its paths from the `std::filesystem` (`BOOST_PROCESS_USE_STD_FS`) only
+  from Boost 1.80 on, and from the compiled Boost.Filesystem before, which
+  CMake and the makefiles now link below 1.80 (and the package
+  configuration file finds), so that `FastDownwardSolver` is built on every
+  Boost that the rest of the module takes, Boost 1.74 of Debian 12 and
+  Ubuntu 22.04 and 1.75 of RHEL 9 among them
+
+- `makefile-s` includes the makefiles of PBeFS and ADS, as `makefile-c`
+  does, so that the makefile of the unit test finds their headers for
+  `PlanningSearchSolver`
+
+- `FastDownwardSolver::compute()` starts the driver of the planner as a
+  process by Boost.Process, with its arguments one by one and no shell in
+  between, in place of a command line given to `std::system()`, where
+  `strFDOptions` was pasted as it is (and `strFDSearch` between double
+  quotes), so that a space or a character of the shell (`;`, `|`, `>`, a
+  double quote) in them broke the command or ran another one;
+  `strFDOptions` is now split at white space, each word an argument of the
+  driver, and the driver runs in a process group of its own (a job object on
+  Windows), terminated as a whole 10 seconds after `dblMaxTime` should it
+  still run, or at `dblMaxTime` where the driver cannot set a time limit
+  (on Windows, where it was not enforced), with `kStopTime`; Boost.Process
+  is used, as by `CSPBlock`, with a shim for a Boost older than 1.86
+
 - `PlanningSearchSolver::compute()`, `FastDownwardSolver::compute()` and
   `PlanningRelaxationSolver::compute()` `read_lock()` the `PlanningBlock`
   by a `BlockLock`, unless their identity owns it already (as lent to them), as
@@ -566,9 +627,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `test_worker_copy` checks the structure of every copy on 1 and on 2
   workers
 
-- the copy of the `PlanningBlock` that each worker of
-  `PlanningSearchSolver` makes for its inner `Solver` is made with the
-  `PlanningBlock` `read_lock()`-ed with the identity of the
+- each worker of `PlanningSearchSolver` makes the copy of the
+  `PlanningBlock` for its inner `Solver` with the `PlanningBlock`
+  `read_lock()`-ed with the identity of the
   `PlanningSearchSolver`, unless it owns it already, and `compute()` throws
   `std::runtime_error` if it cannot: `get_R3_Block()` read it with no lock
   while another `Solver` could write it; `test_copy_locked` checks a

@@ -224,6 +224,58 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  * from the operator counts of a relaxation, and only their right-hand side
  * follows the initial state.
  *
+ * With the visit rows [see set_visit_rows()], kStatic and kGroups have in
+ * the AbstractBlock of the operators a binary \f$ y_{v,d} \f$ for each
+ * prevail condition \f$ ( v , d ) \f$ of some operator (an effect that sets
+ * the value it requires included), and the rows
+ * \f[
+ *  y_{v,d} \leq [ s( v ) = d ] + \sum_{ o \in E( v , d ) } Y_o \;, \qquad
+ *  Y_o \leq U_o \, y_{v,d}
+ * \f]
+ * the second for each operator \f$ o \f$ with that prevail condition,
+ * \f$ E( v , d ) \f$ being the operators with an effect
+ * \f$ ( v , p , d ) \f$, \f$ p \neq d \f$, and \f$ s \f$ the initial state:
+ * an operator applied needs the values of its prevail conditions visited.
+ * An effect with \f$ p = -1 \f$ is in \f$ E( v , d ) \f$, its count
+ * bounding its entries into \f$ d \f$ from above, and the second row is
+ * inactive (right-hand side \f$ +\infty \f$) while \f$ U_o = +\infty \f$.
+ * A variable \f$ u \f$ is a no-revisit one if all its effects have
+ * \f$ p \geq 0 \f$ and either its domain transition graph is acyclic or it
+ * is a leaf (no operator has a prevail condition on it, and every operator
+ * that changes it changes nothing else); it has the rows
+ * \f$ \sum_{ o \in E( u , b ) } Y_o \leq 1 - [ s( u ) = b ] \f$, and the
+ * operators \f$ g( u , b ) \f$ with the prevail condition
+ * \f$ ( v , d ) \f$ that change \f$ u \f$ from \f$ b \f$ have the row
+ * \f$ \sum_{ o \in g( u , b ) } Y_o \leq y_{v,d} \f$ in place of their
+ * second rows. If, besides, every operator that sets \f$ u \f$ to \f$ b \f$
+ * either requires \f$ v \f$ at a value other than \f$ d \f$ or changes
+ * \f$ u \f$ from \f$ c \f$, the operators \f$ g( u , b , c ) \f$ of
+ * \f$ g( u , b ) \f$ that set \f$ u \f$ to \f$ c \f$ have the re-entry rows
+ * \f[
+ *  \bar{y}_{v,d} \leq \sum_{ o \in E( v , d ) } Y_o \;, \qquad
+ *  \sum_{ o \in g( u , b , c ) } Y_o \leq \bar{y}_{v,d} + [ s( u ) = b ]
+ * \f]
+ * with one more binary \f$ \bar{y}_{v,d} \f$: if \f$ u \f$ does not start
+ * at \f$ b \f$, the last operator that sets it to \f$ b \f$ before one of
+ * \f$ g( u , b , c ) \f$ leaves \f$ v \f$ away from \f$ d \f$, since
+ * \f$ u \f$ does not go back to \f$ c \f$, and \f$ v \f$ enters \f$ d \f$
+ * after it. The rows of the acyclic variables hold for every plan, and
+ * those of the leaves for some optimal plan, since cutting the loops of a
+ * leaf out of a plan leaves a plan, no more costly and within the budgets;
+ * the relaxation is thus at most the cost of that plan, i.e., an admissible
+ * heuristic in every state. Only the right-hand sides depend on \f$ s \f$,
+ * and they follow it [see chg_init()].
+ *
+ * With the operator budgets \f$ b_o \f$ [see set_operator_budgets()], a
+ * plan applies each operator \f$ o \f$ at most \f$ b_o \f$ times
+ * (\f$ b_o = +\infty \f$ by default), and kStatic and kGroups have
+ * \f$ U_o = \min\{ \lfloor \bar{C} / c( o ) \rfloor , b_o \} \f$, also
+ * without \f$ \bar{C} \f$, in the bound of the count, in the capacities of
+ * the arcs and in the big-M of the design and visit rows; an operator of
+ * budget 0 has its count fixed to 0 and its arcs of capacity 0. The
+ * structures over a horizon have no budgets: building one with a finite
+ * budget throws std::invalid_argument.
+ *
  * With the pruning by the h^2 mutexes [see prune_task()], the operators
  * that no plan from \f$ s_0 \f$ can use are removed from the task before the
  * structure is built [see PlanningH2]. With the disambiguation by the same
@@ -290,7 +342,8 @@ class PlanningH2;     // the h^2 mutexes [see PlanningMutexes.h]
  * NumOperators, the position of the first prevail condition and of the
  * first effect of each operator), PrevailVar and PrevailVal (over
  * NumPrevails), EffectVar, EffectPre and EffectPost (over NumEffects),
- * and, if there are design costs, DesignCost (over NumOperators). The
+ * and, if there are design costs, DesignCost (over NumOperators), and if
+ * there are budgets, Budget (over NumOperators, +infinity for none). The
  * structure, if any, is the pair of attributes Structure and StructureValue
  * (the horizon, or the bound on the optimal cost) [see set_structure()],
  * and a PlanningBlock read back builds it, unless its BlockConfig chooses
@@ -438,6 +491,8 @@ class PlanningBlock : public Block
   * - "groups", a SimpleConfiguration< std::pair< int , int > >, the options
   *   of the groups as above;
   * - "landmarks", a SimpleConfiguration< int >, set_landmark_rows() if not 0;
+  * - "visits", a SimpleConfiguration< int >, set_visit_rows() if not 0;
+  * - "cover", a SimpleConfiguration< int >, set_group_cover() if not 0;
   * - "h2", a SimpleConfiguration< int >, the pruning of the task by the h^2
   *   mutexes [see prune_task()] if not 0, with "h2_time" and "h2_memory",
   *   two SimpleConfiguration< double >, its time in seconds and its memory
@@ -473,7 +528,7 @@ class PlanningBlock : public Block
   *
   * The disambiguation and the shrinking hold for the goal of the build:
   * once the structure is built with either, chg_goal() throws
-  * std::logic_error. None of the four options is saved in netCDF.
+  * std::logic_error. None of the options is saved in netCDF.
   *
   * The structure can be changed as long as the abstract representation has
   * not been generated, the sub-Block being thrown away and built anew;
@@ -580,6 +635,90 @@ class PlanningBlock : public Block
  /// the LM-cut heuristic of the task, built at the first call [see
  /// PlanningLMCut], valid until a new task is loaded or pruned
  PlanningLMCut & get_lmcut( void );
+
+/*--------------------------------------------------------------------------*/
+ /// asks for the visit rows of kStatic and kGroups
+ /** With \p vr, kStatic and kGroups have the visit rows of the class
+  * comments: the binary Variable \f$ y_{v,d} \f$ and \f$ \bar{y}_{v,d}
+  * \f$, after the \f$ Y_o \f$ in the AbstractBlock of the operators [see
+  * get_visit_variables()], and the rows, in a static list of rows of the
+  * same AbstractBlock [see get_visit_rows()]; the other structures have
+  * none. The rows are written in the \f$ Y_o \f$ alone, so that the
+  * Lagrangian dual of the linking rows keeps the same sub-Block. The
+  * Variable are built with the structure and the rows with the abstract
+  * constraints; after that, only the right-hand sides follow the initial
+  * state [see chg_init()], and the coefficient \f$ - U_o \f$ of the rows
+  * \f$ Y_o \leq U_o \, y_{v,d} \f$ follows the costs and the budgets
+  * (the row being inactive, with right-hand side \f$ +\infty \f$ and
+  * coefficient 0, while \f$ U_o = +\infty \f$). With a continuous
+  * relaxation of value 1 [see generate_abstract_variables()] the
+  * \f$ y \f$ are in \f$ [ 0 , 1 ] \f$. The choice is not saved in
+  * netCDF; it can be changed as long as the abstract representation has
+  * not been generated, after that it throws std::logic_error. */
+
+ void set_visit_rows( bool vr = true );
+
+ /// whether there are visit rows [see set_visit_rows()]
+ [[nodiscard]] bool has_visit_rows( void ) const { return( f_visits ); }
+
+ /// the visit rows, empty if there are none or they have not been
+ /// generated
+ [[nodiscard]] const std::vector< FRowConstraint > & get_visit_rows( void )
+  const {
+  static const std::vector< FRowConstraint > none;
+  return( v_vrow ? *v_vrow : none );
+  }
+
+ /// the fact \f$ ( v , d ) \f$ on which the right-hand side of the k-th
+ /// visit row depends, \f$ [ s( v ) = d ] \f$ or \f$ 1 - [ s( v ) = d ]
+ /// \f$, or ( Inf< Index >() , Inf< Index >() ) if it does not depend on
+ /// the initial state
+ [[nodiscard]] std::pair< Index , Index > get_visit_row_fact( Index k )
+  const {
+  const auto & r = v_vdesc.at( k );
+  if( ( r.f_kind == VisitRow::kVisit ) || ( r.f_kind == VisitRow::kReEntry ) ||
+      ( r.f_kind == VisitRow::kNoRevisit ) )
+   return( std::make_pair( r.f_var , r.f_value ) );
+  return( std::make_pair( Inf< Index >() , Inf< Index >() ) );
+  }
+
+ /// a Variable of the visit rows: the fact \f$ ( v , d ) \f$ and whether
+ /// it is \f$ \bar{y}_{v,d} \f$ rather than \f$ y_{v,d} \f$
+ struct VisitVariable {
+  Index f_var;    ///< the variable v
+  Index f_value;  ///< the value d
+  bool f_re;      ///< true for \f$ \bar{y}_{v,d} \f$
+  };
+
+ /// the Variable of the visit rows, in the order of get_visit_y()
+ [[nodiscard]] const std::vector< VisitVariable > & get_visit_variables(
+							    void ) const {
+  return( v_vvar );
+  }
+
+ /// the k-th Variable of the visit rows [see get_visit_variables()];
+ /// throws std::logic_error if there is none
+ [[nodiscard]] ColVariable & get_visit_y( Index k ) const {
+  if( ( ! v_yvis ) || ( k >= v_yvis->size() ) )
+   throw( std::logic_error( "PlanningBlock::get_visit_y: no such "
+			    "Variable" ) );
+  return( ( *v_yvis )[ k ] );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// asks for the cover of the systematic groups
+ /** With \p gc, the default groups of kGroups [see set_variable_groups()]
+  * that are the systematic groups of set_systematic_groups() are completed
+  * by a group of one variable for each variable in none of them, so that
+  * every variable is in a factor: the continuous relaxation does not
+  * decrease, since the factors only grow. Groups given to
+  * set_variable_groups() are kept as they are. The choice is not saved in
+  * netCDF, and the structure is built again as in set_variable_groups(). */
+
+ void set_group_cover( bool gc = true );
+
+ /// whether the systematic groups are covered [see set_group_cover()]
+ [[nodiscard]] bool has_group_cover( void ) const { return( f_cover ); }
 
  /// appends to cuts the transport rows violated by the operator counts Y
  /** For a fact \f$ u = b \f$ and a variable \f$ v \neq u \f$ whose value
@@ -708,7 +847,8 @@ class PlanningBlock : public Block
   * removed. If any operator is removed and there is any Solver attached,
   * an NBModification is issued; the structure, if built, is built again,
   * which throws std::logic_error once the abstract representation has been
-  * generated. Design costs, if any, are removed with their operators. With
+  * generated. Design costs and budgets, if any, are removed with their
+  * operators. With
   * the disambiguation [see set_structure()] the mutexes are kept, and the
   * graphs of the structure are built with them. */
 
@@ -759,6 +899,32 @@ class PlanningBlock : public Block
   * generated [see chg_design_costs() for changing the costs later]. */
 
  void set_design_costs( std::vector< double > && costs );
+
+/*--------------------------------------------------------------------------*/
+ /// sets the budgets of the operators
+ /** Sets the budget \f$ b_o \f$ of each operator, the number of times a
+  * plan may apply it [see the class comments], one per operator, each a
+  * nonnegative integer or \f$ +\infty \f$; an empty vector gives none,
+  * i.e., all \f$ +\infty \f$, which is the default. The bounds
+  * \f$ U_o \f$ of kStatic and kGroups become
+  * \f$ \min\{ U_o , b_o \} \f$; a structure over a horizon throws
+  * std::invalid_argument if a budget is finite. The budgets are data of the
+  * task, checked by is_plan(), saved in netCDF and forgotten when a new
+  * task is loaded; if the structure has been built it is built again,
+  * which throws std::logic_error once the abstract representation has been
+  * generated [see chg_operator_budgets() for changing them later]. */
+
+ void set_operator_budgets( std::vector< double > && budgets );
+
+ /// the budgets of the operators, empty if there are none [see
+ /// set_operator_budgets()]
+ [[nodiscard]] const std::vector< double > & get_operator_budgets( void )
+  const { return( v_Budget ); }
+
+ /// the budget of operator o, \f$ +\infty \f$ if there is none
+ [[nodiscard]] double get_operator_budget( Index o ) const {
+  return( v_Budget.empty() ? Inf< double >() : v_Budget.at( o ) );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// asks for a future cost on the final state, as a stage of SDDP
@@ -840,13 +1006,14 @@ class PlanningBlock : public Block
   * nullptr, the f_static_variables_Configuration of the BlockConfig) a
   * SimpleConfiguration< int > of value 1, the Variable of the operators are
   * continuous, the \f$ Y_o \f$ nonnegative and the \f$ x_{o,t} \f$ in
-  * \f$ [ 0 , 1 ] \f$, and so are the design Variable \f$ z_o \f$, in
+  * \f$ [ 0 , 1 ] \f$, and so are the design Variable \f$ z_o \f$ and
+  * the visit Variable \f$ y \f$ [see set_visit_rows()], in
   * \f$ [ 0 , 1 ] \f$, i.e., the problem is the continuous relaxation; of
   * value 2, the Variable of the operators alone are continuous and the
-  * design ones stay binary, as in a network design problem whose flows are
-  * continuous (e.g., for the Benders decomposition of a stochastic design
-  * whose scenarios are linear programs); otherwise they are all integer or
-  * binary. */
+  * design and visit ones stay binary, as in a network design problem
+  * whose flows are continuous (e.g., for the Benders decomposition of a
+  * stochastic design whose scenarios are linear programs); otherwise they
+  * are all integer or binary. */
 
  void generate_abstract_variables( Configuration * stvv = nullptr ) override;
 
@@ -1122,8 +1289,10 @@ class PlanningBlock : public Block
  /// tells whether \p plan is a plan of the task, and gives its cost
  /** Applies the operators of \p plan from the initial state, checking that
   * each is available and that its prevail conditions and the values its
-  * effects require hold, and then checks the goal. If it returns true and
-  * \p cost is not nullptr, *cost is the cost of the plan. */
+  * effects require hold, and then checks the goal and that no operator is
+  * applied more times than its budget [see set_operator_budgets()]. If it
+  * returns true and \p cost is not nullptr, *cost is the cost of the
+  * plan. */
 
  [[nodiscard]] bool is_plan( const std::vector< Index > & plan ,
 			     double * cost = nullptr ) const;
@@ -1263,6 +1432,25 @@ class PlanningBlock : public Block
 			bool ordered = false , ModParam issueMod = eNoBlck ,
 			ModParam issueAMod = eNoBlck );
 
+ /// changes the budgets of the operators in \p rng
+ /** The budget of operator o becomes NBudget[ o - rng.first ], a
+  * nonnegative integer or \f$ +\infty \f$ [see set_operator_budgets()]:
+  * with no time index the bound \f$ U_o \f$ of the count, the capacities
+  * of the arcs of o and the big-M of its design and visit rows change with
+  * it, as with chg_costs(). If the PlanningBlock has no budgets, they are
+  * all \f$ +\infty \f$ before the change; a structure over a horizon
+  * throws std::logic_error if a budget becomes finite. */
+
+ void chg_operator_budgets( MF_dbl_sp NBudget , Range rng ,
+			    ModParam issueMod = eNoBlck ,
+			    ModParam issueAMod = eNoBlck );
+
+ /// changes the budgets of the operators in \p nms
+ void chg_operator_budgets( MF_dbl_sp NBudget , Subset && nms ,
+			    bool ordered = false ,
+			    ModParam issueMod = eNoBlck ,
+			    ModParam issueAMod = eNoBlck );
+
  /// sets the availability of the operators in \p rng
  /** Operator o is enabled if NAvail[ o - rng.first ] is 1 and disabled if
   * it is 0 [see open_ops() and close_ops()], any other value throwing: this
@@ -1321,6 +1509,15 @@ class PlanningBlock : public Block
  /// none
  void get_design_costs( MF_dbl_msp DCost , c_Subset & nms ,
 			bool ordered = false ) const;
+
+ /// writes the budgets of the operators in \p rng, \f$ +\infty \f$ if
+ /// there are none
+ void get_operator_budgets( MF_dbl_msp Budget , Range rng ) const;
+
+ /// writes the budgets of the operators in \p nms, \f$ +\infty \f$ if
+ /// there are none
+ void get_operator_budgets( MF_dbl_msp Budget , c_Subset & nms ,
+			    bool ordered = false ) const;
 
  /// writes 1 for the operators in \p rng that are available, 0 otherwise
  void get_available( MF_int_msp Avail , Range rng ) const;
@@ -1431,9 +1628,11 @@ class PlanningBlock : public Block
   * operators): the variables are named var<v> and their values v<v>=<d>,
   * the operators o<o>, o being the index of the operator in this
   * PlanningBlock, so that a plan found on the file is read back by the
-  * names; the disabled operators are left out. The costs are those of the
-  * operators times \p scale, which must give integers (the format has
-  * no others); throws std::invalid_argument otherwise. */
+  * names; the disabled operators are left out, and so are those of budget
+  * 0 [see set_operator_budgets()]. The costs are those of the operators
+  * times \p scale, which must give integers (the format has no others),
+  * and no other budget may be finite (the format has none); throws
+  * std::invalid_argument otherwise. */
 
  void write_sas( std::ostream & output , double scale = 1 ) const;
 
@@ -1453,6 +1652,7 @@ class PlanningBlock : public Block
  std::vector< Operator > v_Ops;  ///< the operators
  std::vector< bool > v_Avail;    ///< whether each operator is available
  std::vector< double > v_DCost;  ///< the design costs, empty if none
+ std::vector< double > v_Budget; ///< the budgets, empty if none
  bool f_future = false;          ///< whether there is a future cost
  bool f_scopy = false;           ///< whether the state is copied
  bool f_source = false;          ///< whether the state comes from a source
@@ -1468,6 +1668,8 @@ class PlanningBlock : public Block
  std::vector< Index > v_center_set;                ///< set_star_center()
 
  bool f_lmrows = false;        ///< whether there are landmark rows
+ bool f_visits = false;        ///< whether there are visit rows
+ bool f_cover = false;         ///< whether the systematic groups are covered
  bool f_h2 = false;            ///< whether the task is pruned by h^2
  double f_h2time = 10;         ///< the time of the pruning, in seconds
  double f_h2mem = 256;         ///< the memory of the pruning, in MiB
@@ -1589,6 +1791,36 @@ class PlanningBlock : public Block
 
  /// the rows sum_o x_{o,t} <= 1 of kTimeExpanded
  std::vector< FRowConstraint > * v_step = nullptr;
+
+ /// the Variable y and \bar{y} of the visit rows, in f_YB after the Y_o
+ std::vector< ColVariable > * v_yvis = nullptr;
+
+ std::vector< VisitVariable > v_vvar;  ///< the facts of v_yvis
+
+ /// a visit row [see set_visit_rows()]: its kind, the fact ( v , d ) of
+ /// its right-hand side, the place in v_yvis of its y and its operators
+ struct VisitRow {
+  enum : unsigned char {
+   kVisit ,     ///< y_{v,d} - sum_{ops} Y_o <= [ s( v ) = d ]
+   kNoRevisit , ///< sum_{ops} Y_o <= 1 - [ s( v ) = d ]
+   kGroup ,     ///< sum_{ops} Y_o - y <= 0
+   kEntry ,     ///< \bar{y}_{v,d} - sum_{ops} Y_o <= 0
+   kReEntry ,   ///< sum_{ops} Y_o - \bar{y} <= [ s( v ) = d ]
+   kBigM        ///< Y_o - U_o y <= 0, ops = { o }
+   } f_kind;
+  Index f_var;               ///< the variable v of the right-hand side
+  Index f_value;             ///< its value d
+  Index f_y;                 ///< the place of y in v_yvis, if any
+  std::vector< Index > f_ops;  ///< the operators
+  };
+
+ std::vector< VisitRow > v_vdesc;  ///< the visit rows, built with v_yvis
+
+ /// the places in v_vdesc of the rows Y_o <= U_o y of each operator
+ std::vector< std::vector< Index > > v_vbigm;
+
+ /// the visit rows, in the order of v_vdesc, once generated
+ std::vector< FRowConstraint > * v_vrow = nullptr;
 
  FRealObjective f_Yobj;  ///< the Objective of f_YB
 
@@ -1720,6 +1952,25 @@ class PlanningBlock : public Block
 
  /// updates the landmark rows after a change of the data
  void update_landmark_rows( ModParam issueAMod );
+
+ /// writes v_vvar and v_vdesc, and builds v_yvis in f_YB
+ void build_visit_rows( void );
+
+ /// generates the visit rows of v_vdesc
+ void generate_visit_rows( void );
+
+ /// the right-hand side of the visit row r with the current data
+ [[nodiscard]] double visit_rhs( const VisitRow & r ) const;
+
+ /// updates the right-hand sides of the visit rows that depend on the
+ /// initial state after a change of it
+ void update_visit_rows( ModParam issueAMod );
+
+ /// updates what depends on the bounds U_o of the operators in ops after
+ /// a change of their costs or budgets: the bounds of the counts, the
+ /// big-M of the design and visit rows and the capacities of the arcs
+ void update_bounds( c_Subset & ops , ModParam issueMod ,
+		     ModParam issueAMod );
 
  /// computes v_tpair and v_veff, if not done yet
  void transport_pairs( void );
@@ -1894,6 +2145,10 @@ class PlanningBlock : public Block
  void set_costs( MF_dbl_sp NCost , Subset && nms , const Range * rng ,
 		 ModParam issueMod , ModParam issueAMod );
 
+ /// the core of chg_operator_budgets(), on \p rng if it is not nullptr
+ void set_budgets( MF_dbl_sp NBudget , Subset && nms , const Range * rng ,
+		   ModParam issueMod , ModParam issueAMod );
+
  /// issues the PlanningBlockMod of type \p type, on \p rng if it is not
  /// nullptr and on \p chg otherwise
  void issue_mod( int type , Subset && chg , const Range * rng ,
@@ -1937,14 +2192,15 @@ class PlanningBlockMod : public Modification
   eChgCost ,      ///< the costs of some operators have changed
   eOpenOps ,      ///< some operators have been enabled
   eCloseOps ,     ///< some operators have been disabled
-  eChgDesign      ///< the design costs of some operators have changed
+  eChgDesign ,    ///< the design costs of some operators have changed
+  eChgBudget      ///< the budgets of some operators have changed
   };
 
  /// what a Modification of the given type changes
  /** What a Modification of the given type changes of the model [see
   * Modification::ModConcern]: the costs are the Objective, enabling
   * operators makes the feasible region grow and disabling them makes it
-  * shrink, and a new initial state or goal may change anything. */
+  * shrink, and a new initial state, goal or budget may change anything. */
 
  static ModConcern changes_of( int type ) {
   switch( type ) {
@@ -1996,6 +2252,7 @@ class PlanningBlockMod : public Modification
    case( eOpenOps ):  output << "enable "; break;
    case( eCloseOps ): output << "disable "; break;
    case( eChgDesign ): output << "change design costs of "; break;
+   case( eChgBudget ): output << "change budgets of "; break;
    default:           output << "type " << f_type << " of ";
    }
   }
@@ -2089,8 +2346,8 @@ class PlanningBlockSbstMod : public PlanningBlockMod
  * which apply() makes by the method of the same type [see
  * PlanningBlockMod::PlanningBlock_mod_type]: the new initial values of
  * some variables (eChgInit), their new goal values, -1 taking them out of
- * the goal (eChgGoal), the new costs of some operators (eChgCost) or their
- * new design costs (eChgDesign), and the
+ * the goal (eChgGoal), the new costs of some operators (eChgCost), their
+ * new design costs (eChgDesign) or their new budgets (eChgBudget), and the
  * operators to enable (eOpenOps) or to disable (eCloseOps), the last two
  * with no values. A sequence of PlanningBlockChange is a sequence of related
  * planning tasks, which can be saved and read back.
