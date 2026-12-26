@@ -277,6 +277,15 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  if( ! f_pb )
   throw( std::logic_error( _prfx + "no PlanningBlock" ) );
 
+ // the PlanningBlock is read_lock()-ed, unless the identity of this Solver
+ // owns it already, as long as it is read here: it is given back before the
+ // inner Solver, which is registered to it and locks it itself, is attached
+ // and run, and however this method is left. One that cannot be locked is
+ // reported by the return value
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  return( kBlockLocked );
+
  f_lb = -Inf< OFValue >();
  f_ub = Inf< OFValue >();
  const auto & s = f_pb->get_Init();
@@ -318,6 +327,7 @@ int PlanningRelaxationSolver::compute( bool changedvars )
   }
 
  // the bound of the inner Solver from the state
+ lck.unlock();
  attach_inner();
  ++f_evals;
  const int st = f_inner->compute( changedvars );

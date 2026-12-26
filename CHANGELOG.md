@@ -508,6 +508,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PlanningSearchSolver::compute()`, `FastDownwardSolver::compute()` and
+  `PlanningRelaxationSolver::compute()` `read_lock()` the `PlanningBlock`
+  by a `BlockLock`, unless their identity owns it already (as lent to them), as
+  `Block.h` asks of a `Solver` that reads its `Block`: the first two for the
+  whole call, `PlanningRelaxationSolver` until its inner `Solver`, which
+  locks the `PlanningBlock` itself, is attached and run; a write lock of
+  another thread makes them wait, one of another owner in their thread makes
+  them return `kBlockLocked` (where `PlanningSearchSolver` threw the
+  `std::runtime_error` of the copy of a worker), and an exception gives the
+  `PlanningBlock` back
+
 - the strong stubborn set of `PlanningSASTask::strong_stubborn_set()`
   takes all the operators that interfere with an applicable operator of the
   set, and not only the applicable ones: an operator that does not apply in
