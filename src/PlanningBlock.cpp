@@ -2328,6 +2328,24 @@ Block * PlanningBlock::get_R3_Block( Configuration * r3bc , Block * base ,
 
 /*--------------------------------------------------------------------------*/
 
+PlanningBlock * PlanningBlock::get_configured_copy( void ) const
+{
+ auto pb = new PlanningBlock();
+ try {
+  copy_into( pb );
+  }
+ catch( ... ) {
+  delete pb;
+  throw;
+  }
+ if( f_BlockConfig )
+  pb->f_BlockConfig = f_BlockConfig->clone();
+ return( pb );
+
+ }  // end( PlanningBlock::get_configured_copy )
+
+/*--------------------------------------------------------------------------*/
+
 namespace {
 
 /// what of the solution is mapped: 1 the primal alone, 2 the dual alone,

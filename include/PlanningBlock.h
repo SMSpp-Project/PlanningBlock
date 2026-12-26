@@ -1557,6 +1557,18 @@ class PlanningBlock : public Block
 		       Block * base = nullptr , Block * father = nullptr )
   override;
 
+ /// returns the copy of the PlanningBlock with a clone of its BlockConfig
+ /** Returns the copy of get_R3_Block(), owning a clone of the BlockConfig
+  * of this PlanningBlock if it has one. The clone is not apply()-ed, which
+  * would decide the structure again from the BlockConfig [see
+  * Block::set_BlockConfig()]: the copy keeps the structure and the options
+  * of this PlanningBlock as they are, also when they have been changed
+  * after the BlockConfig was applied, while its abstract representation and
+  * its Solver read the other parts of the BlockConfig (say, the continuous
+  * relaxation of the f_static_variables_Configuration). */
+
+ [[nodiscard]] PlanningBlock * get_configured_copy( void ) const;
+
  /// maps back the solution from a copy to this PlanningBlock
  /** Maps back the values of the Variable and the duals of the rows of the
   * copy \p R3B, and of the MCFBlock [see MCFBlock::map_back_solution()];

@@ -58,9 +58,11 @@ namespace SMSpp_di_unipi_it
  *
  * The heuristic of a state s is the lower bound, rounded up if the costs of
  * the operators are integer, of the inner Solver of a copy of the
- * PlanningBlock [see PlanningBlock::get_R3_Block()] with s as its initial
- * state [see PlanningBlock::chg_init()]: the copy has the BlockConfig of
- * the PlanningBlock, hence its structure, and the inner Solver is the
+ * PlanningBlock [see PlanningBlock::get_configured_copy()] with s as its
+ * initial state [see PlanningBlock::chg_init()]: the copy has the
+ * structure that the PlanningBlock has when it is made, also if changed
+ * after its BlockConfig was applied, and a clone of that BlockConfig, whose
+ * other parts its abstract representation reads, and the inner Solver is the
  * Solver of the BlockSolverConfig of the file str_PSS_BSCfg, e.g., the
  * linear program of the optimal cost partitioning over the groups of
  * variables, which goes from a state to the next by the change of the
