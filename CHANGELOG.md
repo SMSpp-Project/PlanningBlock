@@ -500,7 +500,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes instead of 40 with a state of one word); a value that does not fit
   throws `std::overflow_error`
 
-- PBeFS at the commit `f2c68a0` (`PB_PBEFS_COMMIT`), with ADS at `832fea8`
+- PBeFS at the commit `96bdaeb` (`PB_PBEFS_COMMIT`), with ADS at `832fea8`
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
@@ -521,6 +521,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the stubborn sets and without against a Dijkstra on the state space
   on 400 of them (`PSSBSCfg-Stubborn.txt`), and runs them on the two tasks
   where the applicable operators alone lose the optimum
+
+- the saturated cost partitionings of `PlanningSearchSolver` over the
+  Cartesian abstractions (`intPSSHeur` 4 and 5, `intPSSMaxSCP` 4 and 5) are
+  admissible: the Cartesian abstractions of PBeFS, at `96bdaeb`, export the
+  self-loops of the operators that also move, without which the saturated
+  cost of an operator could be below 0 and the costs left to the next
+  abstractions above the costs, so that the plans could be costlier than
+  the optimal ones (e.g., 50 instead of 48 on logistics00
+  probLOGISTICS-11-0, 12 instead of 11 on rovers p03, 33 instead of 32 on
+  miconic s10-2)
 
 - the copy of the `PlanningBlock` that each worker of
   `PlanningSearchSolver` makes for its inner `Solver` is made with the
