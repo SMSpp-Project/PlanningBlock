@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -219,6 +220,14 @@ class Potentials {
    if( u < 1 )
     p.c -= std::abs( r.get_dual() ) * ( 1 - u );
    }
+  // so do the visit rows whose right-hand side depends on the state
+  const auto & vr = pb.get_visit_rows();
+  for( Index k = 0 ; k < vr.size() ; ++k )
+   if( pb.get_visit_row_fact( k ).first < Inf< Index >() ) {
+    const double u = vr[ k ].get_rhs();
+    if( u < 1 )
+     p.c -= std::abs( vr[ k ].get_dual() ) * ( 1 - u );
+    }
   }
 
  /// the potentials of p, read from pb, less the distances of their nodes
@@ -442,6 +451,15 @@ constexpr std::uint64_t kMaxSCPTotal = std::uint64_t( 1 ) << 24;
 /// the states sampled to choose the orders of the cost partitioning
 constexpr std::size_t kSCPSamples = 1000;
 
+/// the subtasks of the Cartesian abstractions of a task, with the gates of
+/// those of the landmarks [see subtasks()]
+struct CartesianSubtasks {
+ std::vector< pbefs::CartesianSubtask > tasks;  ///< the subtasks
+ /// by subtask, the facts possibly before its landmark, empty for a fact
+ /// of the goal: the entry d of the row v is 1 if v = d is one of them
+ std::vector< std::vector< std::vector< char > > > before;
+ };
+
 /// the subtasks of the Cartesian abstractions of the landmark subtasks of
 /// task (Seipp and Helmert, JAIR 2018): the goal of one fact each, the fact
 /// landmarks of task not true in its initial state and the facts of its
@@ -449,47 +467,60 @@ constexpr std::size_t kSCPSamples = 1000;
 /// facts first) and then by variable and value; the initial states are the
 /// initial state of task, or with pbinit, for a landmark l not true in it,
 /// the Cartesian set of the facts possibly before l [see
-/// PlanningFactLandmarks::possibly_before()]
-std::vector< pbefs::CartesianSubtask > subtasks( const PlanningSASTask & task ,
-						 bool pbinit )
+/// PlanningFactLandmarks::possibly_before()]; the facts possibly before
+/// each landmark that is not a fact of the goal are given as well, since
+/// its abstraction counts only on the states made of them [see
+/// SCPHeuristic]
+CartesianSubtasks subtasks( const PlanningSASTask & task , bool pbinit )
 {
  using Fact = PlanningSASTask::Fact;
  const PlanningFactLandmarks lm( task );
- std::vector< Fact > f;
+ std::vector< Fact > f , goal;
  for( std::size_t i = 0 ; i < lm.landmarks().size() ; ++i )
   if( ! lm.initially_true( i ) )
    f.push_back( lm.landmarks()[ i ] );
  task.for_each_goal_fact( [ & ]( std::uint32_t v , std::uint32_t d ) {
   f.push_back( { v , d } );
+  goal.push_back( { v , d } );
   } );
+ const auto less = []( const Fact & a , const Fact & b ) {
+  return( ( a.var < b.var ) || ( ( a.var == b.var ) &&
+				 ( a.value < b.value ) ) );
+  };
+ const auto same = []( const Fact & a , const Fact & b ) {
+  return( ( a.var == b.var ) && ( a.value == b.value ) );
+  };
  std::sort( f.begin() , f.end() , [ & ]( const Fact & a , const Fact & b ) {
   const auto la = lm.layer( a ) , lb = lm.layer( b );
   if( la != lb )
    return( la > lb );
-  return( ( a.var < b.var ) || ( ( a.var == b.var ) &&
-				 ( a.value < b.value ) ) );
+  return( less( a , b ) );
   } );
- f.erase( std::unique( f.begin() , f.end() , []( const Fact & a ,
-						  const Fact & b ) {
-  return( ( a.var == b.var ) && ( a.value == b.value ) );
-  } ) , f.end() );
- std::vector< pbefs::CartesianSubtask > g( f.size() );
+ f.erase( std::unique( f.begin() , f.end() , same ) , f.end() );
+ std::sort( goal.begin() , goal.end() , less );
+ CartesianSubtasks g;
+ g.tasks.resize( f.size() );
+ g.before.resize( f.size() );
  for( std::size_t i = 0 ; i < f.size() ; ++i ) {
   const pbefs::FactoredFact ff{ f[ i ].var , f[ i ].value };
-  g[ i ].goal = pbefs::CartesianGoal::of_facts(
-		  task.num_variables() ,
-		  std::span< const pbefs::FactoredFact >( & ff , 1 ) );
+  g.tasks[ i ].goal = pbefs::CartesianGoal::of_facts(
+		       task.num_variables() ,
+		       std::span< const pbefs::FactoredFact >( & ff , 1 ) );
   const auto l = lm.layer( f[ i ] );
-  if( ( ! pbinit ) || ( ! lm.solvable() ) || ( l == 0 ) ||
+  if( ( ! lm.solvable() ) || ( l == 0 ) ||
       ( l == PlanningFactLandmarks::kUnreached ) )
    continue;                         // from the initial state of task
-  const auto pb = lm.possibly_before( task , f[ i ] );
-  g[ i ].init = pbefs::CartesianSet::any( task.num_variables() );
-  for( std::uint32_t v = 0 ; v < pb.size() ; ++v )
-   if( std::find( pb[ v ].begin() , pb[ v ].end() , 0 ) != pb[ v ].end() )
-    for( std::uint32_t d = 0 ; d < pb[ v ].size() ; ++d )
-     if( pb[ v ][ d ] )
-      g[ i ].init.values[ v ].push_back( d );
+  auto pb = lm.possibly_before( task , f[ i ] );
+  if( pbinit ) {
+   g.tasks[ i ].init = pbefs::CartesianSet::any( task.num_variables() );
+   for( std::uint32_t v = 0 ; v < pb.size() ; ++v )
+    if( std::find( pb[ v ].begin() , pb[ v ].end() , 0 ) != pb[ v ].end() )
+     for( std::uint32_t d = 0 ; d < pb[ v ].size() ; ++d )
+      if( pb[ v ][ d ] )
+       g.tasks[ i ].init.values[ v ].push_back( d );
+   }
+  if( ! std::binary_search( goal.begin() , goal.end() , f[ i ] , less ) )
+   g.before[ i ] = std::move( pb );
   }
  return( g );
  }
@@ -500,6 +531,30 @@ std::vector< pbefs::CartesianSubtask > subtasks( const PlanningSASTask & task ,
 /// its landmark and goal subtasks, or both; the store of their tables, with
 /// the factored view and the maps that it reads, the abstractions being
 /// freed once the orders are computed
+/** The abstraction of a landmark l that is not a fact of the goal is not
+ * an abstraction of the task, whose goal need not make l true: its goal
+ * distances bound the cost of reaching l, which a plan from a state s needs
+ * only if l is not yet behind it. They are then counted only on the states
+ * made of facts possibly before l [see
+ * PlanningFactLandmarks::possibly_before()], i.e., reached by the relaxed
+ * exploration from s0 with no operator that achieves l: since l is a
+ * landmark of h^m with m = 1, these facts do not make the goal true, nor
+ * does any state that they reach without such an operator, so that every
+ * plan from s makes l true, its states staying among them until then. Each
+ * other state maps to one more abstract state, a goal with a self-loop of
+ * every operator that is not irrelevant, whose distance is thus 0 and
+ * whose self-loops make the saturated costs of the abstraction \f$ \geq 0
+ * \f$: the cost of the part of the plan after l, which the abstraction does
+ * not see, is then \f$ \geq 0 \f$, and the distance of s is at most the
+ * cost of the whole plan under the costs given to the abstraction. Counted
+ * on every state, with no such self-loops, the abstraction of l would give
+ * an operator that only moves away from l a saturated cost below 0, and
+ * the abstractions after it costs above those of the operators: on x in
+ * { 0 , 1 }, y in { 0 , 1 }, goal y = 1, operators x 0 -> 1 of cost 2,
+ * x = 1 and y 0 -> 1 to x = 0 of cost 2, x = 1 and y 0 -> 1 of cost 3, the
+ * landmark x = 1 gives the second operator -2, that of y = 1 sees it cost
+ * 4, and the heuristic of s0 is 5 for an optimal cost of 4. */
+
 class SCPHeuristic {
  public:
 
@@ -564,13 +619,15 @@ class SCPHeuristic {
      pats.push_back( std::move( p ) );
   const std::size_t np = proj.size();
   if( cartesian ) {
-   const auto sub = subtasks( task , pbinit );
+   auto sub = subtasks( task , pbinit );
    auto cart = pbefs::additive_cartesian(
-		  d , std::span< const pbefs::CartesianSubtask >( sub ) , c ,
-		  limits );
-   for( auto & a : cart ) {
-    if( keep( a.explicit_abstraction() ) )
-     v_cart.push_back( a.map() );
+		  d , std::span< const pbefs::CartesianSubtask >( sub.tasks ) ,
+		  c , limits );
+   for( std::size_t i = 0 ; i < cart.size() ; ++i ) {
+    auto & a = cart[ i ];
+    GatedMap g( a.map() , sub.before[ i ] , a.size() );
+    if( keep( g.gated() ? gated( a , g ) : a.explicit_abstraction() ) )
+     v_cart.push_back( std::move( g ) );
     a.release_transitions();
     }
    }
@@ -693,6 +750,62 @@ class SCPHeuristic {
 
  private:
 
+ /// the map of a Cartesian abstraction, gated by the facts possibly before
+ /// its landmark if any [see the comments of the class]: a state with
+ /// another value of some variable maps to the abstract state out
+ class GatedMap {
+  public:
+
+  GatedMap( CartMap map , const std::vector< std::vector< char > > & before ,
+	    std::uint64_t out ) : f_map( std::move( map ) ) , f_out( out ) {
+   for( std::uint32_t v = 0 ; v < before.size() ; ++v )
+    if( std::find( before[ v ].begin() , before[ v ].end() , 0 ) !=
+	before[ v ].end() )
+     v_before.emplace_back( v , before[ v ] );
+   f_gated = ! before.empty();
+   }
+
+  /// true if the map is gated
+  [[nodiscard]] bool gated( void ) const { return( f_gated ); }
+
+  /// the abstract state out of the states not possibly before
+  [[nodiscard]] std::uint64_t out( void ) const { return( f_out ); }
+
+  [[nodiscard]] std::uint64_t operator()( const TaskState & s ) const {
+   for( const auto & [ v , b ] : v_before )
+    if( ! b[ s[ v ] ] )
+     return( f_out );
+   return( f_map( s ) );
+   }
+
+  private:
+
+  CartMap f_map;                ///< the map of the abstraction
+  std::uint64_t f_out;          ///< the abstract state of the others
+  bool f_gated = false;         ///< there is a landmark
+  /// the variables some of whose values are not possibly before, with the
+  /// values that are
+  std::vector< std::pair< std::uint32_t , std::vector< char > > > v_before;
+  };
+
+ /// the export of the Cartesian abstraction a with the gate of g: one more
+ /// abstract state g.out(), a goal with a self-loop of every operator that
+ /// is not irrelevant [see the comments of the class]
+ static Projection gated( const pbefs::CartesianAbstraction<
+			   SASFactoredView > & a , const GatedMap & g ) {
+  auto x = a.labelled_transitions();
+  const int out = int( g.out() );         // the states of a, x.n
+  x.n = out + 1;
+  x.goal.resize( std::size_t( x.n ) , 0 );
+  x.goal[ std::size_t( out ) ] = 1;
+  for( std::size_t l = 0 ; l < x.tr.size() ; ++l )
+   if( ! x.irrelevant[ l ] )
+    x.tr[ l ].emplace_back( out , out );
+  return( Projection( x , [ g ]( const TaskState & s ) {
+   return( g( s ) );
+   } ) );
+  }
+
  /// true if the abstraction a, of goal distances h, gives 0 in the image
  /// of s0 and at both ends of each transition, i.e., for a projection, in
  /// each of its states reached from the image of s0 [see
@@ -713,7 +826,7 @@ class SCPHeuristic {
 
  std::unique_ptr< SASFactoredView > f_view;  ///< the factored view
  std::unique_ptr< Maps > f_maps;             ///< the maps of the patterns
- std::vector< CartMap > v_cart;              ///< those of the Cartesian ones
+ std::vector< GatedMap > v_cart;             ///< those of the Cartesian ones
  std::unique_ptr< Store > f_store;           ///< the tables
  std::vector< std::vector< char > > v_dead;  ///< the dead abstract states
  bool f_anydead = false;                     ///< some is a dead end
@@ -729,12 +842,15 @@ class SCPHeuristic {
 class TaskHeuristic {
  public:
 
- TaskHeuristic( PlanningBlock * pb , const std::string & bscfg ,
-		double maxtime , int heur , int maxpot , bool lastpot ,
-		bool integer , int tstate , int tables , int lpmemo )
-  : f_pb( pb ) , f_bscfg( bscfg ) , f_maxtime( maxtime ) , f_heur( heur ) ,
-    f_pots( maxpot ) , f_start( std::chrono::steady_clock::now() ) ,
-    f_integer( integer ) , f_lastpot( lastpot && ( heur == 1 ) ) ,
+ TaskHeuristic( PlanningBlock * pb , void * owner ,
+		const std::string & bscfg , double maxtime , int heur ,
+		int maxpot , bool lastpot , bool integer , int tstate ,
+		int tables , int lpmemo , bool nobudgets )
+  : f_pb( pb ) , f_owner( owner ) , f_nobudgets( nobudgets ) ,
+    f_bscfg( bscfg ) , f_maxtime( maxtime ) ,
+    f_heur( heur ) , f_pots( maxpot ) ,
+    f_start( std::chrono::steady_clock::now() ) , f_integer( integer ) ,
+    f_lastpot( lastpot && ( heur == 1 ) ) ,
     f_tstate( std::max( tstate , 0 ) ) , f_tables( tables ) ,
     f_lpmemo( std::size_t( std::max( lpmemo , 0 ) ) ) {
   // the rows of a state go into the copy of its worker alone, so that the
@@ -995,6 +1111,10 @@ class TaskHeuristic {
   for( const auto & c : cuts )
    put( ( s[ c.f_u ] == c.f_b ) &&
 	std::binary_search( c.f_S.begin() , c.f_S.end() , s[ c.f_v ] ) );
+  for( Index r = 0 ; r < pb.get_visit_rows().size() ; ++r )
+   if( const auto [ v , d ] = pb.get_visit_row_fact( r ) ;
+       v < Inf< Index >() )
+    put( s[ v ] == d );
   if( bit > 0 )
    k.push_back( word );
   const auto it = w.memo.find( k );
@@ -1166,16 +1286,27 @@ class TaskHeuristic {
   return( next.fetch_add( 1 , std::memory_order_relaxed ) );
   }
 
- /// a copy and its inner Solver: the copy has the BlockConfig of the
- /// PlanningBlock, and a call that throws leaves no half Worker
+ /// a copy and its inner Solver: the copy has the structure of the
+ /// PlanningBlock as it is now and a clone of its BlockConfig [see
+ /// PlanningBlock::get_configured_copy()], and a call that throws leaves no
+ /// half Worker; it is made with the PlanningBlock read_lock()-ed with the
+ /// identity of the Solver, unless it owns it already, and
+ /// std::runtime_error is thrown if it cannot. The copy has no weights
+ /// [see Block::set_objective_weight()]: that of the PlanningBlock is not
+ /// seen by a Solver attached to it, and those of its sub-Block, which the
+ /// PlanningBlock never gives, are not in the task that the search solves,
+ /// whose costs are those of the operators
  [[nodiscard]] std::unique_ptr< Worker > make_worker( void ) const {
   auto w = std::make_unique< Worker >();
-  w->pb.reset( static_cast< PlanningBlock * >( f_pb->get_R3_Block() ) );
-  if( auto bc = f_pb->get_BlockConfig() ) {
-   std::unique_ptr< BlockConfig > c( bc->clone() );
-   c->apply( w->pb.get() );
+  {
+   BlockLock lck( f_pb , f_owner , true );
+   if( ! lck )
+    throw( std::runtime_error( "PlanningSearchSolver: unable to lock the "
+			       "PlanningBlock to copy it" ) );
+   w->pb.reset( f_pb->get_configured_copy() );
+   if( f_nobudgets )  // the relaxation of the task, whatever the budgets
+    w->pb->set_operator_budgets( {} );
    }
-  w->pb->set_structure();
   w->pb->generate_abstract_variables();
   w->pb->generate_abstract_constraints();
   w->pb->generate_objective();
@@ -1197,6 +1328,8 @@ class TaskHeuristic {
   }
 
  PlanningBlock * f_pb;
+ void * f_owner;  ///< the identity of the Solver [see Solver::id()]
+ bool f_nobudgets;  ///< the copies have no budgets [see intPSSFrontier]
  std::string f_bscfg;
  double f_maxtime;
  int f_heur;
@@ -1263,6 +1396,140 @@ class StubbornPruning {
 
 /*--------------------------------------------------------------------------*/
 
+/// the counts of the operators of finite budget of a PlanningSASTask [see
+/// PlanningBlock::set_operator_budgets()] in a state of the search, each in
+/// the bits that its budget needs, packed in words after the words() of the
+/// state of the task
+class BudgetCounters {
+ public:
+
+ BudgetCounters( const PlanningSASTask & task , const PlanningBlock & pb )
+  : f_base( task.words() ) {
+  const auto no = task.num_operators();
+  v_slot.assign( no , kFree );
+  unsigned shift = 64;  // a new word at the first counter
+  for( std::uint32_t o = 0 ; o < no ; ++o ) {
+   const double b = pb.get_operator_budget( task.pb_operator( o ) );
+   if( b == Inf< double >() )
+    continue;
+   f_active = true;
+   if( b < 1 ) {
+    v_slot[ o ] = kZero;
+    continue;
+    }
+   const auto ub = std::uint64_t( std::min( b , 0x1p62 ) );
+   const auto bits = unsigned( std::bit_width( ub ) );
+   if( shift + bits > 64 ) {
+    ++f_words;
+    shift = 0;
+    }
+   v_slot[ o ] = std::uint32_t( v_field.size() );
+   v_field.push_back( { f_base + f_words - 1 , shift ,
+			( Word( 1 ) << bits ) - 1 , ub , o } );
+   shift += bits;
+   }
+  }
+
+ /// whether some operator has a finite budget
+ [[nodiscard]] bool active( void ) const { return( f_active ); }
+
+ /// the words of the counts
+ [[nodiscard]] std::size_t words( void ) const { return( f_words ); }
+
+ /// the number of counts, one per operator of finite positive budget
+ [[nodiscard]] std::size_t size( void ) const { return( v_field.size() ); }
+
+ /// the operator of the task of the k-th count
+ [[nodiscard]] std::uint32_t op( std::size_t k ) const {
+  return( v_field[ k ].op );
+  }
+
+ /// whether the operator o may still be applied in the state s
+ [[nodiscard]] bool allowed( const Word * s , std::uint32_t o ) const {
+  const auto k = v_slot[ o ];
+  if( k == kFree )
+   return( true );
+  if( k == kZero )
+   return( false );
+  const auto & f = v_field[ k ];
+  return( ( ( s[ f.word ] >> f.shift ) & f.mask ) < f.budget );
+  }
+
+ /// counts one more application of o in s, which allowed() permits
+ void add( Word * s , std::uint32_t o ) const {
+  if( const auto k = v_slot[ o ] ; k < kZero ) {
+   const auto & f = v_field[ k ];
+   s[ f.word ] += Word( 1 ) << f.shift;
+   }
+  }
+
+ /// the counts in s, in the order of op()
+ [[nodiscard]] std::vector< std::uint64_t > counts( const Word * s ) const {
+  std::vector< std::uint64_t > c( v_field.size() );
+  for( std::size_t k = 0 ; k < c.size() ; ++k ) {
+   const auto & f = v_field[ k ];
+   c[ k ] = ( s[ f.word ] >> f.shift ) & f.mask;
+   }
+  return( c );
+  }
+
+ /// h mixed with the words of the counts in s
+ [[nodiscard]] std::uint64_t hash( const Word * s , std::uint64_t h ) const {
+  for( std::size_t i = f_base ; i < f_base + f_words ; ++i ) {
+   h ^= s[ i ] + 0x9e3779b97f4a7c15ULL + ( h << 6 ) + ( h >> 2 );
+   h *= 0xbf58476d1ce4e5b9ULL;
+   }
+  return( h ^ ( h >> 31 ) );
+  }
+
+ private:
+
+ static constexpr std::uint32_t kFree = ~std::uint32_t( 0 );  ///< no budget
+ static constexpr std::uint32_t kZero = kFree - 1;           ///< budget 0
+
+ /// a count: its word, shift and mask, the budget and the operator
+ struct Field {
+  std::size_t word;
+  unsigned shift;
+  Word mask;
+  std::uint64_t budget;
+  std::uint32_t op;
+  };
+
+ std::size_t f_base;                 ///< the words of the state of the task
+ std::size_t f_words = 0;            ///< those of the counts
+ bool f_active = false;              ///< see active()
+ std::vector< std::uint32_t > v_slot;  ///< the count of each operator
+ std::vector< Field > v_field;       ///< the counts
+ };
+
+/*--------------------------------------------------------------------------*/
+
+/// the operators of a PlanningSASTask blocked by their budget in an expanded
+/// state [see intPSSFrontier], shared by the workers
+class Frontier {
+ public:
+
+ explicit Frontier( std::size_t n ) : v_flag( n ) {}
+
+ /// records the operator o
+ void record( std::uint32_t o ) {
+  if( ! v_flag[ o ].load( std::memory_order_relaxed ) )
+   v_flag[ o ].store( 1 , std::memory_order_relaxed );
+  }
+
+ /// whether the operator o has been recorded
+ [[nodiscard]] bool blocked( std::uint32_t o ) const {
+  return( v_flag[ o ].load( std::memory_order_relaxed ) != 0 );
+  }
+
+ private:
+
+ std::vector< std::atomic< char > > v_flag;
+ };
+
+/*--------------------------------------------------------------------------*/
+
 /// the type in which the nodes of the searches of a SASDomain of costs Cost
 /// store g and h: 32 bits for the integer costs
 template< class Cost >
@@ -1277,10 +1544,12 @@ struct SASStoredCost< std::int64_t > {
 
 /// the domain of the A* and HDA* searches over the states of a
 /// PlanningSASTask, packed in a State (an array of words, or a vector of
-/// them), at the costs of type Cost (std::int64_t if the costs of the
-/// operators are integer, double otherwise), whose heuristic is that of a
-/// TaskHeuristic on the values of the variables and whose successors the
-/// searches prune by the StubbornPruning, if any
+/// them) with the BudgetCounters after them, at the costs of type Cost
+/// (std::int64_t if the costs of the operators are integer, double
+/// otherwise), whose heuristic is that of a TaskHeuristic on the values of
+/// the variables and whose successors the searches prune by the
+/// StubbornPruning, if any; an operator at its budget is not applied, and
+/// recorded in the Frontier, if any
 template< class State , class Cost >
 class SASDomain : public SASStoredCost< Cost > {
  public:
@@ -1290,8 +1559,10 @@ class SASDomain : public SASStoredCost< Cost > {
  using operator_type = std::uint32_t;
 
  SASDomain( const PlanningSASTask & task , const TaskHeuristic & heur ,
-	    const StubbornPruning * pruning )
-  : f_task( task ) , f_heur( heur ) , f_pruning( pruning ) {}
+	    const StubbornPruning * pruning , const BudgetCounters & bud ,
+	    Frontier * front )
+  : f_task( task ) , f_heur( heur ) , f_pruning( pruning ) , f_bud( bud ) ,
+    f_front( front ) {}
 
  [[nodiscard]] State initial_state( void ) const {
   State s = make();
@@ -1325,7 +1596,8 @@ class SASDomain : public SASStoredCost< Cost > {
   }
 
  [[nodiscard]] std::uint64_t hash( const State & s ) const {
-  return( f_task.hash( s.data() ) );
+  const auto h = f_task.hash( s.data() );
+  return( f_bud.words() ? f_bud.hash( s.data() , h ) : h );
   }
 
  /// the task
@@ -1341,19 +1613,22 @@ class SASDomain : public SASStoredCost< Cost > {
  void for_each_successor_state( const State & s , F && f ) const {
   thread_local std::vector< std::uint32_t > ops;
   f_task.applicable( s.data() , ops );
+  within_budgets( s , ops );
   for( auto o : ops )
    f( successor( s , o ) , Cost( f_task.operator_cost( o ) ) );
   }
 
- /// appends to ops the operators applicable to s, by increasing index
+ /// appends to ops the operators applicable to s within their budgets, by
+ /// increasing index
  void applicable_operators( const State & s ,
 			    std::vector< std::uint32_t > & ops ) const {
-  if( ops.empty() ) {
+  if( ops.empty() && ( ! f_bud.active() ) ) {
    f_task.applicable( s.data() , ops );
    return;
    }
   thread_local std::vector< std::uint32_t > more;
   f_task.applicable( s.data() , more );
+  within_budgets( s , more );
   ops.insert( ops.end() , more.begin() , more.end() );
   }
 
@@ -1382,19 +1657,41 @@ class SASDomain : public SASStoredCost< Cost > {
   return( x );
   }
 
+ /// the counts of the operators of finite budget in s [see
+ /// BudgetCounters::counts()]
+ [[nodiscard]] std::vector< std::uint64_t > counts( const State & s ) const {
+  return( f_bud.counts( s.data() ) );
+  }
+
  private:
+
+ /// removes from ops, applicable to s, the operators at their budget,
+ /// recording them in the Frontier, if any
+ void within_budgets( const State & s ,
+		      std::vector< std::uint32_t > & ops ) const {
+  if( ! f_bud.active() )
+   return;
+  std::erase_if( ops , [ & ]( std::uint32_t o ) {
+   if( f_bud.allowed( s.data() , o ) )
+    return( false );
+   if( f_front )
+    f_front->record( o );
+   return( true );
+   } );
+  }
 
  /// the state reached from s by the operator o, applicable to s
  [[nodiscard]] State successor( const State & s , std::uint32_t o ) const {
   State t = s;
   f_task.apply( o , t.data() );
+  f_bud.add( t.data() , o );
   return( t );
   }
 
- /// a state of all zeros, of the words of the task
+ /// a state of all zeros, of the words of the task and of the counts
  [[nodiscard]] State make( void ) const {
   if constexpr( std::is_same_v< State , std::vector< Word > > )
-   return( State( f_task.words() , Word( 0 ) ) );
+   return( State( f_task.words() + f_bud.words() , Word( 0 ) ) );
   else
    return( State{} );
   }
@@ -1419,6 +1716,8 @@ class SASDomain : public SASStoredCost< Cost > {
  const PlanningSASTask & f_task;
  const TaskHeuristic & f_heur;
  const StubbornPruning * f_pruning;
+ const BudgetCounters & f_bud;
+ Frontier * f_front;
  };
 
 /*--------------------------------------------------------------------------*/
@@ -1436,6 +1735,9 @@ struct Outcome {
  bool node_limit = false;                ///< intMaxIter states were stored
  std::vector< TaskState > path;          ///< the states along the plan,
                                          ///< optimal if solved
+ /// the counts of the operators of finite budget along the plan [see
+ /// BudgetCounters::counts()], empty if there are none
+ std::vector< std::vector< std::uint64_t > > used;
  std::uint64_t expanded = 0;             ///< the states expanded
  std::size_t bytes_nodes = 0;            ///< the bytes of the nodes
  std::size_t bytes_closed = 0;           ///< those of CLOSED
@@ -1446,19 +1748,21 @@ struct Outcome {
  std::uint64_t ub_evaluated = 0;         ///< its evaluations of h
  };
 
-/// A* (HDA* on threads > 1 workers) over the states of task packed in a
-/// State, at the costs of type Cost, with the bucket queue of the indices
-/// of the nodes as the OPEN list if Buckets (integer costs only), the heap
-/// otherwise, and CLOSED sized at the start for limit nodes (per worker) if
-/// limit > 0; with deadends, the states that the abstractions of heur prove
-/// dead ends are not generated [see TaskHeuristic::has_dead_ends()]; with
-/// ub.search > 0, after the satisficing search of ub and below the cost of
-/// its plan, if any
+/// A* (HDA* on threads > 1 workers) over the states of task and the counts
+/// of bud packed in a State, at the costs of type Cost, with the bucket
+/// queue of the indices of the nodes as the OPEN list if Buckets (integer
+/// costs only), the heap otherwise, and CLOSED sized at the start for limit
+/// nodes (per worker) if limit > 0; with deadends, the states that the
+/// abstractions of heur prove dead ends are not generated [see
+/// TaskHeuristic::has_dead_ends()]; with ub.search > 0, after the
+/// satisficing search of ub and below the cost of its plan, if any; the
+/// operators blocked by their budget are recorded in front, if not nullptr
 template< class State , class Cost , bool Buckets >
 Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
 		const StubbornPruning * pruning , unsigned threads ,
 		bool lazy , std::size_t limit , bool deadends ,
-		const UBPhase & ub )
+		const UBPhase & ub , const BudgetCounters & bud ,
+		Frontier * front )
 {
  using D = SASDomain< State , Cost >;
  using SolutionT = pbefs::Solution< State , Cost >;
@@ -1558,7 +1862,7 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
   return( x );
   };
 
- const D d( task , heur , pruning );
+ const D d( task , heur , pruning , bud , front );
  SolutionT sol;
  if( deadends && heur.has_dead_ends() ) {
   // one source: 1 for the states that an abstraction proves dead ends
@@ -1584,25 +1888,30 @@ Outcome search( const PlanningSASTask & task , const TaskHeuristic & heur ,
  r.bytes_closed = sol.stats.bytes_closed;
  r.bytes_open = sol.stats.bytes_open;
  if( sol.solved() )
-  for( const auto & s : sol.path )
+  for( const auto & s : sol.path ) {
    r.path.push_back( d.unpack( s ) );
+   if( bud.size() )
+    r.used.push_back( d.counts( s ) );
+   }
  return( r );
  }
 
-/// search() with the State of the words of task, from an array of 1 to 8
-/// words to a vector of them
+/// search() with the State of the words of task and of the counts of bud,
+/// from an array of 1 to 8 words to a vector of them
 template< class Cost , bool Buckets >
 Outcome search_words( const PlanningSASTask & task ,
 		      const TaskHeuristic & heur ,
 		      const StubbornPruning * pruning , unsigned threads ,
 		      bool lazy , std::size_t limit , bool deadends ,
-		      const UBPhase & ub )
+		      const UBPhase & ub , const BudgetCounters & bud ,
+		      Frontier * front )
 {
  const auto run = [ & ]< class State >( void ) {
   return( search< State , Cost , Buckets >( task , heur , pruning , threads ,
-					    lazy , limit , deadends , ub ) );
+					    lazy , limit , deadends , ub ,
+					    bud , front ) );
   };
- const auto w = task.words();
+ const auto w = task.words() + bud.words();
  if( w <= 1 )
   return( run.template operator()< std::array< Word , 1 > >() );
  if( w == 2 )
@@ -1664,6 +1973,7 @@ void PlanningSearchSolver::set_par( idx_type par , int value )
   case( intPSSDualTables ): f_dualtables = value; return;
   case( intPSSMaxSCP ):   f_maxscp = value; return;
   case( intPSSLPMemo ):   f_lpmemo = value; return;
+  case( intPSSFrontier ): f_frontier = value; return;
   default: Solver::set_par( par , value );
   }
  }
@@ -1731,6 +2041,7 @@ int PlanningSearchSolver::get_int_par( idx_type par ) const
   case( intPSSDualTables ): return( f_dualtables );
   case( intPSSMaxSCP ):   return( f_maxscp );
   case( intPSSLPMemo ):   return( f_lpmemo );
+  case( intPSSFrontier ): return( f_frontier );
   default: return( Solver::get_int_par( par ) );
   }
  }
@@ -1758,6 +2069,7 @@ int PlanningSearchSolver::get_dflt_int_par( idx_type par ) const
   case( intPSSDualTables ): return( 0 );
   case( intPSSMaxSCP ):   return( 0 );
   case( intPSSLPMemo ):   return( 0 );
+  case( intPSSFrontier ): return( 0 );
   default: return( Solver::get_dflt_int_par( par ) );
   }
  }
@@ -1803,6 +2115,8 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
   return( intPSSMaxSCP );
  if( name == "intPSSLPMemo" )
   return( intPSSLPMemo );
+ if( name == "intPSSFrontier" )
+  return( intPSSFrontier );
  return( Solver::int_par_str2idx( name ) );
  }
 
@@ -1811,12 +2125,13 @@ Solver::idx_type PlanningSearchSolver::int_par_str2idx(
 const std::string & PlanningSearchSolver::int_par_idx2str( idx_type idx )
  const
 {
- static const std::array< std::string , 18 > names = {
+ static const std::array< std::string , 19 > names = {
   "intPSSHeur" , "intPSSMaxPot" , "intPSSSample" , "intPSSStubborn" ,
   "intPSSSCPSize" , "intPSSSCPOrders" , "intPSSSCPGreedy" ,
   "intPSSCartStates" , "intPSSCartTrans" , "intPSSCartInit" ,
   "intPSSDeadEnds" , "intPSSLastPot" , "intPSSUBSearch" , "intPSSTRounds" ,
-  "intPSSTState" , "intPSSDualTables" , "intPSSMaxSCP" , "intPSSLPMemo" };
+  "intPSSTState" , "intPSSDualTables" , "intPSSMaxSCP" , "intPSSLPMemo" ,
+  "intPSSFrontier" };
  if( ( idx >= intPSSHeur ) && ( idx < intLastAlgParPSS ) )
   return( names[ idx - intPSSHeur ] );
  return( Solver::int_par_idx2str( idx ) );
@@ -1909,11 +2224,23 @@ const std::string & PlanningSearchSolver::str_par_idx2str( idx_type idx )
 
 int PlanningSearchSolver::compute( bool changedvars )
 {
+ // the mutex is released however compute() ends, a throw included
+ std::lock_guard< Solver > guard( *this );
+
  if( ! f_pb )
   throw( std::logic_error( "PlanningSearchSolver::compute: no "
 			   "PlanningBlock" ) );
 
+ // the PlanningBlock is only read here (the heuristics work on copies of
+ // it), hence it is read_lock()-ed for the whole call, unless the identity
+ // of this Solver owns it already, and given back however this method is
+ // left: one that cannot be locked is reported by the return value
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  return( kBlockLocked );
+
  v_plan.clear();
+ v_blocked.clear();
  f_lb = -Inf< OFValue >();
  f_ub = Inf< OFValue >();
  f_expanded = f_evaluated = 0;
@@ -1952,9 +2279,10 @@ int PlanningSearchSolver::compute( bool changedvars )
   *f_log << "PlanningSearchSolver: conditional effects, no strong stubborn "
 	    "sets" << std::endl;
 
- TaskHeuristic heur( f_pb , f_bscfg , f_maxtime , f_heur , f_maxpot ,
-		     f_lastpot != 0 , task.integer_costs() , f_tstate ,
-		     f_dualtables , f_lpmemo );
+ const BudgetCounters bud( task , *f_pb );
+ TaskHeuristic heur( f_pb , id() , f_bscfg , f_maxtime , f_heur ,
+		     f_maxpot , f_lastpot != 0 , task.integer_costs() ,
+		     f_tstate , f_dualtables , f_lpmemo , f_frontier != 0 );
  if( f_troots > 0 )
   heur.transport_root( f_troots );
  if( f_heur == 2 )
@@ -1965,9 +2293,13 @@ int PlanningSearchSolver::compute( bool changedvars )
 		  f_carttrans ,
 		  f_carttime ,
 		  f_scporders , f_scpgreedy != 0 );
+ // the strong stubborn sets do not see the budgets
  StubbornPruning pruning;
- const StubbornPruning * const pr = ( f_stubborn && ! condeff ) ? & pruning
-                                                                  : nullptr;
+ const StubbornPruning * const pr =
+  ( f_stubborn && ( ! condeff ) && ( ! bud.active() ) ) ? & pruning : nullptr;
+ std::unique_ptr< Frontier > front;
+ if( f_frontier != 0 )
+  front = std::make_unique< Frontier >( task.num_operators() );
  const bool lazy = ( f_heur == 1 );
  const auto limit = f_maxiter == Inf< int >() ? std::size_t( 0 ) :
                     std::size_t( std::max( f_maxiter , 0 ) );
@@ -1976,14 +2308,17 @@ int PlanningSearchSolver::compute( bool changedvars )
  Outcome sol;
  if( ! ( task.integer_costs() && ( task.max_cost() <= kMaxIntOpCost ) ) )
   sol = search_words< double , false >( task , heur , pr , threads , lazy ,
-					limit , dead , ub );
+					limit , dead , ub , bud ,
+					front.get() );
  else
   if( task.max_cost() <= kMaxBucketOpCost )
    sol = search_words< std::int64_t , true >( task , heur , pr , threads ,
-					      lazy , limit , dead , ub );
+					      lazy , limit , dead , ub , bud ,
+					      front.get() );
   else
    sol = search_words< std::int64_t , false >( task , heur , pr , threads ,
-					       lazy , limit , dead , ub );
+					       lazy , limit , dead , ub ,
+					       bud , front.get() );
  f_expanded = sol.expanded;
  f_bnodes = sol.bytes_nodes;
  f_bclosed = sol.bytes_closed;
@@ -2004,13 +2339,27 @@ int PlanningSearchSolver::compute( bool changedvars )
  f_ubevaluated = sol.ub_evaluated;
 
  if( ! sol.path.empty() ) {
-  // the operators along the path: from each state, an applicable operator
-  // leading to the next one, the cheapest if there are several
+  // the operators along the path: from each state, the operator of finite
+  // budget whose count grows, if any, otherwise an applicable operator of
+  // no budget leading to the next state, the cheapest if there are several
   for( std::size_t i = 0 ; i + 1 < sol.path.size() ; ++i ) {
    const auto & s = sol.path[ i ];
    Index best = Inf< Index >();
-   for( Index o = 0 ; o < f_pb->get_NOps() ; ++o )
-    if( f_pb->applicable( o , s ) ) {
+   bool counted = false;  // an operator of finite budget is applied
+   for( std::size_t k = 0 ; k < ( sol.used.empty() ? 0 : bud.size() ) ;
+	++k )
+    if( sol.used[ i + 1 ][ k ] > sol.used[ i ][ k ] ) {
+     counted = true;
+     const Index o = task.pb_operator( bud.op( k ) );
+     TaskState t = s;
+     f_pb->apply_op( o , t );
+     if( f_pb->applicable( o , s ) && ( t == sol.path[ i + 1 ] ) )
+      best = o;
+     break;
+     }
+   for( Index o = 0 ; ( ! counted ) && ( o < f_pb->get_NOps() ) ; ++o )
+    if( ( f_pb->get_operator_budget( o ) == Inf< double >() ) &&
+	f_pb->applicable( o , s ) ) {
      TaskState t = s;
      f_pb->apply_op( o , t );
      if( ( t == sol.path[ i + 1 ] ) &&
@@ -2037,6 +2386,13 @@ int PlanningSearchSolver::compute( bool changedvars )
   return( kStopTime );
  if( sol.node_limit )
   return( kStopIter );
+
+ // the search has expanded every state within the budgets: the operators
+ // blocked there, with intPSSFrontier
+ if( front )
+  for( std::uint32_t o = 0 ; o < task.num_operators() ; ++o )
+   if( front->blocked( o ) )
+    v_blocked.push_back( task.pb_operator( o ) );
  return( kInfeasible );
  }
 
