@@ -12,7 +12,9 @@
 1  # the number of slots that change
 
 extra SimpleConfiguration<std::map<std::string,Configuration*>>
+
 1  # the number of options
+
 bisimulation  SimpleConfiguration<int>  1  # the shrinking
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

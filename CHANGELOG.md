@@ -9,6 +9,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- the budgets of the operators, the most times a plan may apply each of
+  them (+INF by default): `set_operator_budgets()`, `chg_operator_budgets()`
+  and `get_operator_budgets()` in the methods factory, a `PlanningBlockChange`
+  of type `eChgBudget`, the optional variable `Budget` of netCDF, the copy
+  and `is_plan()`; the counts of the structures with no time index are
+  bounded by them, `write_sas()` leaves out the operators of budget 0, and
+  the `PlanningStepChange` of `PlanningRelaxationSolver` takes 1 from the
+  budget of its operator, an operator of budget 0 having no child
+
+- the visit rows of the structures with no time index (the option "visits"
+  of the extra `Configuration` of the `BlockConfig`, or `set_visit_rows()`):
+  a binary variable y per fact that some operator needs (continuous in
+  [0, 1] in the continuous relaxation), which a plan that never reaches
+  the fact holds at 0, linked to the counts of the operators that reach
+  the fact, to those that need it, and, by a big-M from the bound on the
+  count of the operator, active when it is finite (with a bound on the
+  optimal cost, a soft goal or a finite budget), to each operator that
+  needs it; the
+  facts of the variables that a plan never leaves again have the rows of
+  their re-entry; the right-hand sides follow the initial state
+
+- the option "cover" of the extra `Configuration` (or `set_group_cover()`):
+  the systematic groups of kGroups completed by a group for each variable
+  in none of them
+
+- `intPSSFrontier` of `PlanningSearchSolver` (0 by default): with 1, when no
+  plan is found within the budgets of the operators,
+  `get_blocked_operators()` gives those whose budgets have blocked a
+  successor, with no plan of the operators available within the budgets
+  of these alone (of cost at most the bound on the optimal cost of the
+  copy of the heuristic, if it has one); the heuristic is then computed
+  without the budgets, and the strong stubborn sets are off whenever some
+  budget is finite
+
+- `benchmarks/translate.sh` writes in the manifest of each shard also the
+  number of axioms and of conditional effects of each task translated
+  (`-` for one that is not), which the workflow `translate.yml` of the
+  umbrella runs on GitHub Actions as the job `translate` does on GitLab;
+  a task that runs out of memory has the status `memory`, the last lines
+  of the log of a task not translated are kept next to it, `DOMAINS`
+  keeps only the domains it lists, and the memory of a task is the 8 GiB
+  of the IPC 2023
+
 - axioms in `PlanningBlock`, with the stratified semantics of Thiébaux,
   Hoffmann and Nebel (2005): `load()` reads the axiom layers of the
   variables and the rules of output.sas (`Axiom`, `has_axioms()`,
@@ -66,9 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a state found by the successor generator (a decision tree on the
   preconditions), the goal test on the packed words, and the strong
   stubborn set of a state computed from the facts (the achievers of an
-  unsatisfied goal, the applicable operators that interfere with an
-  applicable one, the achievers of an unsatisfied precondition of one that
-  does not apply); it also reads as a factored description of the task
+  unsatisfied goal, all the operators that interfere with an applicable
+  one, the achievers of an unsatisfied precondition of one that does not
+  apply); it also reads as a factored description of the task
   (variables, ranges, operators with their costs, preconditions and
   effects, goal facts)
 
@@ -550,6 +593,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `lib/makefile-shared` of SMS++]
 
 ### Fixed
+
+- the makefiles also look for the headers of Boost in the directories that
+  the compiler searches by itself, where MSYS2 has them: not finding them,
+  they took Boost for one older than 1.80 and linked `-lboost_filesystem`,
+  which a Boost 1.80 or later does not need and MSYS2 does not have
+
+- the unit test passes to `FastDownwardSolver` an option with its value
+  that the driver of Fast Downward takes on every system, `--log-level
+  info`, where `--search-memory-limit 2G` made the driver stop on macOS and
+  Windows, on which it sets no memory limit; the example of `strFDOptions`
+  in the README and in the documentation of the class is the same
+
+- the module builds again with the Boost of SMS++ (1.72 or later), and not
+  only with Boost 1.80 or later, which the use of Boost.Process by
+  `FastDownwardSolver` required for the whole module: Boost.Process takes
+  its paths from the `std::filesystem` (`BOOST_PROCESS_USE_STD_FS`) only
+  from Boost 1.80 on, and from the compiled Boost.Filesystem before, which
+  CMake and the makefiles now link below 1.80 (and the package
+  configuration file finds), so that `FastDownwardSolver` is built on every
+  Boost that the rest of the module takes, Boost 1.74 of Debian 12 and
+  Ubuntu 22.04 and 1.75 of RHEL 9 among them
+
+- `makefile-s` includes the makefiles of PBeFS and ADS, as `makefile-c`
+  does, so that the makefile of the unit test finds their headers for
+  `PlanningSearchSolver`
+
+- `FastDownwardSolver::compute()` starts the driver of the planner as a
+  process by Boost.Process, with its arguments one by one and no shell in
+  between, in place of a command line given to `std::system()`, where
+  `strFDOptions` was pasted as it is (and `strFDSearch` between double
+  quotes), so that a space or a character of the shell (`;`, `|`, `>`, a
+  double quote) in them broke the command or ran another one;
+  `strFDOptions` is now split at white space, each word an argument of the
+  driver, and the driver runs in a process group of its own (a job object on
+  Windows), terminated as a whole 10 seconds after `dblMaxTime` should it
+  still run, or at `dblMaxTime` where the driver cannot set a time limit
+  (on Windows, where it was not enforced), with `kStopTime`; Boost.Process
+  is used, as by `CSPBlock`, with a shim for a Boost older than 1.86
+
+- `PlanningSearchSolver::compute()`, `FastDownwardSolver::compute()` and
+  `PlanningRelaxationSolver::compute()` `read_lock()` the `PlanningBlock`
+  by a `BlockLock`, unless their identity owns it already (as lent to them), as
+  `Block.h` asks of a `Solver` that reads its `Block`: the first two for the
+  whole call, `PlanningRelaxationSolver` until its inner `Solver`, which
+  locks the `PlanningBlock` itself, is attached and run; a write lock of
+  another thread makes them wait, one of another owner in their thread makes
+  them return `kBlockLocked` (where `PlanningSearchSolver` threw the
+  `std::runtime_error` of the copy of a worker), and an exception gives the
+  `PlanningBlock` back
+
+- the strong stubborn set of `PlanningSASTask::strong_stubborn_set()`
+  takes all the operators that interfere with an applicable operator of the
+  set, and not only the applicable ones: an operator that does not apply in
+  the state may apply along a plan before the applicable one, so that
+  `PlanningSearchSolver` with `intPSSStubborn` 1, the default, returned
+  plans costlier than the optimal ones and no plan on tasks that have one
+  (on elevators-opt08-strips p03 56 instead of 55, on logistics00
+  probLOGISTICS-11-0 no plan instead of 48), whatever its heuristic. The
+  unit test checks on 3000 random small tasks that in every state with a
+  plan an operator of the set starts an optimal plan, compares the searches
+  with the stubborn sets and without against a Dijkstra on the state space
+  on 400 of them (`PSSBSCfg-Stubborn.txt`), and runs them on the two tasks
+  where the applicable operators alone lose the optimum
+
+- the saturated cost partitionings of `PlanningSearchSolver` over the
+  Cartesian abstractions (`intPSSHeur` 4 and 5, `intPSSMaxSCP` 4 and 5) are
+  admissible. The abstraction of a landmark l that is not a fact of the
+  goal is not an abstraction of the task: its saturated cost of an
+  operator that only moves away from l was below 0 (e.g., -2 for an
+  operator that achieves the goal and undoes l), the costs left to the
+  next abstractions were above the costs, and the heuristic exceeded the
+  optimal cost already in the initial state; in a state where l is behind,
+  it also charged the cost of making l true again. Its distances now count
+  only on the states whose facts are all possibly before l, of which every
+  plan makes l true, the others mapping to one more abstract state, a goal
+  with a self-loop of every operator, which keeps its saturated costs
+  `>= 0`. The plans were costlier than the optimal ones (50 instead of 48
+  on logistics00 probLOGISTICS-11-0, with A* and HDA*, with the stubborn
+  sets and without). The Cartesian abstractions of PBeFS, at `920e22e`,
+  also export the self-loops of the operators that also move, without
+  which the saturated costs of the abstractions of the facts of the goal
+  could be below 0 where they should not. The unit test runs A* with
+  `intPSSHeur` 4 and 5 (`PSSBSCfg-Stubborn.txt`) against a Dijkstra on 400
+  random small tasks and on the task of two variables where the landmark
+  gave 5 for 4
+
+- the copy of the `PlanningBlock` that each worker of
+  `PlanningSearchSolver` makes has the structure and the options that the
+  `PlanningBlock` has, also when they have been changed after its
+  `BlockConfig` was applied: the copy applied a clone of the `BlockConfig`,
+  which decides the structure again from it, so that its inner `Solver`
+  bounded the states on another structure; the new
+  `PlanningBlock::get_configured_copy()` gives the copy of `get_R3_Block()`
+  with a clone of the `BlockConfig` that is not applied, and
+  `test_worker_copy` checks the structure of every copy on 1 and on 2
+  workers
+
+- each worker of `PlanningSearchSolver` makes the copy of the
+  `PlanningBlock` for its inner `Solver` with the `PlanningBlock`
+  `read_lock()`-ed with the identity of the
+  `PlanningSearchSolver`, unless it owns it already, and `compute()` throws
+  `std::runtime_error` if it cannot: `get_R3_Block()` read it with no lock
+  while another `Solver` could write it; `test_copy_locked` checks a
+  `PlanningBlock` owned by the entity whose identity is lent and one owned
+  by another entity of the same thread. The copy has no weights: those of
+  the sub-`Block`, which `PlanningBlock` never gives, are not in the task
+  that the search solves, whose costs are those of the operators
+
+- `compute()` of `PlanningSearchSolver`, `PlanningRelaxationSolver` and
+  `FastDownwardSolver` holds the mutex of the `Solver` until it ends, a
+  throw included, so that a call from another thread waits for it
 
 - `PlanningSearchSolver` has no bound on the states stored with
   `intMaxIter` at `Inf< int >()`, the default of `Solver`, as with 0: a
