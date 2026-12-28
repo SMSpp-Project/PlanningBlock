@@ -58,6 +58,6 @@ PBkH := $(PBkH) $(MCFBkH)
 PBkINC := $(MCFBkINC) $(PBkINC)
 
 # external libraries for PlanningBlock
-PBkLIB = $(MCFBkLIB) $(PBkBPLIB)
+PBkLIB = $(MCFBkLIB)
 
 ############################ End of makefile #################################

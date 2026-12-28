@@ -52,18 +52,19 @@ namespace SMSpp_di_unipi_it
  *                   <dir>/output.sas --search <strFDSearch>
  *
  * with the files in a directory <dir> of its own, given by their absolute
- * paths. The driver is started as a process with these arguments, by
- * Boost.Process (on the compiled Boost.Filesystem below Boost 1.80, which
- * the build then links), with no shell in between: strFDSearch is one
- * argument as it is, and strFDOptions (empty by default) is split at white
- * space into as many arguments, each
- * passed as it is, so that an option and its value are written separated by
- * a space (e.g., "--log-level warning"), no quote is removed, and a
- * character that a shell would read (; | & > $ and the like) reaches the
- * driver as part of an argument. The driver stops itself at the time limit,
- * and the group of its processes is terminated 10 seconds after it, should
- * it still run; where the driver cannot set a time limit, i.e., on Windows,
- * it is run with none, and the group is terminated at dblMaxTime. The
+ * paths. The driver is started as a process with these arguments, by the
+ * runner of the core [see details/SMSppRunner.h] (since SMS++ 0.9.0), with
+ * no shell in between and the null device as its standard input:
+ * strFDSearch is one argument as it is, and strFDOptions (empty by default)
+ * is split at white space into as many arguments, each passed as it is, so
+ * that an option and its value are written separated by a space (e.g.,
+ * "--log-level warning"), no quote is removed, and a character that a
+ * shell would read (; | & > $ and the like) reaches the driver as part of
+ * an argument. The driver stops itself at the time limit, and the group of
+ * its processes is terminated 10 seconds after it, should it still run (by
+ * SIGTERM, and SIGKILL one second later under POSIX); where the driver
+ * cannot set a time limit, i.e., on Windows, it is run with none, and the
+ * group is terminated at dblMaxTime. The
  * driver is strFDDriver, fast-downward.py found on the PATH by default
  * (tools/install_fast_downward.sh installs it there), and strFDPython is
  * the interpreter, looked for on the PATH, empty by default, the driver

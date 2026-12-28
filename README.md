@@ -122,7 +122,8 @@ follows is about building the module yourself.
 ### Requirements
 
 - The [SMS++ core library](https://gitlab.com/smspp/smspp) and its
-  requirements.
+  requirements, whose `SMSppRunner` (since SMS++ 0.9.0) starts the driver
+  of Fast Downward for `FastDownwardSolver`.
 - [MCFBlock](https://gitlab.com/smspp/mcfblock).
 - The headers of [PBeFS](https://github.com/dmeoli/PBeFS) and of
   [ADS](https://github.com/dmeoli/ADS), on which the searches of
@@ -132,12 +133,6 @@ follows is about building the module yourself.
   `FETCHCONTENT_SOURCE_DIR_PBEFS` and `FETCHCONTENT_SOURCE_DIR_ADS` give
   their sources or installations; the
   makefiles find them at `PBeFS_ROOT` and `ADS_ROOT`.
-- Boost, from 1.72 as SMS++, whose Process library starts the driver of
-  Fast Downward for `FastDownwardSolver`: it is header-only from Boost 1.80,
-  while an older Boost needs its compiled Filesystem library as well (e.g.,
-  the package `libboost-filesystem-dev`), which the build then links; on a
-  Boost older than 1.86 the build writes a shim of its own for
-  `boost/process/v1`.
 
 ### Build and install with CMake
 

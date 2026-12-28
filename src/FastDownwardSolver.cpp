@@ -14,26 +14,18 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <random>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
-#include <thread>
 
-// Boost.Process 1 from its v1 directory [see the shim in CMakeLists.txt for
-// a Boost older than 1.86], on the std::filesystem from Boost 1.80, where
-// the build defines BOOST_PROCESS_USE_STD_FS, and on the compiled
-// Boost.Filesystem before [see CMakeLists.txt]
-#include <boost/process/v1/args.hpp>
-#include <boost/process/v1/child.hpp>
-#include <boost/process/v1/exe.hpp>
-#include <boost/process/v1/group.hpp>
-#include <boost/process/v1/io.hpp>
-#include <boost/process/v1/search_path.hpp>
+#include "details/SMSppRunner.h"
 
 #include "FastDownwardSolver.h"
 
@@ -44,7 +36,6 @@
 using namespace SMSpp_di_unipi_it;
 
 namespace fs = std::filesystem;
-namespace bp = boost::process::v1;
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- STATIC MEMBERS -----------------------------*/
@@ -61,24 +52,11 @@ SMSpp_insert_in_factory_cpp_0( FastDownwardSolver );
 namespace {
 
 /// the path of the executable \p file, looked for on the PATH if it has no
-/// directory, empty if it is not found or not executable
+/// directory (on Windows with the extensions of PATHEXT), empty if it is not
+/// found or not executable
 fs::path resolve( const std::string & file )
 {
- fs::path exe( file );
- if( ! exe.has_parent_path() )
-  try { exe = bp::search_path( file ).string(); }
-  catch( ... ) { return( fs::path() ); }
- if( exe.empty() )
-  return( fs::path() );
-
- std::error_code ec;
- const auto st = fs::status( exe , ec );
- const auto x = fs::perms::owner_exec | fs::perms::group_exec |
-                fs::perms::others_exec;
- if( ec || ( ! fs::is_regular_file( st ) ) ||
-     ( ( st.permissions() & x ) == fs::perms::none ) )
-  return( fs::path() );
- return( exe );
+ return( SMSppRunner::search_path( file , SMSppRunner::path_extensions() ) );
  }
 
 /// the words of \p s separated by white space, each one an argument
@@ -91,47 +69,46 @@ std::vector< std::string > words( const std::string & s )
  return( w );
  }
 
-/// runs the executable \p exe with the arguments \p args, with no shell in
-/// between, its standard output and error written into \p log; the process
-/// is terminated, with all those it has started, if it runs for \p maxtime
-/// seconds; returns its exit code if it ended by itself, -1 if it could not
-/// be started, and -2 if it was terminated
+/// runs the executable \p exe with the arguments \p args by the runner of
+/// the core [see details/SMSppRunner.h], with no shell in between, its
+/// standard output and error written into \p log; the process is ended,
+/// with all those it has started, if it runs for \p maxtime seconds;
+/// returns its exit code if it ended by itself, -1 if it could not be
+/// started, and -2 if it was ended
 int run_process( const fs::path & exe ,
 		 const std::vector< std::string > & args ,
 		 const fs::path & log , double maxtime )
 {
  if( exe.empty() )
   return( -1 );
+ std::ofstream out( log , std::ios::binary );
+ if( ! out.is_open() )
+  return( -1 );
+
+ std::vector< std::string > argv{ exe.string() };
+ argv.insert( argv.end() , args.begin() , args.end() );
 
  // the process in a group of its own, i.e., a process group or a job
- // object, so that the time limit terminates the whole tree of processes
- // it starts (the driver runs the translator and the search as children)
- bp::group grp;
- bp::child child;
- const auto start = std::chrono::steady_clock::now();
- try {
-  child = bp::child( bp::exe = exe.string() , bp::args = args ,
-		     ( bp::std_out & bp::std_err ) > log.string() , grp );
-  }
- catch( ... ) {  // the process could not be started
+ // object, so that the time limit ends the whole tree of processes it
+ // starts (the driver runs the translator and the search as children)
+ SMSppRunner::Options o;
+ o.grace = std::chrono::milliseconds( 1000 );
+ if( maxtime < Inf< double >() )
+  o.timeout = std::chrono::milliseconds( std::int64_t(
+	       std::ceil( 1000 * std::clamp( maxtime , 0.001 , 1e9 ) ) ) );
+ o.output = [ & out ]( const char * b , std::size_t n ) {
+  out.write( b , std::streamsize( n ) );
+  };
+ const auto r = SMSppRunner::run( exe , argv , o );
+
+ using S = SMSppRunner::Status;
+ if( r.status == S::not_started )
   return( -1 );
-  }
-
- for( ; ; ) {
-  std::error_code ec;
-  if( ( ! child.running( ec ) ) || ec )  // ended by itself, or no more
-   break;                                // to be waited for
-  const std::chrono::duration< double > el =
-   std::chrono::steady_clock::now() - start;
-  if( el.count() >= maxtime ) {  // the time limit is reached
-   grp.terminate( ec );
-   child.wait( ec );
-   return( -2 );
-   }
-  std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
-  }
-
- return( child.exit_code() );
+ if( r.status == S::timed_out )
+  return( -2 );
+ if( r.status == S::signaled )  // as a shell gives it
+  return( 128 + r.code );
+ return( r.code );
  }
 
 /// true if the file holds the line

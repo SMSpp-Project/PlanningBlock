@@ -520,6 +520,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `FastDownwardSolver` starts the driver of Fast Downward by
+  `SMSppRunner`, the runner of the core (`details/SMSppRunner.h` of
+  SMS++), in place of its own function on Boost.Process 1: with no shell,
+  the null device as its standard input, its standard output and error
+  written into the log as they come, in a group of processes of its own
+  (a Job Object on Windows) ended at the time limit by `SIGTERM` and, one
+  second later, `SIGKILL`, a driver ended by a signal giving 128 plus the
+  signal; the module no longer needs Boost.Process, the compiled
+  Boost.Filesystem below Boost 1.80 nor the shim of `boost/process/v1`,
+  which are gone from CMake, the makefiles and the package configuration
+  file
+
 - `tools/install_fast_downward.ps1` takes `-WithScorpion`, as the `.sh`
   takes `--with-scorpion`, and builds Fast Downward and Scorpion in
   `<prefix>\downward` and `<prefix>\scorpion` at the references the
@@ -605,6 +617,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `GlobalInformation` is cleared, i.e., when the tree of an enumerative
   `Solver` is retained across changes of the costs: such a node is not
   empty, and fenced as one it was never opened again after a change
+
+- `FastDownwardSolver` on Windows puts the driver in the Job Object before
+  it starts (it is created suspended), so that the translator and the
+  search that it starts at once are ended with it at the time limit, and
+  under POSIX a driver that cannot be run leaves no zombie, both defects of
+  the runner of Boost.Process 1 that it used
 
 - `tools/install_fast_downward.ps1` stops when `choco install` fails,
   in place of going on without the package
