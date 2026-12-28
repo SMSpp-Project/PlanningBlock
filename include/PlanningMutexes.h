@@ -108,7 +108,7 @@ class PlanningH2
   kTime = 1 ,       ///< stopped by the time, with the passes completed
   kMemory = 2 ,     ///< the matrices do not fit the memory: no mutex
   kUnsolvable = 3 , ///< s_0 or G contains a mutex: the task has no plan
-  kSkipped = 4      ///< the task has conditional effects: no mutex
+  kSkipped = 4      ///< conditional effects or axioms: no mutex
   };
 
 /*--------------------------------------------------------------------------*/
@@ -128,8 +128,9 @@ class PlanningH2
   * during a pass, the mutexes are those of the passes completed before it,
   * none if the first forward pass is not completed; if the two matrices of
   * \f$ |F|^2 \f$ bits are larger than \p max_mbytes MiB, nothing is
-  * computed. On a task with conditional effects, for which the passes are
-  * not defined, nothing is computed either and kSkipped is returned. Every
+  * computed. On a task with conditional effects or axioms, for which the
+  * passes are not defined, nothing is computed either and kSkipped is
+  * returned. Every
   * method below reads the result of the last compute(). */
 
  int compute( double max_time = 10 , double max_mbytes = 256 );
@@ -235,7 +236,7 @@ class PlanningH2
  std::vector< std::uint64_t > v_me;  ///< the mutexes
 
  bool f_ok = false;      ///< whether v_me holds mutexes
- bool f_skip = false;    ///< whether the task has conditional effects
+ bool f_skip = false;    ///< conditional effects or axioms
  std::vector< Index > v_dead;  ///< the dead operators
  Index f_unr = 0;        ///< the facts in no relevant state
  Index f_nmutex = 0;     ///< the mutexes of two variables

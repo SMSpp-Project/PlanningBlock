@@ -52,6 +52,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps only the domains it lists, and the memory of a task is the 8 GiB
   of the IPC 2023
 
+- axioms in `PlanningBlock`, with the stratified semantics of Thiébaux,
+  Hoffmann and Nebel (2005): `load()` reads the axiom layers of the
+  variables and the rules of output.sas (`Axiom`, `has_axioms()`,
+  `is_derived()`, `get_layer()`, `get_axioms()`), `write_sas()` writes
+  them back, `load()` from memory takes them, and netCDF has the optional
+  variable `Layer` and dimension `NumAxioms` with `AxiomVar`, `AxiomValue`,
+  `AxiomCondStart`, `AxiomCondVar` and `AxiomCondVal`; `evaluate_axioms()`
+  extends a state, the derived variables reset to their defaults and the
+  rules applied layer by layer to a fixed point, and `applicable()`,
+  `apply_op()`, `is_goal()` and `is_plan()` read extended states;
+  `chg_init()` refuses a value of a derived variable other than its
+  default; `PlanningSASTask` packs the derived variables after the primary
+  ones and evaluates the axioms by forward chaining with counters after
+  each operator and in the initial state; in kStatic and kGroups only the
+  primary variables move (a derived one keeps in kStatic a graph with no
+  arc of an operator, the flow at its default), the derived facts of the
+  preconditions and of the goal being dropped, kTimeExpanded and kStar
+  throw `std::invalid_argument` on a task that asks a derived variable,
+  `prune_task()` returns
+  `PlanningH2::kSkipped`, LM-cut treats the axioms as operators of cost 0,
+  and `PlanningSearchSolver` runs without strong stubborn sets, its
+  abstractions over the primary variables, and throws
+  `std::invalid_argument` with those of `intPSSHeur` and `intPSSMaxSCP` 3
+  to 5 if a condition of a conditional effect asks a derived variable;
+  test/derived.sas, of optimal cost 3, is the unit test case, which, as
+  the tasks with conditional effects, the `FastDownwardSolver` of A* with
+  LM-cut refuses and that of blind A* solves
+
 - conditional effects in `PlanningBlock`: `load()` reads the conditions of
   the effects of output.sas, kept in the order of the file
   (`Effect::f_cond`, `has_conditional_effects()`), `write_sas()` writes

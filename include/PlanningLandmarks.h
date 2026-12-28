@@ -82,6 +82,17 @@ namespace SMSpp_di_unipi_it
  * version of R\"oger, Pommerening and Helmert, ECAI 2014, with the
  * conditions in the justification graph, is stronger).
  *
+ * With axioms [see PlanningBlock], each rule \f$ ( B_r , w_r , q_r ) \f$
+ * is a relaxed operator of cost 0 with the precondition \f$ B_r \f$ and
+ * the add effect \f$ w_r = q_r \f$, and a fact of a derived variable at
+ * its default is taken as true, i.e., left out of the preconditions of
+ * the operators and of the rules and of the goal. The derived facts that
+ * the operators and the goal ask are then reached through the rules,
+ * which, of cost 0, are never in a cut; a plan of the task, with the
+ * rules that derive the facts it uses, is a relaxed plan of this
+ * relaxation, so that the cuts are still disjunctive action landmarks of
+ * the task and the value is admissible.
+ *
  * \f$ h^{max} \f$ is computed by a generalized Dijkstra algorithm over a
  * binary heap, the last precondition of an operator to be reached being
  * its \f$ pcf \f$; after each cut it is updated incrementally, since the
@@ -193,7 +204,8 @@ class PlanningLMCut
 
  const PlanningBlock & f_pb;  ///< the PlanningBlock
 
- Index f_no;     ///< the number of operators, the goal one being f_no
+ Index f_nops;   ///< the number of operators of the task
+ Index f_no;     ///< the same plus the axioms, the goal one being f_no
  Index f_nf;     ///< the number of facts
  Index f_true;   ///< the fact true in every state, precondition of all
  Index f_gfact;  ///< the goal fact, added by the goal operator
