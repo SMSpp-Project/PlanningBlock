@@ -492,6 +492,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_fast_downward.ps1` takes `-WithScorpion`, as the `.sh`
+  takes `--with-scorpion`, and builds Fast Downward and Scorpion in
+  `<prefix>\downward` and `<prefix>\scorpion` at the references the
+  `.sh` takes, so that the two install the same planners in the same
+  places
+
 - `tools/install_fast_downward.sh` and `.ps1` take `--toolchain`
   (`-Toolchain`), the toolchain of `toolchains.tsv` of the umbrella that
   `INSTALL.sh` and `INSTALL.ps1` give them (by default the one of the
@@ -565,6 +571,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `lib/makefile-shared` of SMS++]
 
 ### Fixed
+
+- `tools/install_fast_downward.ps1` stops when `choco install` fails,
+  in place of going on without the package
 
 - the makefiles also look for the headers of Boost in the directories that
   the compiler searches by itself, where MSYS2 has them: not finding them,
@@ -676,6 +685,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `compute()` of `PlanningSearchSolver`, `PlanningRelaxationSolver` and
   `FastDownwardSolver` holds the mutex of the `Solver` until it ends, a
   throw included, so that a call from another thread waits for it
+
+- `PlanningSearchSolver` builds with Clang 18 (that of Ubuntu 24.04), which
+  crashed on the check that the searches see the stubborn sets inside the
+  generic lambda of the search: the check is made out of it, on both domains
 
 - `PlanningSearchSolver` has no bound on the states stored with
   `intMaxIter` at `Inf< int >()`, the default of `Solver`, as with 0: a
