@@ -22,37 +22,36 @@
  * the end. The task written by write_sas() is read back the same; given
  * the BlockSolverConfig of FastDownwardSolver as its first argument (say,
  * FDBSCfg.txt, which CMake gives when it finds the driver of Fast
- * Downward), the test also runs FastDownwardSolver on both tasks, also
- * after a change of the initial state, and checks its plans, also with an
- * option and its value in strFDOptions, and that a ';' followed by a
- * command in strFDOptions does not run the command. Each
- * PlanningSearchSolver of PSSBSCfg.txt, one per variant, finds the optimal
- * plans of both tasks: by A* and by HDA* on two workers, with the strong
- * stubborn sets and without, with no inner Solver (a uniform-cost search)
- * or with the saturated cost partitioning over projections, over Cartesian
- * abstractions or over both as the heuristic, and with the satisficing
- * search before A*; the cost partitionings maxed with the heuristic of
- * intPSSHeur 0 and 1 [see intPSSMaxSCP], each a PlanningSearchSolver of
- * PSSBSCfg-Max.txt, find them with at most the expansions of the
- * uniform-cost search and of the cost partitionings alone, and that of
- * PSSBSCfg-Bad.txt refuses its intPSSMaxSCP. A compute() called while
- * another thread holds the Solver waits for it, two threads that call
- * compute() of a PlanningSearchSolver or of a PlanningRelaxationSolver at
- * once both find the optimum, and a compute() that throws leaves the
- * Solver unlocked. PlanningSearchSolver and PlanningRelaxationSolver wait
- * in compute() for a write lock of the PlanningBlock that another thread
- * holds, return kBlockLocked under one of another owner in their thread,
- * go on under one of their identity, and give the PlanningBlock back, also
- * when compute() throws.
- * On random small tasks, with operators of zero cost among them, the LM-cut
- * heuristic of PlanningLMCut is checked against the optimal cost in every
- * state, each of its landmarks against the plans, and the h^2 mutexes of
+ * Downward), the test also runs each FastDownwardSolver of it (A* with LM-cut
+ * and blind A*) on both tasks, also after a change of the initial state, and
+ * checks its plans, also with an option and its value in strFDOptions, and
+ * that a ';' followed by a command in strFDOptions does not run the command.
+ * Each PlanningSearchSolver of PSSBSCfg.txt, one per variant, finds the
+ * optimal plans of both tasks: by A* and by HDA* on two workers, with the
+ * strong stubborn sets and without, with no inner Solver (a uniform-cost
+ * search) or with the saturated cost partitioning over projections, over
+ * Cartesian abstractions or over both as the heuristic, and with the
+ * satisficing search before A*; the cost partitionings maxed with the
+ * heuristic of intPSSHeur 0 and 1 [see intPSSMaxSCP], each a
+ * PlanningSearchSolver of PSSBSCfg-Max.txt, find them with at most the
+ * expansions of the uniform-cost search and of the cost partitionings alone,
+ * and that of PSSBSCfg-Bad.txt refuses its intPSSMaxSCP. A compute() called
+ * while another thread holds the Solver waits for it, two threads that call
+ * compute() of a PlanningSearchSolver or of a PlanningRelaxationSolver at once
+ * both find the optimum, and a compute() that throws leaves the Solver
+ * unlocked. PlanningSearchSolver and PlanningRelaxationSolver wait in
+ * compute() for a write lock of the PlanningBlock that another thread holds,
+ * return kBlockLocked under one of another owner in their thread, go on under
+ * one of their identity, and give the PlanningBlock back, also when compute()
+ * throws. On random small tasks, with operators of zero cost among them, the
+ * LM-cut heuristic of PlanningLMCut is checked against the optimal cost in
+ * every state, each of its landmarks against the plans, and the h^2 mutexes of
  * PlanningH2 against the relevant states, the task pruned by them keeping its
  * optimal cost, and the strong stubborn sets of PlanningSASTask against the
- * optimal cost in every state, each PlanningSearchSolver of
- * PSSBSCfg-Stubborn.txt finding the optimal cost, or no plan, as on two tasks
- * where the applicable operators alone lose the optimum; on them and on
- * line.sas and gripper.sas, the tables of a dual solution written here [see
+ * optimal cost in every state, each PlanningSearchSolver of PSSBSCfg-
+ * Stubborn.txt finding the optimal cost, or no plan, as on two tasks where the
+ * applicable operators alone lose the optimum; on them and on line.sas and
+ * gripper.sas, the tables of a dual solution written here [see
  * PlanningBlock::get_dual_distances()] bound the optimal cost from below in
  * every state (on line.sas they are equal to it), do not depend on the
  * potentials of the dual solution, and give bounds h_P <= h_T; each
@@ -64,30 +63,36 @@
  * entity whose identity is lent to it and throwing on one owned by another
  * entity. The copy of each worker has the structure that the PlanningBlock
  * has, also when it has been changed after its BlockConfig was applied, on 1
- * and on 2 workers. On line.sas
- * and gripper.sas, the landmark rows follow the initial state and are
- * satisfied by the optimal plans, also with the options read from
- * BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no
- * transport row is violated by the operators of random walks, the optimal
- * plan without the moves of the robot violates some, and the rows added
- * follow the initial state. On gripper.sas the budgets of the operators
- * are checked by is_plan(), bound the counts, change by their method, by
- * a PlanningBlockChange and in the copy, and are read back from netCDF,
- * and write_sas() and kTimeExpanded refuse the finite ones; the visit rows
- * are satisfied by the optimal plan, are violated without the visit of a
- * prevail condition and follow the initial state, and on random tasks of
- * positive costs they are satisfied by the optimal plans; the cover adds
- * the variables in no systematic group. Each PlanningSearchSolver of
- * PSSBSCfg-Budget.txt finds the optimal plans within the budgets of random
- * tasks, or none, and then the operators it gives as blocked
- * [see intPSSFrontier] are a conflict, with no plan within their budgets
- * alone. The PlanningRelaxationSolver of PRSBSCfg.txt finds the optimal
- * plans within the budgets, its PlanningStepChange taking 1 from the budget
- * of the operator and giving it back when undone. The continuous
- * relaxations with the pair rows, the graphs shrunk by bisimulation and
- * those disambiguated by the h^2 mutexes, and with the visit rows, are
- * compared with those without, by a HiGHSMILPSolver if the build has one
- * [see test_relaxations.cpp].
+ * and on 2 workers. On line.sas and gripper.sas, the landmark rows follow the
+ * initial state and are satisfied by the optimal plans, also with the options
+ * read from BCfg-S-LM.txt and BCfg-Choose.txt. On gripper.sas no transport row
+ * is violated by the operators of random walks, the optimal plan without the
+ * moves of the robot violates some, and the rows added follow the initial
+ * state. On gripper.sas the budgets of the operators are checked by is_plan(),
+ * bound the counts, change by their method, by a PlanningBlockChange and in
+ * the copy, and are read back from netCDF, and write_sas() and kTimeExpanded
+ * refuse the finite ones; the visit rows are satisfied by the optimal plan,
+ * are violated without the visit of a prevail condition and follow the initial
+ * state, and on random tasks of positive costs they are satisfied by the
+ * optimal plans; the cover adds the variables in no systematic group. Each
+ * PlanningSearchSolver of PSSBSCfg-Budget.txt finds the optimal plans within
+ * the budgets of random tasks, or none, and then the operators it gives as
+ * blocked [see intPSSFrontier] are a conflict, with no plan within their
+ * budgets alone. The PlanningRelaxationSolver of PRSBSCfg.txt finds the
+ * optimal plans within the budgets, its PlanningStepChange taking 1 from the
+ * budget of the operator and giving it back when undone. The continuous
+ * relaxations with the pair rows, the graphs shrunk by bisimulation and those
+ * disambiguated by the h^2 mutexes, and with the visit rows, are compared with
+ * those without, by a HiGHSMILPSolver if the build has one [see
+ * test_relaxations.cpp]. On lights.sas and rotate.sas, with conditional
+ * effects, the plans are checked, write_sas() and netCDF read them back,
+ * PlanningSASTask and PlanningBlock::apply_op() agree in every reachable
+ * state, the flows of kStatic and kGroups carry the optimal plan,
+ * kTimeExpanded and kStar and the pruning by h^2 refuse the task, and each
+ * PlanningSearchSolver of PSSBSCfg-Cond.txt finds the optimal plan (7 and 3),
+ * on lights.sas the saturated cost partitionings over the projections with at
+ * most the expansions of h = 0, or refuses the Cartesian abstractions; on a
+ * task written here, the last effect that fires on a variable wins.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -2855,11 +2860,19 @@ void test_fast_downward( const char * file , double opt ,
  if( fdbsc.empty() )
   return;
 
+ // the 1st Solver, A* with LM-cut, refuses a task with conditional effects,
+ // which LM-cut does not support in Fast Downward; the others solve it
+ const bool refused = p.has_conditional_effects();
+ Block::Index k = 0;
  for( auto slv : attach( p , fdbsc ) ) {
   auto s = dynamic_cast< FastDownwardSolver * >( slv );
   check( s , sn + "a FastDownwardSolver in " + fdbsc );
   if( ! s )
    continue;
+  if( ( k++ == 0 ) && refused ) {
+   check( s->compute() != Solver::kOK , sn + "LM-cut refuses the task" );
+   continue;
+   }
   double cost;
   const bool optimal = ( s->compute() == Solver::kOK ) &&
 		       ( std::abs( s->get_ub() - opt ) < 1e-9 ) &&
@@ -2880,8 +2893,7 @@ void test_fast_downward( const char * file , double opt ,
   if( ! plan.empty() ) {
    const auto init = p.get_Init();
    auto x = init;
-   for( const auto & e : p.get_Op( plan[ 0 ] ).f_effect )
-    x[ e.f_var ] = e.f_post;
+   p.apply_op( plan[ 0 ] , x );
    const std::vector< int > xi( x.begin() , x.end() );
    p.chg_init( xi , Block::Range( 0 , xi.size() ) );
    const double rest = opt - p.get_Op( plan[ 0 ] ).f_cost;
@@ -3258,6 +3270,262 @@ void test_lock( const char * file )
 
 /*--------------------------------------------------------------------------*/
 
+/// whether the effects of the operators of p and q are the same, their
+/// conditions included
+
+bool same_effects( const PlanningBlock & p , const PlanningBlock & q )
+{
+ if( p.get_NOps() != q.get_NOps() )
+  return( false );
+ for( Index o = 0 ; o < p.get_NOps() ; ++o ) {
+  const auto & a = p.get_Op( o ).f_effect;
+  const auto & b = q.get_Op( o ).f_effect;
+  if( a.size() != b.size() )
+   return( false );
+  for( Index k = 0 ; k < a.size() ; ++k )
+   if( ( a[ k ].f_var != b[ k ].f_var ) || ( a[ k ].f_pre != b[ k ].f_pre ) ||
+       ( a[ k ].f_post != b[ k ].f_post ) ||
+       ( a[ k ].f_cond != b[ k ].f_cond ) )
+    return( false );
+  }
+ return( true );
+ }
+
+/// whether, in every state reachable in p, the PlanningSASTask of p has the
+/// operators that PlanningBlock::applicable() accepts, the same goal test
+/// and the successors of PlanningBlock::apply_op()
+
+bool same_semantics( const PlanningBlock & p )
+{
+ const PlanningSASTask task( p );
+ using Word = PlanningSASTask::Word;
+ std::vector< Word > w( std::max< std::size_t >( task.words() , 1 ) );
+ auto w2 = w;
+ std::set< std::vector< Index > > seen = { p.get_Init() };
+ std::vector< std::vector< Index > > stack = { p.get_Init() };
+ std::vector< std::uint32_t > ops;
+ std::vector< Index > mine , theirs , x;
+ while( ! stack.empty() ) {
+  const auto s = stack.back();
+  stack.pop_back();
+  task.pack( s , w.data() );
+  task.applicable( w.data() , ops );
+  mine.clear();
+  for( auto o : ops )
+   mine.push_back( task.pb_operator( o ) );
+  theirs.clear();
+  for( Index o = 0 ; o < p.get_NOps() ; ++o )
+   if( p.applicable( o , s ) )
+    theirs.push_back( o );
+  if( ( mine != theirs ) || ( task.is_goal( w.data() ) != p.is_goal( s ) ) )
+   return( false );
+  for( auto o : ops ) {
+   w2 = w;
+   task.apply( o , w2.data() );
+   task.unpack( w2.data() , x );
+   auto t = s;
+   p.apply_op( task.pb_operator( o ) , t );
+   if( x != t )
+    return( false );
+   if( seen.insert( t ).second )
+    stack.push_back( std::move( t ) );
+   }
+  }
+ return( true );
+ }
+
+/// the conditional effects, on lights.sas (pressing the switch lights the
+/// lamp where the robot is) and rotate.sas (each colour copied into the
+/// next of three variables, as a turn of a face of a Rubik's cube does): the
+/// plans of the given cost and a sequence whose conditions fail, write_sas()
+/// and netCDF read back the same, PlanningSASTask and apply_op() agree in
+/// every reachable state, the flows of kStatic and kGroups carry the
+/// optimal plan, kTimeExpanded and kStar refuse the task, prune_task()
+/// skips it, and each PlanningSearchSolver of PSSBSCfg-Cond.txt finds the
+/// optimal plan, on lights.sas with the projections of intPSSHeur and
+/// intPSSMaxSCP 3 and 5 at most the expansions of h = 0, or with the
+/// Cartesian abstractions of intPSSHeur 4 refuses it
+
+void test_conditional_effects( void )
+{
+ // lights: 1 to the left, 4 press, 0 back, 2 to the right, 4 press; the
+ // wrong one presses at the right and in the middle; rotate: 1 unrotates
+ // (cost 3), 0 rotates (cost 2) and twice is a plan of cost 4
+ const std::vector< Task > tasks = {
+  { "lights.sas" , { 1 , 4 , 0 , 2 , 4 } , 7 , { 2 , 4 , 3 , 4 } } ,
+  { "rotate.sas" , { 1 } , 3 , { 0 } } ,
+  { "rotate.sas" , { 0 , 0 } , 4 , { 1 , 0 } } };
+
+ // the last effect that fires wins: v = 0 , w = 0, the operator o with
+ // the conditional effect w = 0 => v := 1 and then the unconditional
+ // v := 2 gives v = 2, the operator p with the same two in the other order
+ // v = 1; PlanningSASTask leaves out the effect of o that the unconditional
+ // one overrides, and keeps that of p after it
+ {
+  std::istringstream in( "begin_version\n3\nend_version\nbegin_metric\n0\n"
+			 "end_metric\n2\nbegin_variable\nv\n-1\n3\na\nb\n"
+			 "c\nend_variable\nbegin_variable\nw\n-1\n2\na\nb\n"
+			 "end_variable\n0\nbegin_state\n0\n0\nend_state\n"
+			 "begin_goal\n1\n0 2\nend_goal\n2\n"
+			 "begin_operator\no\n0\n2\n1 1 0 0 -1 1\n0 0 -1 2\n1\n"
+			 "end_operator\nbegin_operator\np\n0\n2\n0 0 -1 2\n"
+			 "1 1 0 0 -1 1\n1\nend_operator\n0\n" );
+  PlanningBlock p;
+  p.load( in );
+  auto x = p.get_Init() , y = x;
+  p.apply_op( 0 , x );
+  p.apply_op( 1 , y );
+  const PlanningSASTask t( p );
+  std::size_t nc0 = 0 , nc1 = 0;
+  t.for_each_conditional_effect( 0 , [ & ]( auto , auto , auto ) { ++nc0; } );
+  t.for_each_conditional_effect( 1 , [ & ]( auto , auto , auto ) { ++nc1; } );
+  check( ( x[ 0 ] == 2 ) && ( y[ 0 ] == 1 ) && ( nc0 == 0 ) &&
+	 ( nc1 == 1 ) && same_semantics( p ) &&
+	 p.is_plan( { 0 } ) && ( ! p.is_plan( { 1 } ) ) ,
+	 "conditional effects: the last effect that fires wins" );
+  }
+
+ for( const auto & task : tasks ) {
+  const std::string name = std::string( task.f_file ) +
+                           ", conditional effects: ";
+  PlanningBlock p;
+  load( p , task.f_file );
+  check( p.has_conditional_effects() , name + "has_conditional_effects()" );
+  double cost = -1;
+  check( p.is_plan( task.f_plan , & cost ) &&
+	 ( std::abs( cost - task.f_cost ) < 1e-9 ) , name + "the plan" );
+  check( ! p.is_plan( task.f_wrong ) , name + "a sequence that is not a "
+	 "plan" );
+
+  // write_sas() and load(), serialize() and deserialize()
+  {
+   std::ostringstream os;
+   p.write_sas( os );
+   std::istringstream is( os.str() );
+   PlanningBlock q;
+   q.load( is );
+   check( q.has_conditional_effects() && same_effects( p , q ) ,
+	  name + "write_sas() read back" );
+   }
+  {
+   const auto file = std::filesystem::temp_directory_path() / "pbcond.nc4";
+   {
+    netCDF::NcFile f( file.string() , netCDF::NcFile::replace );
+    auto g = f.addGroup( "Block_0" );
+    p.serialize( g );
+    }
+   {
+    netCDF::NcFile f( file.string() , netCDF::NcFile::read );
+    PlanningBlock q;
+    q.deserialize( f.getGroup( "Block_0" ) );
+    check( q.has_conditional_effects() && same_effects( p , q ) ,
+	   name + "netCDF round trip" );
+    }
+   std::filesystem::remove( file );
+   }
+
+  check( same_semantics( p ) , name + "PlanningSASTask and apply_op()" );
+
+  // the flows with no time index carry the plan, the timed ones refuse
+  for( int st : { PlanningBlock::kStatic , PlanningBlock::kGroups } ) {
+   const std::string sn = name + struct_name( st ) + ": ";
+   PlanningBlock q;
+   load( q , task.f_file );
+   SimpleConfiguration< std::pair< int , double > > sc( { st ,
+							  task.f_cost } );
+   q.set_structure( & sc );
+   q.generate_abstract_variables();
+   q.generate_abstract_constraints();
+   q.generate_objective();
+   q.set_plan_solution( task.f_plan );
+   check( q.is_feasible( true ) , sn + "the plan is feasible" );
+   check( std::abs( operator_cost( q ) - task.f_cost ) < 1e-9 ,
+	  sn + "the value of the Objective" );
+   auto & x = q.get_x( task.f_plan.front() );
+   x.set_value( x.get_value() - 1 );
+   check( ! q.is_feasible( true ) , sn + "one use less is infeasible" );
+   }
+  for( int st : { PlanningBlock::kTimeExpanded , PlanningBlock::kStar } ) {
+   PlanningBlock q;
+   load( q , task.f_file );
+   SimpleConfiguration< std::pair< int , double > > sc( { st , 4 } );
+   bool thrown = false;
+   try {
+    q.set_structure( & sc );
+    }
+   catch( std::invalid_argument & ) {
+    thrown = true;
+    }
+   check( thrown , name + struct_name( st ) + " refused" );
+   }
+
+  // h^2 is skipped, and nothing is pruned
+  {
+   PlanningBlock q;
+   load( q , task.f_file );
+   check( ( q.prune_task() == PlanningH2::kSkipped ) &&
+	  ( q.get_NOps() == p.get_NOps() ) && q.get_pruned_ops().empty() ,
+	  name + "prune_task() skipped" );
+   }
+  }
+
+ // the searches, from lights.sas and rotate.sas
+ using PSS = PlanningSearchSolver;
+ for( const auto & [ file , opt ] : { std::pair( "lights.sas" , 7.0 ) ,
+				      std::pair( "rotate.sas" , 3.0 ) } ) {
+  PlanningBlock p;
+  load( p , file );
+  const auto slvs = attach( p , "PSSBSCfg-Cond.txt" );
+  check( ! slvs.empty() , std::string( file ) + ": PSSBSCfg-Cond.txt" );
+  long ucs = -1;
+  for( auto slv : slvs ) {
+   auto s = dynamic_cast< PSS * >( slv );
+   if( ! s )
+    continue;
+   const auto par = [ s ]( Solver::idx_type i ) {
+    return( std::to_string( s->get_int_par( i ) ) );
+    };
+   const int heur = s->get_int_par( PSS::intPSSHeur );
+   const int maxscp = s->get_int_par( PSS::intPSSMaxSCP );
+   const std::string sn = std::string( file ) + ", PlanningSearchSolver on " +
+                          par( Solver::intMaxThread ) + " workers, " +
+                          "intPSSStubborn " + par( PSS::intPSSStubborn ) +
+                          ", intPSSHeur " + par( PSS::intPSSHeur ) +
+                          ", intPSSMaxSCP " + par( PSS::intPSSMaxSCP ) +
+                          ", intPSSUBSearch " + par( PSS::intPSSUBSearch ) +
+                          ": ";
+   if( ( heur == 4 ) || ( maxscp == 4 ) ) {
+    bool thrown = false;
+    try {
+     s->compute();
+     }
+    catch( std::invalid_argument & ) {
+     thrown = true;
+     }
+    check( thrown , sn + "refused" );
+    continue;
+    }
+   double cost;
+   check( ( s->compute() == Solver::kOK ) &&
+	  ( std::abs( s->get_lb() - opt ) < 1e-9 ) &&
+	  p.is_plan( s->get_plan() , & cost ) &&
+	  ( std::abs( cost - opt ) < 1e-9 ) , sn + "the optimal plan" );
+   // the expansions of A* with h = 0, the first row, bound those of the
+   // projections on lights.sas
+   const bool scp = ( heur >= 3 ) || ( maxscp > 0 );
+   if( ucs < 0 )
+    ucs = s->get_elapsed_iterations();
+   else
+    if( scp && ( std::string( file ) == "lights.sas" ) )
+     check( s->get_elapsed_iterations() <= ucs ,
+	    sn + "at most the expansions of h = 0" );
+   }
+  p.unregister_Solvers( true );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( int argc , char ** argv )
 {
  // the BlockSolverConfig of FastDownwardSolver, if given, for its test
@@ -3324,6 +3592,11 @@ int main( int argc , char ** argv )
   check_free_after_throw( "PlanningRelaxationSolver" );
   check_free_after_throw( "FastDownwardSolver" );
   test_lock( "gripper.sas" );
+  test_conditional_effects();
+  test_landmarks( "lights.sas" );
+  test_landmarks( "rotate.sas" );
+  test_fast_downward( "lights.sas" , 7 , fdbsc );
+  test_fast_downward( "rotate.sas" , 3 , fdbsc );
   }
  catch( std::exception & e ) {
   check( false , std::string( "the Modification: exception " ) + e.what() );
@@ -3332,13 +3605,13 @@ int main( int argc , char ** argv )
  // the relaxations with the options of the structure, by a :MILPSolver
  f_fail += test_relaxations();
 
- // a conditional effect is refused
+ // an axiom is refused
  {
   std::istringstream in( "begin_version\n3\nend_version\nbegin_metric\n0\n"
 			 "end_metric\n1\nbegin_variable\nv\n-1\n2\na\nb\n"
 			 "end_variable\n0\nbegin_state\n0\nend_state\n"
 			 "begin_goal\n1\n0 1\nend_goal\n1\nbegin_operator\n"
-			 "o\n0\n1\n1 0 0 0 0 1\n1\nend_operator\n0\n" );
+			 "o\n0\n1\n0 0 0 1\n1\nend_operator\n1\n" );
   PlanningBlock pb;
   bool thrown = false;
   try {
@@ -3347,7 +3620,28 @@ int main( int argc , char ** argv )
   catch( std::invalid_argument & ) {
    thrown = true;
    }
-  check( thrown , "a conditional effect is refused" );
+  check( thrown , "an axiom is refused" );
+  }
+
+ // a prevail condition on the variable of a conditional effect is refused:
+ // the operator o requires v = 0 and sets v := 1 if w = 0
+ {
+  std::istringstream in( "begin_version\n3\nend_version\nbegin_metric\n0\n"
+			 "end_metric\n2\nbegin_variable\nv\n-1\n2\na\nb\n"
+			 "end_variable\nbegin_variable\nw\n-1\n2\na\nb\n"
+			 "end_variable\n0\nbegin_state\n0\n0\nend_state\n"
+			 "begin_goal\n1\n0 1\nend_goal\n1\n"
+			 "begin_operator\no\n1\n0 0\n1\n1 1 0 0 -1 1\n1\n"
+			 "end_operator\n0\n" );
+  PlanningBlock pb;
+  bool thrown = false;
+  try {
+   pb.load( in );
+   }
+  catch( std::invalid_argument & ) {
+   thrown = true;
+   }
+  check( thrown , "a prevail condition on a conditional effect is refused" );
   }
 
  if( f_fail ) {

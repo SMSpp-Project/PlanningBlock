@@ -288,6 +288,21 @@ namespace SMSpp_di_unipi_it
  * states it has removed less than 20% of their applicable operators. With
  * intPSSStubborn 0 every applicable operator gives a successor.
  *
+ * A task with conditional effects [see PlanningBlock] is searched with the
+ * same A* and HDA*, its states and successors being those of the
+ * PlanningSASTask: the strong stubborn sets are off whatever intPSSStubborn
+ * is (their interference assumes that an operator changes only the
+ * variables of its unconditional effects), with a line in the log if there
+ * is one. The projections of intPSSHeur and intPSSMaxSCP 3 are defined on
+ * them, an operator having a transition from an abstract state to each
+ * one that the values left by its effects there give (an effect being
+ * false, sure or open by its conditions on the pattern), which keeps the
+ * cost partitionings admissible; the Cartesian abstractions are not, so
+ * that intPSSHeur and intPSSMaxSCP 4 throw std::invalid_argument and 5
+ * are the same as 3, with a line in the log if there is one. intPSSHeur 0
+ * to 2 use the relaxation of the structure, which kStatic and kGroups
+ * define on them [see PlanningBlock].
+ *
  * With intPSSUBSearch 1 or 2 (0, the default, for none) a satisficing
  * search over the same states, with the same heuristic, gives a plan
  * before A*: with 1 the greedy best-first search, which selects the state

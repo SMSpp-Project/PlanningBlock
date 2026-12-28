@@ -11,7 +11,8 @@
 
 `PlanningBlock` is a SMS++ :Block for a classical planning task in the
 finite-domain (SAS+) representation, read from the file `output.sas` that the
-translator of Fast Downward writes out of a PDDL task. It builds the trees of
+translator of Fast Downward writes out of a PDDL task, conditional effects
+included (axioms are not supported). It builds the trees of
 sub-Blocks that `LagrangianDualSolver` relaxes, with one `MCFBlock` per state
 variable holding the flow on its domain transition graph: with no time index,
 linked by the counts of the operators (whose continuous relaxation is the
@@ -89,6 +90,13 @@ no time index, the children of `PlanningRelaxationSolver` and the search
 of `PlanningSearchSolver`, which with
 `intPSSFrontier` also gives the operators whose budgets have blocked it
 when it finds no plan.
+
+On a task with conditional effects the flows with no time index have an
+arc to each value an operator may give (sound, weaker than without), the
+structures over a horizon refuse the task, the pruning by h^2 is skipped,
+LM-cut drops the conditions, and `PlanningSearchSolver` runs without
+strong stubborn sets, with the projections alone of `intPSSHeur` and
+`intPSSMaxSCP` 3 and 5, and refuses the Cartesian abstractions of 4.
 
 
 ## Getting started

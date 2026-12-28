@@ -57,6 +57,7 @@ bool has( const std::vector< Block::Index > & v , Block::Index x )
 
 PlanningH2::PlanningH2( const PlanningBlock & pb )
 {
+ f_skip = pb.has_conditional_effects();
  f_nv = pb.get_NVars();
  v_first.assign( f_nv + 1 , 0 );
  for( Index v = 0 ; v < f_nv ; ++v )
@@ -81,7 +82,7 @@ PlanningH2::PlanningH2( const PlanningBlock & pb )
   v.erase( std::unique( v.begin() , v.end() ) , v.end() );
   };
 
- for( Index o = 0 ; o < pb.get_NOps() ; ++o ) {
+ for( Index o = 0 ; ( o < pb.get_NOps() ) && ( ! f_skip ) ; ++o ) {
   if( ! pb.get_available( o ) )
    continue;
   v_ops.push_back( o );
@@ -345,6 +346,12 @@ int PlanningH2::compute( double max_time , double max_mbytes )
  f_ok = false;
  v_dead.clear();
  f_unr = f_nmutex = f_passes = 0;
+
+ if( f_skip ) {
+  v_r.clear();
+  v_me.clear();
+  return( kSkipped );
+  }
 
  const double bytes = 2.0 * double( f_nf ) * double( f_words ) * 8;
  if( bytes > max_mbytes * 1048576.0 ) {

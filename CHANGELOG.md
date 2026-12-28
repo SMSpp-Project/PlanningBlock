@@ -52,6 +52,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps only the domains it lists, and the memory of a task is the 8 GiB
   of the IPC 2023
 
+- conditional effects in `PlanningBlock`: `load()` reads the conditions of
+  the effects of output.sas, kept in the order of the file
+  (`Effect::f_cond`, `has_conditional_effects()`), `write_sas()` writes
+  them back and netCDF has the optional dimension `NumEffectConds` with
+  `EffectCondStart`, `EffectCondVar` and `EffectCondVal`; `apply_op()`,
+  `is_plan()` and `PlanningSASTask` read the conditions in the state before
+  the operator, the last effect that fires on a variable winning, and two
+  unconditional effects on a variable with different values are refused,
+  as is a prevail condition on the variable of a conditional effect;
+  kStatic and kGroups give an operator an arc from each node to every node
+  of the product of the values its effects may give there, with the
+  conditions in the default and systematic groups, kTimeExpanded and kStar
+  throw `std::invalid_argument`, `prune_task()` returns the new
+  `PlanningH2::kSkipped`, LM-cut drops the conditions, the transport rows
+  count a conditional producer only if it fixes the variable, and no
+  consumer with a conditional effect on the variable of the fact, and
+  `PlanningSearchSolver` runs without strong stubborn sets, with the
+  projections alone of `intPSSHeur` and `intPSSMaxSCP` 3 and 5 [see PBeFS]
+  and throws `std::invalid_argument` with the Cartesian abstractions of 4;
+  test/lights.sas and test/rotate.sas, of optimal costs 7 and 3, are the
+  unit test cases, where the `FastDownwardSolver` of A* with LM-cut, which
+  Fast Downward does not run on conditional effects, refuses them and the
+  new one of blind A* in `FDBSCfg.txt.in` solves them
+
 - `PlanningSASTask`, the task of a `PlanningBlock` in the compact form of a
   search: its states packed in words of bits, the operators applicable to
   a state found by the successor generator (a decision tree on the
@@ -540,7 +564,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes instead of 40 with a state of one word); a value that does not fit
   throws `std::overflow_error`
 
-- PBeFS at the commit `920e22e` (`PB_PBEFS_COMMIT`), with ADS at `832fea8`
+- PBeFS at the commit `0485428` (`PB_PBEFS_COMMIT`), with ADS at `f58eda3`
 
 - the makefiles of a new module give its shared library by default on Linux
   and on macOS, as CMake does, and its objects with `SMSppSTATIC` [see
