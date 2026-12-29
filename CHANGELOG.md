@@ -520,6 +520,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the helpers of the toolchains of `tools/install_*.sh` (`.ps1`) read the
+  columns `license` and `users` of `packages.tsv`, the same as in the
+  installers of the other modules and in `INSTALL.sh` (`INSTALL.ps1`)
+
+- `tools/install_fast_downward.ps1` installs Python 3 where there is none
+  (by Chocolatey, the new record `python` of `packages.tsv`), in place of
+  `INSTALL.ps1` of the umbrella
+
 - `FastDownwardSolver` starts the driver of Fast Downward by
   `SMSppRunner`, the runner of the core (`details/SMSppRunner.h` of
   SMS++), in place of its own function on Boost.Process 1: with no shell,

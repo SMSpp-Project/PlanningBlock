@@ -494,15 +494,15 @@ tc_manager() {
   echo "$m"
 }
 
-# The field $2 (name, role, modules, dir, windir, or a manager: apt, aur,
-# msys2, brew, choco, vcpkg) of the dependency $1 of packages.tsv, nothing
-# if it is "-"
+# The field $2 (name, role, modules, dir, windir, license, users, or a
+# manager: apt, aur, msys2, brew, choco, vcpkg) of the dependency $1 of
+# packages.tsv, nothing if it is "-"
 pkg_field() {
   local n
   case "$2" in
     name) n=1 ;; role) n=2 ;; apt) n=3 ;; aur) n=4 ;; msys2) n=5 ;;
     brew) n=6 ;; choco) n=7 ;; vcpkg) n=8 ;; modules) n=9 ;; dir) n=10 ;;
-    windir) n=11 ;;
+    windir) n=11 ;; license) n=12 ;; users) n=13 ;;
     *) return 1 ;;
   esac
   tc_record "${SMSPP_PACKAGES:-}" "$1" "$n"
@@ -517,8 +517,8 @@ pkg_names() {
 
 # What the manager $2 gives of the dependency $1: the names of its packages
 # separated by ",", + if nothing is to be installed, @<Module>/<what>
-# [:<backend>] if an installer installs it, @cplex or @torch, and nothing if
-# it is not available [see packages.tsv]
+# [:<backend>] if an installer installs it, and nothing if it is not
+# available [see packages.tsv]
 pkg_name() {
   pkg_field "$1" "$2"
 }

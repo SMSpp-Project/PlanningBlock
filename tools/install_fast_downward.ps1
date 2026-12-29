@@ -11,14 +11,16 @@
 #                                    [-EnvFile <file>] [-WithScorpion]        #
 #                                    [-Toolchain <t>]                         #
 #                                                                             #
-#    It needs git and Python. It accepts the parameters common to the         #
-#    installers of the modules of SMS++ (also -Jobs and -Backend, which it    #
-#    does not use), throws on failure, writes the prefix (FASTDOWNWARD_ROOT)  #
-#    and the directory of fast-downward.py (BINDIR) into the -EnvFile, and    #
-#    does not change the PATH, which INSTALL.ps1 does from the -EnvFile. The  #
-#    driver is run by Python, which FastDownwardSolver is told by             #
-#    strFDPython, with strFDDriver the path of fast-downward.py (that of      #
-#    Scorpion for Scorpion).                                                  #
+#    It needs git and Python 3, which it installs where there is none (by     #
+#    Chocolatey on the toolchains of vcpkg, see the record python of          #
+#    packages.tsv). It accepts the parameters common to the installers of the #
+#    modules of SMS++ (also -Jobs and -Backend, which it does not use),       #
+#    throws on failure, writes the prefix (FASTDOWNWARD_ROOT) and the         #
+#    directory of fast-downward.py (BINDIR) into the -EnvFile, and does not   #
+#    change the PATH, which INSTALL.ps1 does from the -EnvFile. The driver is #
+#    run by Python, which FastDownwardSolver is told by strFDPython, with     #
+#    strFDDriver the path of fast-downward.py (that of Scorpion for           #
+#    Scorpion).                                                               #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -119,8 +121,8 @@ function Initialize-Tc
 {
     $script:Toolchain = Get-TcDefault $Toolchain
     if ((Get-TcField $script:Toolchain os) -ne "windows") {
-        [Console]::Error.WriteLine(
-            "${script:Toolchain}: no toolchain of windows [see toolchains.tsv]")
+        [Console]::Error.WriteLine("${script:Toolchain}: no toolchain " +
+                                   "of windows [see toolchains.tsv]")
         exit 2
     }
     $script:Manager = Get-TcManager $script:Toolchain
@@ -436,15 +438,16 @@ function Get-TcManager
     return (Get-TcField $Key manager)
 }
 
-# The field $Field (name, role, modules, dir, windir, or a manager: apt,
-# aur, msys2, brew, choco, vcpkg) of the dependency $Name of packages.tsv,
-# "" if it is "-"
+# The field $Field (name, role, modules, dir, windir, license, users, or a
+# manager: apt, aur, msys2, brew, choco, vcpkg) of the dependency $Name of
+# packages.tsv, "" if it is "-"
 function Get-PkgField
 {
     param([string]$Name, [string]$Field)
 
     $cols = @{ name = 0; role = 1; apt = 2; aur = 3; msys2 = 4; brew = 5;
-               choco = 6; vcpkg = 7; modules = 8; dir = 9; windir = 10 }
+               choco = 6; vcpkg = 7; modules = 8; dir = 9; windir = 10;
+               license = 11; users = 12 }
     foreach ($f in @(Get-TcRecords $env:SMSPP_PACKAGES)) {
         if ($f[0] -eq $Name) {
             $i = $cols[$Field]
@@ -468,8 +471,8 @@ function Get-PkgNames
 
 # What the manager $Manager gives of the dependency $Name: the names of its
 # packages separated by ",", + if nothing is to be installed,
-# @<Module>/<what>[:<backend>] if an installer installs it, @cplex or
-# @torch, and "" if it is not available [see packages.tsv]
+# @<Module>/<what>[:<backend>] if an installer installs it, and "" if it is
+# not available [see packages.tsv]
 function Get-PkgName
 {
     param([string]$Name, [string]$Manager)
@@ -607,6 +610,20 @@ function Build-Planner
         Restore-SetAside -Root $Dir
         throw
     }
+}
+
+# Python 3, by the manager of the toolchain where there is none (the alias
+# of the Microsoft Store that Windows may have in the PATH is no Python)
+$hasPython = $false
+try {
+    & python -c "import sys; sys.exit(sys.version_info[0] != 3)" 2>$null
+    $hasPython = ($LASTEXITCODE -eq 0)
+} catch {
+}
+if (-not $hasPython) {
+    Install-SysPkg python
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") +
+                ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 }
 
 New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
