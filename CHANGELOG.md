@@ -600,6 +600,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- with `intPRSTransp` 1, `PlanningRelaxationSolver` no longer prunes a
+  prefix dominated by a cheaper one when the flag `LocalFixingAllowed` of
+  the `GlobalInformation` is cleared, i.e., when the tree of an enumerative
+  `Solver` is retained across changes of the costs: such a node is not
+  empty, and fenced as one it was never opened again after a change
+
 - `tools/install_fast_downward.ps1` stops when `choco install` fails,
   in place of going on without the package
 

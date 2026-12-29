@@ -33,6 +33,7 @@
 
 #include "BlockSolverConfig.h"
 #include "ChangeSolver.h"
+#include "GlobalInformation.h"
 #include "PlanningBlock.h"
 
 /*--------------------------------------------------------------------------*/
@@ -171,7 +172,12 @@ class PlanningStepChange : public PlanningBlockChange
  * CLOSED list, and a node so pruned is an empty one; with finite budgets a
  * state is the initial state together with the finite budgets left. The
  * table of the states is that of this Solver, i.e., of one worker of a
- * parallel enumeration. */
+ * parallel enumeration. Such a node is not empty, but only dominated
+ * under the current costs, so that this pruning is valid within one
+ * solve only: it is not done when the flag
+ * GlobalInformation::str_LocalFixingAllowed of the GlobalInformation [see
+ * set_global_information()] is cleared, i.e., when the tree is retained
+ * across changes of the data. */
 
 class PlanningRelaxationSolver : public Solver , public RelaxationSolver
 {
@@ -287,6 +293,17 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
  /// one PlanningStepChange per applicable operator [see the class comments]
  std::vector< Change * > branch( void ) override;
 
+ /// set the GlobalInformation, forgetting the cell read from the previous
+ /** The cell of GlobalInformation::str_LocalFixingAllowed is looked up at
+  * the first compute() that finds it, and read through a reference from
+  * then on. */
+
+ void set_global_information( GlobalInformation * gi ) override {
+  RelaxationSolver::set_global_information( gi );
+  f_lfa_cells.reset();
+  f_lfa_cell = nullptr;
+  }
+
  [[nodiscard]] OFValue get_true_ub( void ) override { return( f_ub ); }
 
  [[nodiscard]] bool has_true_var_solution( void ) override {
@@ -321,6 +338,9 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
  /// detaches the inner Solver
  void detach_inner( void );
 
+ /// the flag GlobalInformation::str_LocalFixingAllowed, true when absent
+ [[nodiscard]] bool local_fixing_allowed( void );
+
  /// true if operator o applies to x, the extended initial state of the
  /// PlanningBlock
  [[nodiscard]] bool applies( Block::Index o ,
@@ -339,6 +359,13 @@ class PlanningRelaxationSolver : public Solver , public RelaxationSolver
  OFValue f_ub = Inf< OFValue >();        ///< the plan of the node, if any
  long f_evals = 0;                ///< the calls of the inner Solver
  bool f_integer = true;           ///< all the costs are integer
+
+ /// the Collection of GlobalInformation::str_LocalFixingAllowed
+ std::shared_ptr< Collection< std::atomic< bool > > > f_lfa_cells;
+
+ /// the cell of GlobalInformation::str_LocalFixingAllowed, nullptr if not
+ /// found yet
+ std::atomic< bool > * f_lfa_cell = nullptr;
 
  /// the least cost of a prefix reaching each state seen (intPRSTransp)
  std::map< std::vector< Block::Index > , double > m_seen;

@@ -318,10 +318,12 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  const auto & s = f_pb->get_Init();
 
  // a prefix reaching a state seen with a cheaper one is no better, if
- // the costs, the goal and the operators have not changed since
+ // the costs, the goal and the operators have not changed since; the node
+ // is only dominated, not empty, and it is not pruned when the tree is
+ // retained across changes of the data
  if( f_stale.exchange( false ) )
   m_seen.clear();
- if( f_transp ) {
+ if( f_transp && local_fixing_allowed() ) {
   // the state, and the finite budgets left
   auto key = s;
   for( auto b : f_pb->get_operator_budgets() )
@@ -379,6 +381,23 @@ int PlanningRelaxationSolver::compute( bool changedvars )
  f_lb = f_g + std::max( h , 0.0 );
  return( kOK );
  }
+
+/*--------------------------------------------------------------------------*/
+
+bool PlanningRelaxationSolver::local_fixing_allowed( void )
+{
+ if( ( ! f_lfa_cell ) && f_global_information ) {
+  auto cells = f_global_information->get_from_Universe<
+                std::atomic< bool > >( GlobalInformation::str_AtomicFlags );
+  if( cells && cells->contains( GlobalInformation::str_LocalFixingAllowed ) ) {
+   f_lfa_cell = &( ( *cells )[ GlobalInformation::str_LocalFixingAllowed ] );
+   f_lfa_cells = std::move( cells );
+   }
+  }
+
+ return( f_lfa_cell ? f_lfa_cell->load() : true );
+
+ }  // end( PlanningRelaxationSolver::local_fixing_allowed )
 
 /*--------------------------------------------------------------------------*/
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/
