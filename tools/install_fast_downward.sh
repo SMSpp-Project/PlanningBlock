@@ -15,17 +15,19 @@
 #                                   [--toolchain=<t>]                         #
 #                                                                             #
 #    It needs git, CMake, a C++ compiler (that of the toolchain of            #
-#    --toolchain) and Python 3. The LP heuristics of Fast Downward are built  #
-#    if CPLEX is found (the variable cplex_DIR of the environment, which the  #
+#    --toolchain) and Python 3, which it installs by the manager of the       #
+#    toolchain where its record python of packages.tsv of the umbrella names  #
+#    a package (in MSYS2). The LP heuristics of Fast Downward are built if    #
+#    CPLEX is found (the variable cplex_DIR of the environment, which the     #
 #    installation scripts of the umbrella set when they have installed CPLEX) #
-#    and left out otherwise. With --system (when run as root) it links        #
-#    fast-downward.py into /usr/local/bin. It accepts the arguments common to #
-#    the installers of the modules of SMS++ (also --backend, which it does    #
-#    not use), exits with 0 when the planners are there, 1 on failure and 2   #
-#    on a wrong argument, writes the prefix (FASTDOWNWARD_ROOT) and the       #
-#    directory of fast-downward.py (BINDIR) into the --env-file, and prints   #
-#    how to put fast-downward.py on the PATH, where FastDownwardSolver looks  #
-#    for it by default; the driver of Scorpion is given to it by strFDDriver. #
+#    and left out otherwise. With --system (when run as root) it links fast-  #
+#    downward.py into /usr/local/bin. It accepts the arguments common to the  #
+#    installers of the modules of SMS++ (also --backend, which it does not    #
+#    use), exits with 0 when the planners are there, 1 on failure and 2 on a  #
+#    wrong argument, writes the prefix (FASTDOWNWARD_ROOT) and the directory  #
+#    of fast-downward.py (BINDIR) into the --env-file, and prints how to put  #
+#    fast-downward.py on the PATH, where FastDownwardSolver looks for it by   #
+#    default; the driver of Scorpion is given to it by strFDDriver.           #
 #                                                                             #
 #                                Donato Meoli                                 #
 #                         Dipartimento di Informatica                         #
@@ -655,6 +657,9 @@ build() {
   mark_version "$dir" "$ref"
   }
 
+# Python, which runs the driver, where the manager of the toolchain gives
+# it in a record of packages.tsv (MSYS2)
+sys_install python
 mkdir -p "$prefix"
 echo "Building Fast Downward ${version} in ${prefix}/downward..."
 build https://github.com/aibasel/downward.git "$version" \

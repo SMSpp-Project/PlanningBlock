@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tools/install_fast_downward.sh` installs Python by the manager of the
+  toolchain where the record `python` of `packages.tsv` names a package,
+  so that it builds Fast Downward in MSYS2 too (since SMS++ 0.9.0)
+
 - the budgets of the operators, the most times a plan may apply each of
   them (+INF by default): `set_operator_budgets()`, `chg_operator_budgets()`
   and `get_operator_budgets()` in the methods factory, a `PlanningBlockChange`
