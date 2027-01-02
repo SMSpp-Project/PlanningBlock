@@ -45,12 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `benchmarks/translate.sh` writes in the manifest of each shard also the
   number of axioms and of conditional effects of each task translated
-  (`-` for one that is not), which the workflow `translate.yml` of the
-  umbrella runs on GitHub Actions as the job `translate` does on GitLab;
-  a task that runs out of memory has the status `memory`, the last lines
-  of the log of a task not translated are kept next to it, `DOMAINS`
-  keeps only the domains it lists, and the memory of a task is the 8 GiB
-  of the IPC 2023
+  (`-` for one that is not); a task that runs out of memory has the status
+  `memory`, the last lines of the log of a task not translated are kept
+  next to it, `DOMAINS` keeps only the domains it lists, and the memory of
+  a task is the 8 GiB of the IPC 2023
 
 - axioms in `PlanningBlock`, with the stratified semantics of Thiébaux,
   Hoffmann and Nebel (2005): `load()` reads the axiom layers of the
@@ -375,11 +373,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   netCDF, as that of each scenario of a `TwoStageStochasticBlock`, builds
   the same structures; the unit test reads them back
 
-- `benchmarks/translate.sh` and the job `translate` of the CI, run by hand
-  with `TRANSLATE_SUITE` set to a suite of downward-benchmarks (e.g.,
-  `optimal_strips`), translate its PDDL tasks into the `output.sas` of Fast
-  Downward 24.06.1, in 16 shards, each uploaded to the generic package
-  `planning-sas` of the project with the status of every task
+- `benchmarks/translate.sh`, which the workflow `translate.yml` of the
+  umbrella runs by hand on a suite of downward-benchmarks (e.g.,
+  `optimal_strips`), translates its PDDL tasks into the `output.sas` of
+  Fast Downward 24.06.1, in at most 16 shards, each uploaded to the generic
+  package `planning-sas` of the project with the status of every task
 
 - `PlanningSearchSolver`, which finds an optimal plan by A* over the states
   of the task (HDA* on `intMaxThread` workers
