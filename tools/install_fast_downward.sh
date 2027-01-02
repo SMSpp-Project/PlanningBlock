@@ -635,12 +635,16 @@ version=${version:-$(dep_version fast-downward)}
 scorpion_commit=$(dep_version scorpion)
 prefix=${prefix:-$HOME/.local/fast-downward}
 
-# in MSYS2, <new> given first to every source, as the libc++ of clang64
-# does not bring in the std::set_new_handler of utils/memory.cc by other
-# headers
+# in MSYS2, the headers of the standard library that its sources use
+# without including them given first to every source, as the libc++ of
+# clang64 does not bring them in by other headers (e.g., std::fill,
+# std::set_new_handler)
 flags=()
 if [ "$manager" = "msys2" ]; then
-  flags=( -DCMAKE_CXX_FLAGS="-include new" )
+  mkdir -p "$prefix"
+  printf '#include <%s>\n' algorithm cstdint cstring functional limits \
+         memory new numeric string utility > "${prefix}/std.h"
+  flags=( -DCMAKE_CXX_FLAGS="-include $(cygpath -m "${prefix}/std.h")" )
 fi
 
 # Build the repository $1 at the reference $2 in the directory $3, unless it
