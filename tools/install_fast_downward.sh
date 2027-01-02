@@ -635,6 +635,14 @@ version=${version:-$(dep_version fast-downward)}
 scorpion_commit=$(dep_version scorpion)
 prefix=${prefix:-$HOME/.local/fast-downward}
 
+# in MSYS2, <new> given first to every source, as the libc++ of clang64
+# does not bring in the std::set_new_handler of utils/memory.cc by other
+# headers
+flags=()
+if [ "$manager" = "msys2" ]; then
+  flags=( -DCMAKE_CXX_FLAGS="-include new" )
+fi
+
 # Build the repository $1 at the reference $2 in the directory $3, unless it
 # is there at that reference already
 build() {
@@ -652,7 +660,8 @@ build() {
   git clone --quiet "$url" "$dir"
   git -C "$dir" checkout --quiet "$ref"
   cmake -S "${dir}/src" -B "${dir}/builds/release" \
-        -DCMAKE_BUILD_TYPE=Release "${tc_args[@]+"${tc_args[@]}"}" > /dev/null
+        -DCMAKE_BUILD_TYPE=Release "${tc_args[@]+"${tc_args[@]}"}" \
+        "${flags[@]+"${flags[@]}"}" > /dev/null
   cmake --build "${dir}/builds/release" -j "$jobs"
   mark_version "$dir" "$ref"
   }
